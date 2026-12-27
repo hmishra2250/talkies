@@ -9,6 +9,7 @@
 const MEETING_TABS = [["notes", "Notes", "1"], ["words", "Transcript", "2"], ["mine", "My notes", "3"]];
 const TWO_COLUMNS = 960; // points of page: the window's sidebar takes 222 more
 const find = { query: "", hits: [], at: -1 };
+let findTimer = null;
 let titleAway = false; // scrolled out of view
 
 /* ---------- which item an action is about ---------- */
@@ -280,7 +281,7 @@ function notesTab(item) {
   if (!about.summary) {
     return `<div class="mt-none"><p class="lead">${writing ? "Writing up the notes. They appear here when they are ready." : "Not written up yet."}</p>${canWrite && !writing ? writeUpRow(item.id, { privateOnly: kept }) : ""}</div>`;
   }
-  const rewrite = S.notesModel && !(S.notesModel.cloud && kept) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
+  const rewrite = S.notesModel && !(S.notesModel.cloud && (kept || S.settings?.switches?.never_send)) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
   const stale = item.summary_stale ? `<p class="why stale">${OUT_OF_DATE}.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
   return `${stale}${lostLine(item)}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item), lineEditing(item)), " read")}
@@ -408,6 +409,8 @@ function showLine(index) {
 /* ---------- finding words in it ---------- */
 
 function forgetFind() {
+  window.clearTimeout(findTimer);
+  findTimer = null;
   Object.assign(find, { query: "", hits: [], at: -1 });
 }
 
@@ -415,11 +418,13 @@ function lookInMeeting(query, { stay = false } = {}) {
   const before = new Set(find.hits.map((hit) => hit.para));
   const words = query.trim();
   Object.assign(find, { query, hits: [], at: stay ? find.at : -1 });
-  if (words && drawn) {
-    const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+"), "giu");
-    for (const para of drawn.paras) {
-      const text = para.lines.map((line) => line.text).join(" ");
-      for (const found of text.matchAll(pattern)) find.hits.push({ para: para.index, from: found.index, to: found.index + found[0].length });
+  if (drawn) {
+    const pattern = words && new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+"), "giu");
+    if (pattern) {
+      for (const para of drawn.paras) {
+        const text = para.lines.map((line) => line.text).join(" ");
+        for (const found of text.matchAll(pattern)) find.hits.push({ para: para.index, from: found.index, to: found.index + found[0].length });
+      }
     }
     if (!drawn.paras.length) findInText(pattern);
   }
@@ -451,6 +456,11 @@ function findInText(pattern) {
   const box = nodes.page.querySelector("[data-said]");
   const item = shownItem();
   if (!box || !item) return;
+  if (!pattern) {
+    const at = S.at?.id === item.id ? S.at : null;
+    box.innerHTML = at?.kind === "text" ? markQuote(item.text, at.quote) : esc(item.text);
+    return;
+  }
   let html = "";
   let from = 0;
   for (const found of String(item.text).matchAll(pattern)) {
@@ -473,7 +483,15 @@ function showHit() {
   if (rect.top < around.top + 40 || rect.bottom > around.bottom - 60) glideTo(view, view.scrollTop + rect.top - around.top - around.height * 0.35);
 }
 
-const findSoon = debounce((query) => lookInMeeting(query), 80); // not at every letter, in hours of words
+// A pending search belongs to the meeting where it was typed. Escape and moving on cancel it.
+function findSoon(query) {
+  window.clearTimeout(findTimer);
+  const meeting = S.meeting;
+  findTimer = window.setTimeout(() => {
+    findTimer = null;
+    if (S.page === "meeting" && S.meeting === meeting) lookInMeeting(query);
+  }, 80); // not at every letter, in hours of words
+}
 
 function stepHit(by) {
   if (!find.hits.length) return;
@@ -502,6 +520,8 @@ function openFind() {
 }
 
 function closeFind() {
+  window.clearTimeout(findTimer);
+  findTimer = null;
   const field = nodes.page.querySelector('[data-input="mt-find"]');
   if (field) {
     field.value = "";

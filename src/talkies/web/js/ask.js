@@ -25,10 +25,13 @@ function askMeetingsPanel() {
 
 // Who answers, as the page knows before asking: the model on this computer, or a subscription CLI
 // (where the excerpts go, as Settings said when it was chosen). Nobody: needModel (answerers.js).
+const searchOnly = (model) => Boolean(model?.cloud && S.settings?.switches?.never_send);
+
 function askWho() {
   const model = S.notesModel;
   if (!model) return "";
   const never = `${folderShown() ? `Only meetings in ${folderShown().name} are searched. ` : ""}Private meetings are never searched.`;
+  if (searchOnly(model)) return `“Never send anything” is on. Search shows matching lines on ${where()}. ${never}`;
   if (model.cloud) {
     return `Answered by ${model.model}. Excerpts from the matching meetings, with their titles and dates, are sent to ${model.destination} (${model.model}) when you ask. ${never}`;
   }
@@ -156,7 +159,7 @@ function askReady() {
   if (!go) return;
   const busy = S.askMtg.phase === "searching" || S.askMtg.phase === "asking";
   const ready = !busy && S.askMtg.question.trim();
-  setHtml(go, `<button type="submit" class="btn${ready || busy ? " pri" : ""}"${ready ? "" : " disabled"}>${busy ? "Asking…" : "Ask"}</button>`);
+  setHtml(go, `<button type="submit" class="btn${ready || busy ? " pri" : ""}"${ready ? "" : " disabled"}>${busy ? "Asking…" : searchOnly(S.notesModel) ? "Search" : "Ask"}</button>`);
 }
 
 // Nobody can answer, and no answer is on the page: one line says so, in place of the box.
@@ -221,6 +224,7 @@ async function askMeetings() {
   const question = S.askMtg.question.trim();
   if (!question || S.askMtg.phase === "searching" || S.askMtg.phase === "asking") return;
   const asked = { question, ...askIn() };
+  const requestedSearch = searchOnly(S.notesModel);
   askTurn += 1;
   const turn = askTurn;
   const set = (state) => {
@@ -235,6 +239,13 @@ async function askMeetings() {
     if (turn !== askTurn) return; // nothing is sent for a folder that was left
     if (found.no_match || found.missing || found.todos) {
       set({ phase: "done", result: found });
+      return;
+    }
+    // The local preview already contains the matching lines. Recheck after it returns in
+    // case the user changed the switch or the service chose a different model.
+    if (requestedSearch || searchOnly(found.model || S.notesModel)) {
+      const missing = S.settings?.switches?.never_send ? "“Never send anything” is on" : "Searched on this computer";
+      set({ phase: "done", result: { ...found, answer: null, missing } });
       return;
     }
     set({ phase: "asking", result: found });

@@ -50,7 +50,7 @@ const bulkWipe = (ids) => (S.wiping && !S.wiping.all && S.wiping.ids.every((id) 
 function wipeCard() {
   const many = S.wiping.ids.length;
   const what = many === 1 ? "it" : many === 2 ? "both" : `all ${fmt(many)}`;
-  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete ${what} permanently?</b> Their words, recordings and notes are deleted from ${where()}. It can’t be undone.</p><div class="acts" style="margin:0"><button type="button" class="btn del" data-action="wipe-confirm" data-focus="wipe-confirm"${S.wiping.busy ? " disabled" : ""}>${S.wiping.busy ? "Deleting…" : `Delete ${many === 1 ? "it" : fmt(many)}`}</button><button type="button" class="btn" data-action="wipe-cancel">Cancel</button></div></div>`;
+  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete ${what} permanently?</b> Their words, recordings and notes are deleted from ${where()}. It can’t be undone.</p><div class="acts" style="margin:0"><button type="button" class="btn del" data-action="wipe-confirm" data-focus="wipe-confirm"${S.wiping.busy ? " disabled" : ""}>${S.wiping.busy ? "Deleting…" : `Delete ${many === 1 ? "it" : fmt(many)}`}</button><button type="button" class="btn" data-action="wipe-cancel"${S.wiping.busy ? " disabled" : ""}>Cancel</button></div></div>`;
 }
 
 // Above the list of what was discarded.
@@ -74,43 +74,61 @@ const countOf = (items) => {
 };
 
 async function putMany(places) {
-  await changeMany(places); // and nothing back, as putStatus
+  const { error } = await changeMany(places);
+  // Several writes may have reached the service. Keep the step available to finish taking it
+  // back, even if a later item was refused; repeating a status that reached it is harmless.
+  if (error) throw new Error(error.message);
 }
 
-// Answers the published pages that still show one of them, each said once.
+// Keep track of each acknowledged change. A later failure must still refresh what changed,
+// offer its Undo and say which published pages continue to show the discarded words.
 async function changeMany(places) {
   const pages = new Set();
-  for (const [id, status] of places) {
-    const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
-    replaceEverywhere(item);
-    if (item.pages) pages.add(item.pages.said);
+  const changed = new Set();
+  let error = null;
+  try {
+    for (const [id, status] of places) {
+      const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
+      changed.add(id);
+      replaceEverywhere(item);
+      if (item.pages) pages.add(item.pages.said);
+    }
+  } catch (problem) {
+    error = problem;
   }
-  S.multi.clear();
+  if (error) for (const id of changed) S.multi.delete(id);
+  else S.multi.clear();
   S.insights.clear();
   staleLists();
   loadStats();
   if (onList()) await loadHistory({ reset: true });
-  return [...pages];
+  return { changed, pages: [...pages], error };
 }
 
-// Those as they were, for the way back.
+// Those as they were, for the way back. If a later write failed, the step contains just the
+// acknowledged changes, so Undo never changes an item the bulk action did not reach.
 async function statusOfMany(items, status) {
   if (!items.length) return;
   const was = new Map(items.map((item) => [item.id, item.status]));
   const now = new Map(items.map((item) => [item.id, status || revivedAs(item)]));
-  const what = countOf(items);
-  try {
-    const pages = await changeMany(now);
+  const { changed, pages, error } = await changeMany(now);
+  let said = "";
+  if (changed.size) {
+    const what = countOf(items.filter((item) => changed.has(item.id)));
+    for (const id of now.keys()) if (!changed.has(id)) {
+      was.delete(id);
+      now.delete(id);
+    }
+    said = status ? [`Discarded ${what}. They are under Discarded until you delete them.`, ...pages].join(" ") : `Restored ${what}`;
     did({
       items: [...now.keys()],
-      said: status ? [`Discarded ${what}. They are under Discarded until you delete them.`, ...pages].join(" ") : `Restored ${what}`,
+      said,
       undone: status ? `Restored ${what}` : `Discarded ${what} again`,
       back: () => putMany(was),
       again: () => putMany(now),
-    });
-  } catch (error) {
-    showToast(error.message, "error");
+    }, { quiet: Boolean(error) });
   }
+  if (error) showToast([said, error.message].filter(Boolean).join(" "), "error", changed.size ? "undo" : "");
   if (onList()) updateHistory();
 }
 
@@ -152,6 +170,7 @@ async function askWipeAll() {
 }
 
 async function wipe() {
+  if (!S.wiping || S.wiping.busy) return;
   const { ids } = S.wiping;
   S.wiping.busy = true;
   updateHistory();
@@ -171,7 +190,7 @@ async function wipe() {
       trouble = error.message;
     }
   }
-  cannot("They were deleted permanently, which can’t be undone");
+  if (gone) cannot("They were deleted permanently, which can’t be undone");
   Object.assign(S, { wiping: null, meetings: null, recent: null });
   staleLists();
   S.multi.clear();
@@ -180,7 +199,8 @@ async function wipe() {
   await loadHistory({ reset: true });
   updateHistory();
   focusRow();
-  showToast(trouble || [`Deleted ${fmt(gone)} permanently${pages.size ? "." : ""}`, ...pages].join(" "), trouble ? "error" : "ok");
+  const said = [gone ? `Deleted ${fmt(gone)} permanently${pages.size || trouble ? "." : ""}` : "", ...pages, trouble].filter(Boolean).join(" ");
+  showToast(said, trouble ? "error" : "ok");
 }
 
 const DISCARDS = {
@@ -204,6 +224,7 @@ const DISCARDS = {
 
 async function discardAction(action) {
   if (!Object.hasOwn(DISCARDS, action)) return false;
+  if (S.wiping?.busy) return true;
   await DISCARDS[action]();
   return true;
 }

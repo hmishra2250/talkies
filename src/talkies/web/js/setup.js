@@ -10,6 +10,7 @@
 
 const LIVE_MS = { microphone: 90, key: 90, try: 200, pace: 200 };
 const SETUP_STATUS_MS = 2000;
+const SETUP_SAVE_MS = 8000;
 const NOTHING_HEARD_MS = 2000;
 const PASTE_WAIT_MS = 700;
 const KEY_WAIT_MS = 12000; // on the rehearsal with no key seen: long enough to have read the line
@@ -63,7 +64,7 @@ function setupSteps() {
 
 function stepDone(key) {
   const service = S.service || {};
-  if (key === "model") return service.model_ready !== false && Boolean(S.service);
+  if (key === "model") return modelState(service).state === "ready";
   if (key === "access") return !S.setup?.talk_key?.needs_restart && !(S.setup?.access || []).some(lacking);
   if (key === "assistants") return assistantsHere().some(isConnected);
   return Boolean(S.setup?.steps.includes(key));
@@ -87,6 +88,7 @@ function stepStatus(key) {
   const service = S.service || {};
   if (key === "model") {
     const model = modelState(service);
+    if (model.state === "checking") return ["Waiting for Talkies"];
     if (model.state === "ready") return [`Ready on ${where()}`];
     if (model.state === "downloading") return [`Downloading, ${model.percent}%`];
     if (model.state === "loading") return ["Getting it ready"];
@@ -110,7 +112,7 @@ function stepStatus(key) {
   if (key === "keep") {
     const now = S.settings?.retention;
     if (!now || now.preset === "custom") return [stepDone("keep") ? "Your own choice" : "Not chosen yet"];
-    return [now.preset === "everything" ? "Everything" : now.preset === "text_only" ? "Only the text" : `Text, and audio for ${keepSpan(now.days)}`];
+    return [now.preset === "everything" ? (Number(now.words) > 0 ? "Audio until deleted" : "Everything") : now.preset === "text_only" ? "Only the text" : `Text, and audio for ${keepSpan(now.days)}`];
   }
   if (key === "assistants") return [assistantsStatus()];
   if (key === "pace") return [stepDone("pace") ? `You type ${typingNow()} words a minute` : "Optional, 40 seconds"];
@@ -184,6 +186,8 @@ function updateSetup() {
     drawSetup();
     if (focus) nodes.page.querySelector(`[data-focus="${focus}"]`)?.focus();
   }
+  const leave = nodes.page.querySelector('[data-action="setup-leave"]');
+  if (leave) leave.disabled = endingSetup;
   for (const [key] of setupSteps()) {
     const done = stepDone(key);
     paint(`tick-${key}`, `<span class="tick${done ? " done" : ""}">${done ? svg("check") : ""}</span><span class="sr-only">${done ? "Done:" : ""}</span>`);
@@ -219,7 +223,7 @@ function stepOn() {
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "assistants" && noAssistants()) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
   const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && without() ? `<span class="dim">${without()}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on"${endingSetup ? " disabled" : ""}>${endingSetup ? "Saving…" : label}</button>${!done && without() ? `<span class="dim">${without()}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
 
 function say(text) {
@@ -244,9 +248,10 @@ function modelState(service) {
   const download = service.model_download_for === "meetings" ? {} : service.model_download || {};
   const fetching = ["downloading", "loading"].includes(download.state);
   const percent = Math.max(0, Math.min(100, Number(download.percent) || 0));
-  const ready = service.model_ready !== false && !fetching;
+  const known = Object.keys(service).length > 0;
+  const ready = known && service.model_ready !== false && !fetching;
   return {
-    state: ready ? "ready" : fetching || download.state === "failed" ? download.state : "missing",
+    state: !known ? "checking" : ready ? "ready" : fetching || download.state === "failed" ? download.state : "missing",
     name: modelName(ready ? service.model || service.model_needed : download.model || service.model_needed) || "The speech model",
     size: sizeLabel(download.total || service.model_size),
     percent,
@@ -278,7 +283,10 @@ function viewModel() {
     : "";
   const why = `<p class="p">This is the part that turns speech into text. It’s downloaded once, then it runs on ${where()} without the internet.${languages}</p>`;
   let html = "";
-  if (model.state === "ready") {
+  if (model.state === "checking") {
+    html = '<p class="state">Checking the speech model. Waiting for Talkies to answer.</p>';
+    say("Checking the speech model");
+  } else if (model.state === "ready") {
     html = `${why}<p class="state ok">${svg("check")}Downloaded. Talkies can write down what you say.</p><p class="p dim">The model is called ${esc(model.name)}.</p>`;
     say("The speech model is ready");
   } else if (model.state === "downloading" || model.state === "loading") {
@@ -514,7 +522,8 @@ function viewKeep() {
     return;
   }
   const until = now.preset === "custom" ? `Talkies keeps what you say so that you can find it, copy it or hear it again. ${stepDone("keep") ? "Your own choice" : "Until you choose"}: ${esc(keepNow(now))}.` : `You can change this any time in ${pageLabel("settings")}.`;
-  paint("step-main", `<p class="p">${until}</p>${keepChoices()}<p class="p dim">The words of dictations can go by themselves too, after a day, a week or a month: choose that in ${pageLabel("settings")}, Privacy.</p><p class="p dim">${keepNote(now)}</p>`);
+  const textChoice = Number(now.words) > 0 ? "" : `<p class="p dim">The words of dictations can go by themselves too, after a day, a week or a month: choose that in ${pageLabel("settings")}, Privacy.</p>`;
+  paint("step-main", `<p class="p">${until}</p>${keepChoices()}${textChoice}<p class="p dim">${keepNote(now)}</p>`);
 }
 
 /* ---------- the rehearsal ---------- */
@@ -548,6 +557,7 @@ function grow(field) {
 function tryState(trial) {
   const model = modelState(S.service || {});
   const again = '<button type="button" class="btn" data-action="setup-again" data-focus="again">Try another line</button>';
+  if (model.state === "checking") return '<p class="state">Checking the speech model. Wait for Talkies to answer before trying the key.</p>';
   if (model.state !== "ready") {
     const how = model.state === "downloading" ? `It’s at ${model.percent}%.` : model.state === "loading" ? "It’s nearly ready." : "";
     return `<p class="state">This works once the speech model is here. ${how} ${how ? "" : '<button type="button" class="link" data-action="setup-step" data-step="model">Get the speech model</button>'}</p>`;
@@ -722,6 +732,7 @@ const pageHasFocus = () => typeof document.hasFocus !== "function" || document.h
 /* ---------- the live parts ---------- */
 
 let setupTimer = null;
+let endingSetup = false;
 
 // What to ask for now; null while nothing on screen needs it.
 function setupWants() {
@@ -838,6 +849,18 @@ function openStep(step, { focus = "title" } = {}) {
 }
 
 async function endSetup() {
+  if (endingSetup) return false;
+  endingSetup = true;
+  updateSetup();
+  try {
+    await sendJson("/api/setup", "POST", { state: "done" }, { within: SETUP_SAVE_MS });
+  } catch (error) {
+    showToast(`Setup wasn’t saved. ${error.message}`, "error");
+    return false;
+  } finally {
+    endingSetup = false;
+    if (region("setup")) updateSetup();
+  }
   leaveSetup();
   S.setupOpen = false;
   if (S.setup) S.setup.state = "done";
@@ -845,13 +868,9 @@ async function endSetup() {
   mountPage();
   renderHeader();
   renderStatus();
-  try {
-    await sendJson("/api/setup", "POST", { state: "done" });
-  } catch (error) {
-    showToast(error.message, "error");
-  }
   S.insights.clear();
   await load("home");
+  return true;
 }
 
 async function setupAction(action, target) {
@@ -871,8 +890,8 @@ async function setupAction(action, target) {
       break;
     case "setup-leave": {
       const undone = !S.setupOpen && setupSteps().some(([key]) => !OPTIONAL.has(key) && !stepDone(key));
-      await endSetup();
-      if (undone) showToast(`Setup is in ${pageLabel("settings")} when you want it`);
+      const saved = await endSetup();
+      if (saved && undone) showToast(`Setup is in ${pageLabel("settings")} when you want it`);
       break;
     }
     case "setup-done":

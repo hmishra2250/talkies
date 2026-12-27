@@ -41,10 +41,12 @@ function speechRows(speech, service, loaded) {
     text: modelText(choice),
   }));
   const chosenModel = models.find((choice) => choice.value === speech.model);
+  const active = service.model_upgrade && (speech.in_use || service.model);
+  const modelDetail = `${chosenModel ? `${chosenModel.description}. ` : ""}${loaded}${active ? `. Currently using ${modelName(active)}` : ""}`;
   const rows = [
     settingRow("microphone", "Microphone", microphoneDetail(speech), pick("speech-microphone", "Microphone", microphoneChoices(speech), microphoneNow(speech)), { tone: speech.microphone_missing ? " warn" : "" }),
     settingRow("language", "Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
-    settingRow("model", "Speech model", chosenModel ? `${chosenModel.description}. ${loaded}` : loaded, pick("speech-model", "Speech model", modelChoices, model)),
+    settingRow("model", "Speech model", modelDetail, pick("speech-model", "Speech model", modelChoices, model)),
   ];
   // A choice for meetings waits under Meetings (meetingModelRows), not here.
   const waiting = pending && pending.key !== "meeting_model" && speechNeeds(speech, pending);
@@ -54,8 +56,16 @@ function speechRows(speech, service, loaded) {
     );
   }
   const download = service.model_download || {};
-  if (service.model_download_for !== "meetings" && (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready))) {
+  const busy = ["downloading", "loading"].includes(download.state);
+  const needed = service.model_upgrade || (!service.model_ready && service.model_needed);
+  const failed = service.model_download_for !== "meetings" && download.state === "failed" && (download.model === service.model_needed || (!service.model_ready && !service.model_needed));
+  if ((service.model_download_for !== "meetings" && busy) || failed) {
     rows.push(speechDownloadRow(download));
+  } else if (!waiting && !busy && needed) {
+    const size = sizeLabel(service.model_size);
+    rows.push(
+      `<div class="fr"><span><b>Download ${esc(modelName(needed))}</b><span class="s">${size ? `${esc(size)}. ` : ""}Dictation uses it once it’s here</span></span><button type="button" class="btn pri" data-action="model-download">Download</button></div>`,
+    );
   }
   if (speech.pending && service.state === "recording") rows.push(`<div class="fr"><span><b>Applies when this recording ends</b></span><span></span></div>`);
   return rows;
@@ -110,7 +120,7 @@ function recentCallRows(settings) {
    meeting; one not downloaded waits for a click, as the Speech model picker's does. */
 function meetingModelRows(speech, service) {
   const choices = speech?.meeting_models;
-  if (!choices) return []; // an older service: meetings use dictation's model
+  if (!choices) return speechStatusRows("meeting_model_status"); // an older service: meetings use dictation's model
   const pending = S.speechPending?.key === "meeting_model" ? S.speechPending : null;
   const current = pending ? pending.value : speech.meeting_model || "";
   const dictating = modelName(speech.in_use || service.model);
@@ -136,6 +146,7 @@ function meetingModelRows(speech, service) {
       ? `${chosen.description}. Used from the next meeting`
       : "Voice notes use the dictation model";
   const rows = [
+    ...speechStatusRows("meeting_model_status"),
     `<div class="fr" data-row="meeting_model"><span><b>Transcribe meetings with</b><span class="s${notice ? " warn" : ""}">${esc(detail)}</span></span><select class="pop" data-input="meeting-model" aria-label="Transcribe meetings with">${options}</select></div>`,
   ];
   const waiting = pending && speechNeeds(speech, pending);
@@ -190,11 +201,23 @@ function speechDownloadRow(download, retry = "model-download") {
   return `<div class="fr"><span><b>Downloading ${esc(name)}</b><span class="s">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
 }
 
+function speechStatusRows(id = "speech_status") {
+  if (!S.speechError) return [];
+  const detail = `${S.speechError}.${S.speech ? " Showing the last settings Talkies returned." : ""}`;
+  return [settingRow(id, "Couldn’t load speech settings", detail, '<button type="button" class="btn" data-action="speech-retry">Try again</button>', { tone: " warn" })];
+}
+
 async function loadSpeech() {
   try {
-    S.speech = await getJson("/api/speech");
-  } catch {
-    S.speech = null; /* an older service: the model as text */
+    S.speech = await getJson("/api/speech", { within: 8000 });
+    S.speechError = "";
+  } catch (error) {
+    if (error.message === "HTTP 404" || error.body?.error === "Not found") {
+      S.speech = null; // an older service: the model as text
+      S.speechError = "";
+    } else {
+      S.speechError = error.message.replace(/\.$/, ""); // keep the last known choices
+    }
   }
   if (S.page === "settings" || region("setup")) updatePage();
 }

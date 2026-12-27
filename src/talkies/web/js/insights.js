@@ -4,24 +4,29 @@
    number opens what it counted, in History, by a search anybody could type there (looking.py).
    What can't be opened or acted on isn't shown. */
 
-const RANGE_NAMES = { 7: "this week", 30: "this month", 0: "since you started" };
+const RANGE_NAMES = { 7: "in the last 7 days", 30: "in the last 30 days", 0: "in saved history" };
 
 function insightsPage() {
   const data = S.insights.get(S.insightDays);
-  if (!data) return `<p class="empty">Loading…</p>`;
   const range = mac() ? "" : `<div class="ins-range">${rangeTool(toolSpec())}</div>`;
+  if (!data) {
+    const error = S.insightErrors.get(S.insightDays);
+    return `${range}${error ? `<div class="empty" role="alert"><p>Couldn’t load Insights. ${esc(error)}</p><button type="button" class="btn" data-action="insight-retry">Try again</button></div>` : `<p class="empty">Loading…</p>`}`;
+  }
+  const dateLabel = (day) => parseDay(day).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const dates = data.since && data.until ? `<p class="note"><time datetime="${esc(data.since)}">${esc(dateLabel(data.since))}</time> to <time datetime="${esc(data.until)}">${esc(dateLabel(data.until))}</time></p>` : "";
   const offer = worthFixing();
   const fix = offer ? fixFirst(offer) : "";
   if (!data.words && !data.failed) {
     const never = !data.first_day;
     return `${range}${fix}<div class="ins-total"><h2 class="${offer ? "mid" : "big"}">${never ? "Nothing to count yet" : `Nothing dictated ${RANGE_NAMES[S.insightDays]}`}</h2><p class="lead">${
       never ? `How much you dictate, in which apps, and the names it gets wrong show here. Hold ${esc(talkKey())} in any text field and talk.` : "A longer time may have more."
-    }</p></div>`;
+    }</p>${dates}</div>`;
   }
   const total = `${numberLink(fmt(data.words), data.words, "", spanQuery(data), kindOf(data.notes))} ${plural(data.words, "word")} ${RANGE_NAMES[S.insightDays]}`;
   const tag = offer ? "mid" : "big";
   return `${range}${fix}
-    <div class="ins-total"><h2 class="${tag}">${total}</h2><p class="lead">${esc(timeSentence(data))}</p></div>
+    <div class="ins-total"><h2 class="${tag}">${total}</h2><p class="lead">${esc(timeSentence(data))}</p>${dates}</div>
     ${data.words ? wordsChart(data) : ""}
     <div class="two">
       <div><div class="sh"><h2>Where you dictate</h2></div>${appRows(data)}</div>
@@ -68,6 +73,7 @@ function numberLink(shown, value, what, query, filter) {
 
 async function insightAction(action, target) {
   if (action === "insight-open") openHistory(target.dataset.query, target.dataset.filter);
+  else if (action === "insight-retry") await load("insights");
   else if (action === "insight-add") await addFixed(target);
   else if (action === "insight-refuse") await answerMisspelled({ do: "refuse", offered: target.dataset.name }, `“${target.dataset.name}” won’t be offered again`);
   else return false;
@@ -223,7 +229,7 @@ function appRows(data) {
     const [query, filter] = app.name === "Voice notes" ? [span, "note"] : [[appQuery(app.name), span].filter(Boolean).join(" "), "dictation"];
     return `<button type="button" class="app-r" ${openAttrs(query, filter)} aria-label="${esc(says)}">${inner}</button>`;
   });
-  return `<div class="grp apps">${rows.join("") || '<p class="empty">No dictations in this time.</p>'}</div>`;
+  return `<div class="grp apps">${rows.join("") || '<p class="empty">No words written in this period.</p>'}</div>`;
 }
 
 function writtenRows(data) {
@@ -232,7 +238,7 @@ function writtenRows(data) {
     `<button type="button" class="row" ${openAttrs(query, filter)}><span><span class="say">${says}</span>${under ? `<span class="app-n">${under}</span>` : ""}</span><span class="tm">Show</span></button>`;
   const rows = [];
   const all = data.dictations + (data.failed || 0);
-  if (data.failed) rows.push(row(`${fmt(data.failed)} of ${fmt(all)} dictations ${data.failed === 1 ? "wasn’t" : "weren’t"} written`, "Where the sound is kept, it can be tried again", span, "status:failed"));
+  if (data.failed) rows.push(row(`${fmt(data.failed)} of ${fmt(all)} dictations ${data.failed === 1 ? "wasn’t" : "weren’t"} written`, "Where the sound is kept, it can be tried again", span, "failed:dictation"));
   else if (all) rows.push(row(all === 1 ? "The one dictation was written" : `All ${fmt(all)} dictations were written`, "", span, "dictation"));
   if (data.notes) rows.push(row(`${fmt(data.notes)} voice ${plural(data.notes, "note")}`, "", span, "note"));
   return `<div class="grp">${rows.join("") || '<p class="empty">Nothing was said in this time.</p>'}</div>`;

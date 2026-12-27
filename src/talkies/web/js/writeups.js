@@ -17,13 +17,13 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   // The model that writes them here: on this computer, or a subscription CLI (never for a
   // private or discarded meeting, which the service refuses to send anyway).
   const cloud = Boolean(S.notesModel?.cloud);
+  const shut = Boolean(S.settings?.switches?.never_send);
   const named = cloud ? S.notesModel.server : mac() ? "This Mac" : "This computer";
   const title = cloud ? `${S.notesModel.model} via ${S.notesModel.server}: sends the transcript to ${S.notesModel.destination}` : `${S.notesModel?.model} via ${S.notesModel?.server}`;
-  const local = S.notesModel && !live && !(cloud && privateOnly)
+  const local = S.notesModel && !live && !(cloud && (privateOnly || shut))
     ? `<button type="button" class="btn pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(title)}">${writing ? "Writing up…" : esc(named)}</button>`
     : "";
   // Nothing may be sent: neither is offered. Else it is said that they are given the transcript.
-  const shut = Boolean(S.settings?.switches?.never_send);
   const handoff = privateOnly || shut ? "" : `<span class="wu-out"><span class="note">${local ? "or, sending the transcript, with" : "by sending the transcript to"}</span><span class="wu-two">${[["claude", "Claude", "Anthropic"], ["chatgpt", "ChatGPT", "OpenAI"]]
     .map(([key, label, company]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at} title="Gives ${company} the whole transcript">${label}</button>`)
     .join("")}</span></span>`;

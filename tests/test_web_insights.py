@@ -53,7 +53,7 @@ return { html, queries: queries(html), page: S.page, query: S.hist.query, filter
         ["on:2026-12-24", "all"],
         [f'in:"google chrome" {span}', "dictation"],
         [f"in:slack {span}", "dictation"],
-        [span, "status:failed"],
+        [span, "failed:dictation"],
     ]
     assert result["page"] == "history" and result["query"] == f'in:"google chrome" {span}'
     assert result["filter"] == "dictation"
@@ -93,7 +93,7 @@ return { html, sent: H.sent("/api/misspelled").map((r) => r.body) };
 """,
     )
     html = result["html"]
-    assert html.index("It keeps getting Tomasz wrong") < html.index("words this week")
+    assert html.index("It keeps getting Tomasz wrong") < html.index("words in the last 7 days")
     assert "8 times" in html and "Tomash" in html
     assert "thomas" not in html  # a word of its own isn't changed from here
     assert "Guess" not in html  # a guess is asked about in Dictionary, not claimed here
@@ -137,6 +137,77 @@ return { never, notNow: await open() };
 """,
     )
     assert "Nothing to count yet" in result["never"]
-    assert "Nothing dictated this week" in result["notNow"]
+    assert "Nothing dictated in the last 7 days" in result["notNow"]
     for html in result.values():
         assert "grp" not in html and "data-bar" not in html
+
+
+def test_an_insights_load_failure_can_be_retried_without_reopening(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SHOWN
+        + """
+H.routes["/api/insights"] = () => ({ ok: false, error: "The history is busy" });
+const before = await open();
+H.routes["/api/insights"] = () => ({ ok: true, insights: shown });
+await insightAction("insight-retry", { dataset: {} });
+const after = insightsPage();
+return { before, after };
+""",
+    )
+    assert "The history is busy" in result["before"]
+    assert 'data-action="insight-retry"' in result["before"]
+    assert "Loading…" not in result["before"]
+    assert "1,200" in result["after"]
+    assert "insight-retry" not in result["after"]
+
+
+def test_a_failed_range_does_not_hide_another_ranges_figures(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SHOWN
+        + """
+H.routes["/api/insights"] = ({ query }) => query.get("days") === "30"
+  ? { ok: false, error: "The month is busy" } : { ok: true, insights: shown };
+S.insightDays = 30;
+const failed = await open();
+S.insightDays = 7;
+await load("insights");
+return { failed, week: insightsPage() };
+""",
+    )
+    assert "The month is busy" in result["failed"]
+    assert "1,200" in result["week"]
+    assert "insight-retry" not in result["week"]
+
+
+def test_failed_dictations_open_only_that_mode_with_an_escape_to_all(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.hist.filter = "failed:dictation";
+const filters = () => [historyQuery().get("mode"), historyQuery().get("status"), shownFilter()];
+const dictations = filters();
+const chips = failureKinds();
+S.hist.filter = "status:failed";
+return { dictations, chips, all: filters() };
+""",
+    )
+    assert result["dictations"] == ["dictation", "failed", "failed"]
+    assert 'data-value="failed:dictation" aria-pressed="true"' in result["chips"]
+    assert 'data-value="status:failed"' in result["chips"]
+    assert result["all"] == [None, "failed", "failed"]
+
+
+def test_failure_only_history_does_not_claim_there_were_no_dictations(tmp_path: Path) -> None:
+    html = run_page(
+        tmp_path,
+        SHOWN
+        + """
+shown = { ...shown, words: 0, dictations: 0, failed: 2, apps: [], bars: [] };
+return await open();
+""",
+    )
+    assert "No dictations in this time" not in html
+    assert "2 of 2 dictations" in html
+    assert "No words written" in html

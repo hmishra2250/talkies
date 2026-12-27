@@ -1760,8 +1760,11 @@ class TranscriptStore:
         """Every voice sample with this name (any case); how many there were."""
 
         with self._connect() as connection:
+            # Match diarize.profiles, including names SQLite's ASCII lower() cannot fold.
+            connection.create_function("voice_key", 1, _of_bytes(str.casefold), deterministic=True)
             cursor = connection.execute(
-                "DELETE FROM voice_samples WHERE lower(name) = lower(?)", (name.strip(),)
+                "DELETE FROM voice_samples WHERE voice_key(CAST(name AS BLOB)) = ?",
+                (name.strip().casefold(),),
             )
         return cursor.rowcount
 
@@ -2252,10 +2255,12 @@ class TranscriptStore:
         entries = self.spoken(now)
         with self._connect() as connection:
             lost = connection.execute(
-                "SELECT created_at, app_name FROM transcripts "
-                "WHERE status = 'failed' AND mode = 'dictation'"
+                "SELECT created_at FROM transcripts WHERE status = 'failed' AND mode = 'dictation'"
             ).fetchall()
-        first_day = min((entry["day"] for entry in entries), default=today.date())
+        failed_days = [
+            stamp.date() for (created,) in lost if (stamp := _local_stamp(created, now)) is not None
+        ]
+        first_day = min([entry["day"] for entry in entries] + failed_days, default=today.date())
         if days > 0:
             start = today.date() - timedelta(days=days - 1)
             previous = [e for e in entries if start - timedelta(days=days) <= e["day"] < start]
@@ -2309,18 +2314,13 @@ class TranscriptStore:
             apps[entry["app"]] = apps.get(entry["app"], 0) + entry["words"]
             hours[entry["stamp"].weekday()][entry["stamp"].hour // 2] += entry["words"]
         top_apps = sorted(apps.items(), key=lambda item: (-item[1], item[0]))[:INSIGHT_APPS]
-        failed = [
-            name or "Other apps"
-            for created, name in lost
-            if (stamp := _local_stamp(created, now)) is not None and stamp.date() >= start
-        ]
         previous_wpm = _pace([entry for entry in previous if entry["mode"] == "dictation"])
         streak = _streaks({entry["day"] for entry in entries}, today.date())
         return {
             "days": days,
             "since": start.isoformat(),
             "until": today.date().isoformat(),
-            "first_day": first_day.isoformat() if entries else None,
+            "first_day": first_day.isoformat() if entries or failed_days else None,
             "words": words,
             "dictations": len(dictations),
             "notes": len(current) - len(dictations),
@@ -2330,7 +2330,7 @@ class TranscriptStore:
             "typing_wpm": typing_wpm,
             "saved_minutes": round(max(0.0, saved_minutes), 1),
             "seconds": round(sum(float(entry["seconds"] or 0) for entry in dictations), 1),
-            "failed": len(failed),
+            "failed": sum(day >= start for day in failed_days),
             "bars": _bars(current, start, today.date()),
             "daily": daily,
             "weekly": weekly,

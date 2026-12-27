@@ -115,7 +115,7 @@ function pageSubtitle() {
 const INSIGHT_RANGES = [[7, "Week"], [30, "Month"], [0, "All time"]];
 
 const FAILED = "failed";
-const isFailure = (filter) => filter === FAILED || filter === "status:failed" || filter.startsWith("recovery:");
+const isFailure = (filter) => filter === FAILED || filter === "status:failed" || filter === "failed:dictation" || filter.startsWith("recovery:");
 // The pull-down has one entry for them all; which of them is a line of choices over the list.
 const shownFilter = () => (isFailure(S.hist.filter) ? FAILED : S.hist.filter);
 
@@ -143,6 +143,7 @@ const FAILURE_KINDS = [
   ["recovery:quiet", "Quiet or silent", "quiet"],
   ["recovery:error", "Stopped by an error", "error"],
   ["recovery:empty", "No audio"],
+  ["failed:dictation", "Failed dictations"],
   ["status:failed", "All"],
 ];
 

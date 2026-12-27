@@ -223,3 +223,28 @@ return {{ before, after, sent: H.sent("/api/options").map((r) => r.body),
     }
     assert result["settings"] == "60"
     assert "at 80 words a minute" in result["elsewhere"], result
+
+
+def test_all_time_includes_failures_before_the_first_success(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    now = datetime(2026, 12, 27, 12).astimezone()
+    _save(store, "dictation", 0, 3.0, status="failed", created_at=now - timedelta(days=10))
+    _save(store, "dictation", 5, 3.0, created_at=now - timedelta(days=2))
+    shown = store.insights(days=0, now=now)
+    assert shown["failed"] == 1
+    assert shown["since"] == "2026-12-17"
+    assert shown["first_day"] == "2026-12-17"
+    assert (shown["words"], shown["dictations"]) == (5, 1)
+    assert store.insights(days=7, now=now)["failed"] == 0
+
+
+def test_only_failed_dictations_still_have_an_all_time_start(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    now = datetime(2026, 12, 27, 12).astimezone()
+    _save(store, "dictation", 0, 3.0, status="failed", created_at=now - timedelta(days=3))
+    _save(store, "meeting", 0, 3.0, status="failed", created_at=now - timedelta(days=8))
+    shown = store.insights(days=0, now=now)
+    assert shown["failed"] == 1
+    assert shown["first_day"] == "2026-12-24"
+    assert shown["since"] == "2026-12-24"
+    assert (shown["words"], shown["dictations"]) == (0, 0)

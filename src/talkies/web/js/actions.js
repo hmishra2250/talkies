@@ -219,7 +219,7 @@ async function retry(item, model = "") {
     }
     replaceItem(response.item);
     staleLists();
-    if (S.hist.filter === "failed" || S.hist.filter.startsWith("recovery:") || S.hist.filter === "status:failed") {
+    if (isFailure(S.hist.filter)) {
       await loadHistory();
     } else if (item.status === "failed" && S.hist.recoveryCounts) {
       // Keep the recovered transcript in view, including on older pages.

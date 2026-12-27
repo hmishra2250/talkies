@@ -10,7 +10,7 @@ function savedInstruction(app) {
 // In place of what a service would be sent, while the switch in Privacy keeps everything here.
 function sendingOff(settings, name) {
   if (!settings.switches?.never_send) return "";
-  return `<button type="button" class="link" data-page-link="settings" data-setting="never_send">Never send anything</button> is on: nothing leaves ${where()}, and ${esc(name)} isn’t used.`;
+  return `<button type="button" class="link" data-page-link="settings" data-setting="never_send">Never send anything</button> is on. ${esc(name)} isn’t used.`;
 }
 
 function rewriteGroup(settings) {
@@ -63,23 +63,22 @@ async function saveRewrite(app, instruction) {
   updatePage();
 }
 
-// What the Settings page's last line says leaves the computer: nothing, unless a CLI was chosen.
+// A local speech model and independently chosen writing and sharing tools.
 function privacyNote(settings) {
-  if (settings.switches?.never_send) return `Never send anything is on: nothing leaves ${where()}, whatever is chosen above.`;
+  if (settings.switches?.never_send) return "Never send anything is on. Talkies blocks external assistants and sharing through its integrations. Other apps can still use words you type or paste and files you sync.";
   const sent = [];
   const cloud = editor(settings);
-  if (cloud) sent.push(`the text you ask to edit goes to ${esc(cloud.company || cloud.name)}`);
+  if (cloud) sent.push(`Text you ask to edit goes to ${esc(cloud.company || cloud.name)}.`);
   const notes = settings.notes_provider || "local";
   if (notes !== "local") {
     const company = notes === "claude-cli" ? "Anthropic" : notes === "codex-cli" ? "OpenAI" : notes;
-    sent.push(`meetings you write up or ask about go to ${esc(company)}`);
+    sent.push(`Meeting write-ups, questions and chat can send text to ${esc(company)}. The assistant can keep its own chat history.`);
   }
   const shadow = settings.shadow_provider;
   if (shadow === "claude" || shadow === "codex") {
-    sent.push(`each dictation goes to ${shadow === "claude" ? "Anthropic" : "OpenAI"} for a second cleanup`);
+    sent.push(`A second cleanup sends non-private dictations to ${shadow === "claude" ? "Anthropic" : "OpenAI"}.`);
   }
-  if (!sent.length) return `Nobody is given your words now: audio and text stay on ${where()}, and the speech model runs here. A button that sends something says so, and to whom.`;
-  return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above. Other text stays here unless you send it somewhere.`;
+  return [`Speech is transcribed on ${where()}.`, ...sent, "Connected assistants and automatic destinations can receive text you allow."].join(" ");
 }
 
 /* Cleanup: one level for the cleanup switches (cleanup.py). None, Light and Standard are sets of

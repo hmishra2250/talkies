@@ -10,11 +10,20 @@ const keepSpan = (days) => KEEP_DAYS.find(([n]) => n === days)?.[1] || `${fmt(da
 // What becomes of dictations that leave their folder, when they are kept for a time only.
 const keptOutside = () => (S.settings?.retention?.words ? ` for ${keepSpan(S.settings.retention.words)} more` : "");
 
-const KEEP = [
-  ["everything", "Everything", "Text and audio stay until you delete them. Voices you name in meetings are recognised in later ones."],
-  ["audio_days", "All text, and audio for", "Long enough to listen back or transcribe again, then the audio is deleted. Voices you name are still recognised."],
-  ["text_only", "Only the text", "Audio is deleted once it’s written down, and voices aren’t remembered."],
-];
+// The three presets change audio and recognition. A separate text expiry still applies.
+function textRetention(now) {
+  return now.words
+    ? `The words of a dictation stay on ${where()} for ${keepSpan(now.words)}, and are then deleted with the audio unless the dictation is in a folder. Voice notes and meeting text stay until deleted.`
+    : `Text stays on ${where()} until you delete it.`;
+}
+
+function keepPresets(now) {
+  return [
+    ["everything", now.words ? "Keep audio" : "Everything", "Keep audio with each saved item. Recognise named speakers in future meetings using local voiceprints."],
+    ["audio_days", now.words ? "Keep audio for" : "All text, and audio for", "Delete older audio. Local voiceprints can still identify named speakers in later meetings."],
+    ["text_only", "Only the text", "Remove new audio after successful transcription. Turn off voice memory."],
+  ];
+}
 
 // What the settings amount to now, in a sentence, for a choice that is no preset (a new install's).
 function keepNow(now) {
@@ -31,8 +40,11 @@ function keepNow(now) {
 }
 
 function keepNote(now) {
-  const only = now?.preset === "text_only" ? " Audio and voices from before you chose this are still here, until you delete them or their time is up." : "";
-  return `Copies that have left Talkies aren’t covered: text pasted into an app, or a meeting sent to an assistant or another service. A recording that failed keeps its audio whatever you choose, so you can try it again.${only}`;
+  const only = now?.preset === "text_only" ? " This choice leaves earlier audio and voice profiles in place. Existing expiry rules still apply." : "";
+  const memory = now?.preset === "custom" && typeof now.voices === "boolean"
+    ? now.voices ? "Voice memory is on. Get permission before remembering voices. " : "Voice memory is off. "
+    : "";
+  return `${memory}${now?.words ? textRetention(now) + " " : ""}Copies that have left Talkies aren’t covered. If transcription fails or returns no text, Talkies keeps the audio for retry even when audio saving is off.${only}`;
 }
 
 function keepConfirm() {
@@ -52,7 +64,7 @@ function keepChoices() {
   const shown = S.keep.ask?.body.preset || now.preset;
   const days = S.keep.ask?.body.days || S.keep.days || now.days;
   const list = KEEP_DAYS.some(([n]) => n === days) ? KEEP_DAYS : [...KEEP_DAYS, [days, keepSpan(days)]];
-  const rows = KEEP.map(([key, label, detail]) => {
+  const rows = keepPresets(now).map(([key, label, detail]) => {
     const picker =
       key === "audio_days"
         ? ` <select class="pop" data-input="keep-days" data-focus="keep-days" aria-label="Keep audio for">${list.map(([n, name]) => `<option value="${n}"${n === days ? " selected" : ""}>${esc(name)}</option>`).join("")}</select>`
@@ -70,13 +82,14 @@ function keepRow() {
   const ask = S.keep.ask;
   const value = (preset, days) => (preset === "audio_days" ? `audio_days:${days}` : preset);
   const current = ask && !ask.body.setting ? value(ask.body.preset, ask.body.days) : value(now.preset, now.days);
+  const audioLabel = now.words ? "Keep audio" : "All text, audio";
   const choices = [
-    ["everything", "Everything"],
-    ...KEEP_DAYS.map(([n, name]) => [`audio_days:${n}`, `All text, audio for ${name}`]),
+    ["everything", now.words ? "Keep audio" : "Everything"],
+    ...KEEP_DAYS.map(([n, name]) => [`audio_days:${n}`, `${audioLabel} for ${name}`]),
     ["text_only", "Only the text"],
   ];
   if (!choices.some(([key]) => key === current)) {
-    choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `All text, audio for ${keepSpan(now.days)}`]);
+    choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `${audioLabel} for ${keepSpan(now.days)}`]);
   }
   const rows = [
     `<div class="fr wraps" data-row="keep"><span><b>What to keep</b><span class="s">Sets the switches below, and whether voices are remembered</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices

@@ -14,7 +14,7 @@ function updateMeetings() {
   if (cap) {
     cap.textContent = live.active
       ? "Transcribed on this device as it happens."
-      : `Talkies ${live.detected ? "noticed a call" : "watches for Zoom, Teams, Meet and other calls"}, and keeps the transcript on ${where()}.`;
+      : "Talkies doesn’t notify other participants. Tell them before recording and get any permission you need.";
   }
   if (acts) {
     const html = live.active
@@ -23,6 +23,7 @@ function updateMeetings() {
     draw(acts, html);
   }
   if (live.active) {
+    paint("mtg-assist", askPanel("Ask about this meeting"));
     const title = region("mtg-title");
     if (title) draw(title, `${recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`);
     const brief = region("mtg-brief");
@@ -58,7 +59,7 @@ function updateMeetings() {
       draw(
         idle,
         (live.detected
-          ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
+          ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record the call to follow a live transcript on ${where()}.</p></div>`
           : "") + upcomingCard(live.upcoming) + calendarLine(),
       );
     }

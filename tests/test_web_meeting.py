@@ -379,3 +379,84 @@ return { facts: html("mt-facts"), copied, toast: nodes.toast.textContent };
     assert 'data-action="mt-number"' in result["facts"] and ">No. 7</button>" in result["facts"]
     assert result["copied"] == ["7"]
     assert result["toast"] == "Copied 7, this meeting’s number"
+
+
+def test_clearing_find_restores_a_corrected_transcript(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk({}, { edited: true, text_only: true,
+  text: "Read <screens> before screens are approved." }));
+const query = nodes.page.querySelector.bind(nodes.page);
+nodes.page.querySelector = (selector) =>
+  query(selector === "[data-said]" ? '[data-said="7"]' : selector);
+lookInMeeting("screens");
+const box = nodes.page.querySelector("[data-said]");
+const marked = box.innerHTML;
+closeFind();
+return { marked, cleared: box.innerHTML, query: find.query, hits: find.hits.length };
+""",
+    )
+    assert result["marked"].count('class="hit"') == 2
+    assert result["cleared"] == "Read &lt;screens&gt; before screens are approved."
+    assert result["query"] == "" and result["hits"] == 0
+
+
+def test_escape_cancels_the_search_still_waiting_to_run(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk());
+const field = nodes.page.querySelector('[data-input="mt-find"]');
+field.value = "screens";
+findSoon(field.value);
+closeFind();
+await H.advance(100);
+return { value: field.value, query: find.query, hits: find.hits.length };
+""",
+    )
+    assert result == {"value": "", "query": "", "hits": 0}
+
+
+def test_a_pending_search_belongs_to_the_meeting_where_it_was_typed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk());
+const field = nodes.page.querySelector('[data-input="mt-find"]');
+field.value = "screens";
+findSoon(field.value);
+const other = { ...talk(), id: 8 };
+H.routes["/api/transcripts/8"] = () => ({ ok: true, item: other });
+openMeeting(other);
+await H.advance(100);
+return { id: S.meeting.id, query: find.query, hits: find.hits.length,
+  value: nodes.page.querySelector('[data-input="mt-find"]').value };
+""",
+    )
+    assert result == {"id": 8, "query": "", "hits": 0, "value": ""}
+
+
+def test_only_the_latest_queued_search_runs_for_the_current_meeting(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk());
+findSoon("morning");
+await H.advance(40);
+findSoon("screens");
+await H.advance(79);
+const waiting = [find.query, find.hits.length];
+await H.advance(1);
+return { waiting, query: find.query, hits: find.hits.length };
+""",
+    )
+    assert result == {"waiting": ["", 0], "query": "screens", "hits": 2}

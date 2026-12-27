@@ -111,6 +111,189 @@ return { skipped, reopened, after: Boolean(region("setup")) };
     assert result["after"] is False
 
 
+@pytest.mark.parametrize("action", ["setup-leave", "setup-done"])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_finishing_setup_keeps_the_rehearsal_until_progress_is_saved(
+    tmp_path: Path, action: str, reopened: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"""
+setup.state = {json.dumps("done" if reopened else "started")};
+await open();
+if ({json.dumps(reopened)}) {{
+  await click({{ action: "setup-open" }});
+  await H.advance(0);
+}}
+await step("try");
+field().value = "My rehearsal is still here.";
+onInput({{ target: {{ dataset: {{ input: "setup-try" }}, value: field().value }} }});
+let refuse = true;
+const save = H.routes["/api/setup"];
+H.routes["/api/setup"] = (request) =>
+  request.body?.state === "done" && refuse
+    ? {{ ok: false, error: "Not enough disk space" }}
+    : save(request);
+await click({{ action: "{action}" }});
+const failed = {{ setup: Boolean(region("setup")), state: setup.state,
+  opened: S.setupOpen, value: field()?.value,
+  notice: {{ text: nodes.toast.textContent, tone: nodes.toast.dataset.tone }} }};
+refuse = false;
+await click({{ action: "{action}" }});
+return {{ failed, saved: {{ setup: Boolean(region("setup")),
+  state: setup.state, opened: S.setupOpen }} }};
+""",
+    )
+    assert result["failed"]["setup"] is True
+    assert result["failed"]["state"] == ("done" if reopened else "started")
+    assert result["failed"]["opened"] is reopened
+    assert result["failed"]["value"] == "My rehearsal is still here."
+    assert result["failed"]["notice"]["tone"] == "error"
+    assert "Not enough disk space" in result["failed"]["notice"]["text"]
+    assert result["saved"] == {"setup": False, "state": "done", "opened": False}
+
+
+def test_finishing_setup_twice_waits_for_one_save(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await step("try");
+let answer;
+const save = H.routes["/api/setup"];
+H.routes["/api/setup"] = (request) => request.body?.state === "done"
+  ? new Promise((resolve) => { answer = () => resolve(save(request)); })
+  : save(request);
+const first = click({ action: "setup-done" });
+await H.advance(0);
+const pending = { setup: Boolean(region("setup")), state: setup.state, on: part("step-on") };
+const second = click({ action: "setup-leave" });
+await H.advance(0);
+const requests = H.sent("/api/setup").filter((r) => r.body?.state === "done").length;
+if (requests !== 1) return { pending, requests };
+answer();
+await Promise.all([first, second]);
+return { pending, requests, state: setup.state, setup: Boolean(region("setup")) };
+""",
+    )
+    assert result["pending"]["setup"] is True and result["pending"]["state"] == "started"
+    assert "disabled" in result["pending"]["on"] and "Saving" in result["pending"]["on"]
+    assert result["requests"] == 1
+    assert result["state"] == "done" and result["setup"] is False
+
+
+def test_a_setup_save_that_never_answers_leaves_a_manual_retry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await step("try");
+field().value = "Keep my rehearsal.";
+onInput({ target: { dataset: { input: "setup-try" }, value: field().value } });
+const save = H.routes["/api/setup"];
+let stall = true;
+H.routes["/api/setup"] = (request) => request.body?.state === "done" && stall
+  ? new Promise(() => {}) : save(request);
+let settled = false;
+const request = click({ action: "setup-done" }).then(() => { settled = true; });
+await H.advance(7000);
+const waiting = { settled, on: part("step-on") };
+await H.advance(2000);
+const failed = { settled, setup: Boolean(region("setup")), value: field()?.value,
+  on: part("step-on"), state: setup.state, error: nodes.toast.textContent,
+  requests: H.sent("/api/setup").filter((r) => r.body?.state === "done").length };
+if (!settled) return { waiting, failed };
+await request;
+stall = false;
+await click({ action: "setup-done" });
+return { waiting, failed, retried: { state: setup.state, setup: Boolean(region("setup")),
+  requests: H.sent("/api/setup").filter((r) => r.body?.state === "done").length } };
+""",
+    )
+    assert result["waiting"]["settled"] is False
+    assert "Saving" in result["waiting"]["on"] and "disabled" in result["waiting"]["on"]
+    assert result["failed"]["settled"] is True
+    assert result["failed"]["setup"] is True and result["failed"]["state"] == "started"
+    assert result["failed"]["value"] == "Keep my rehearsal."
+    assert "Talkies isn’t answering" in result["failed"]["error"]
+    assert "disabled" not in result["failed"]["on"]
+    assert result["failed"]["requests"] == 1
+    assert result["retried"] == {"state": "done", "setup": False, "requests": 2}
+
+
+@pytest.mark.parametrize("words", [0, 7])
+def test_setup_explains_text_expiry_once_and_keeps_privacy_discoverable(
+    tmp_path: Path, words: int
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f'kept = {{ ...kept, preset: "everything", words: {words} }};'
+        + """
+await open();
+await step("keep");
+return part("step-main");
+""",
+    )
+    if words:
+        assert "The words of a dictation stay" in result
+        assert "The words of dictations can go by themselves too" not in result
+    else:
+        assert "The words of dictations can go by themselves too" in result
+    assert "Privacy" in result or "Settings" in result
+
+
+@pytest.mark.parametrize("answer", [None, {}])
+def test_setup_waits_for_model_status_and_accepts_an_older_working_service(
+    tmp_path: Path, answer: dict | None
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"service = {json.dumps(answer)};"
+        + """
+await open();
+await step("model");
+const unknown = { done: stepDone("model"), main: part("step-main"), status: part("status-model") };
+await step("try");
+unknown.try = part("step-state");
+// Older services report a running state before the model_ready field was added.
+service = { state: "idle", model: "parakeet-tdt-0.6b-v3" };
+await loadHealth();
+await step("model");
+return { unknown, ready: { done: stepDone("model"), main: part("step-main") } };
+""",
+    )
+    assert result["unknown"]["done"] is False
+    assert "Waiting for Talkies" in result["unknown"]["status"]
+    assert "Checking the speech model" in result["unknown"]["main"]
+    assert "Downloaded" not in result["unknown"]["main"]
+    assert 'data-action="model-download"' not in result["unknown"]["main"]
+    assert "Checking the speech model" in result["unknown"]["try"]
+    assert 'data-step="model"' not in result["unknown"]["try"]
+    assert result["ready"]["done"] is True
+    assert "Downloaded" in result["ready"]["main"]
+
+
+@pytest.mark.parametrize(("words", "expected"), [(0, "Everything"), (7, "Audio until deleted")])
+def test_setup_keep_status_respects_the_separate_expiry_of_dictation_text(
+    tmp_path: Path, words: int, expected: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f'kept = {{ ...kept, preset: "everything", words: {words} }};'
+        + """
+await open();
+return part("status-keep");
+""",
+    )
+    assert f">{expected}<" in result
+
+
 @pytest.mark.parametrize("provider", ["claude-cli", "codex-cli"])
 def test_setup_opened_again_does_not_say_nothing_leaves_when_edits_go_to_the_cloud(
     tmp_path: Path, provider: str
@@ -1238,7 +1421,8 @@ return { before, chosen, after: part("mtg-keep") };
     )
     assert "Before your first meeting" in result["before"]
     assert 'value="text_only" data-input="keep"' in result["chosen"]  # still there to change
-    assert "from before you chose this" in result["chosen"]
+    assert "earlier audio and voice profiles in place" in result["chosen"]
+    assert "Existing expiry rules still apply" in result["chosen"]
     assert result["after"] == ""
 
 

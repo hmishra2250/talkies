@@ -32,6 +32,8 @@ function chatFocus() {
 // this computer may; for any other the line and its button do (answerers.js).
 const chatNeeds = () => Boolean(S.chat.unavailable) && !S.chat.private && nobodyAnswers();
 
+const chatBlocked = () => Boolean(S.settings?.switches?.never_send && (S.chat.model?.cloud || S.chat.pendingConsent));
+
 function chatWho() {
   const c = S.chat;
   if (c.unavailable) return chatNeeds() ? "" : c.unavailable;
@@ -55,23 +57,24 @@ function chatWaited() {
 function chatHtml() {
   const c = S.chat;
   if (!c.loaded) return `<p class="note" style="margin:0">Loading the chat…</p>`;
-  const who = chatWho();
+  const blocked = chatBlocked();
+  const who = blocked ? "“Never send anything” is on. Choose a model on this computer to chat about this meeting." : chatWho();
   const messages = c.thread?.messages || [];
   const log = messages.map(chatMessage).join("");
   const parts = [`<div class="chat-log" data-region="chat-log">${log}</div>`];
   if (c.busy) parts.push(`<div class="chat-wait"><span class="note" style="margin:0" data-region="chat-wait">${chatWaited()}</span><button type="button" class="btn" data-action="chat-cancel">Cancel</button></div>`);
   if (c.error) parts.push(`<p class="note err">${esc(c.error)}</p>`);
-  if (c.pendingConsent) {
+  if (!blocked && c.pendingConsent) {
     parts.push(`<div class="chat-consent"><p class="note" style="margin:0"><b>${esc(c.consent)}</b></p><div class="acts" style="margin:8px 0 0"><button type="button" class="btn pri" data-action="chat-consent">Send</button><button type="button" class="btn" data-action="chat-consent-cancel">Cancel</button></div></div>`);
   }
-  if (!c.unavailable) {
+  if (!blocked && !c.unavailable) {
     const off = c.busy || c.pendingConsent ? " disabled" : "";
     parts.push(`<div class="ask chat-starters">${ASK.map(([preset, label]) => `<button type="button" class="chip" data-action="chat-ask" data-preset="${preset}"${off}>${label}</button>`).join("")}</div>`);
     parts.push(`<form class="askq" data-form="chat"><input class="field" name="question" data-input="chat-q" maxlength="2000" placeholder="Ask about this meeting" aria-label="Ask about this meeting" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri"${off}>Send</button></form>`);
   }
   const clear = messages.length
     ? c.confirmClear
-      ? `<span class="acts" style="margin:0"><span class="note" style="margin:0">Delete this chat${c.model?.cloud ? `, and ${esc(c.model.server)}’s copy of it` : ""}?</span><button type="button" class="btn" data-action="chat-clear-yes">Delete</button><button type="button" class="btn" data-action="chat-clear-no">Keep</button></span>`
+      ? `<span class="acts" style="margin:0"><span class="note" style="margin:0">Delete this chat from this computer? Talkies also tries to delete its local Claude Code or Codex sessions. It can’t recall anything already sent.</span><button type="button" class="btn" data-action="chat-clear-yes">Delete</button><button type="button" class="btn" data-action="chat-clear-no">Keep</button></span>`
       : `<button type="button" class="link" data-action="chat-clear">Clear chat</button>`
     : "";
   if (chatNeeds()) parts.push(needModel());
@@ -84,6 +87,8 @@ function chatHtml() {
 function updateChat(focus = null) {
   const box = region("chat");
   if (!box || !S.chatTarget) return;
+  // A first-use prompt cannot survive a change to local-only operation. Keep its draft.
+  if (S.settings?.switches?.never_send) S.chat.pendingConsent = null;
   const key = chatKey(S.chatTarget);
   if (S.chat.key !== key) {
     window.clearTimeout(chatTimer);
@@ -170,7 +175,7 @@ async function loadChat() {
 // that answers).
 async function askChat({ question = "", preset = "", consent = "" } = {}) {
   const c = S.chat;
-  if (c.busy || !c.target) return;
+  if (c.busy || !c.target || chatBlocked()) return;
   const key = c.key;
   const gen = chatGen;
   const current = () => S.chat.key === key && chatGen === gen;
