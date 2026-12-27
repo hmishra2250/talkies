@@ -67,8 +67,12 @@ under General, opens it.
   With none here, setup passes it by. If you can't type `talkies` in a terminal yet, as after
   installing the Mac disk image, one press here puts the command in place. Both are in **Settings ›
   Connections** too.
-- **Try it.** Read a line aloud into a text field on the page. It shows what Talkies heard and
-  what it tidied, lets you try another, and then ticks off your first dictation in another app.
+- **Try it.** Read a line into the practice box. For English you can pick **Message**,
+  **Code prompt** or **Follow-up** before you start. Talkies shows the words and what it
+  tidied. To check a real destination, open a blank document in another app and dictate there.
+  Return to setup and confirm whether your words appeared. **No, help me** shows how to
+  retry. **Copy saved words** puts the text on the clipboard. You can finish setup without
+  confirming a paste.
   If nothing arrives it says what failed: the key wasn't seen, the microphone was silent (with its
   name, and another to choose), no words were heard, the cursor had left the field, or the paste
   was blocked. **Try again** gives you the same line.
@@ -94,18 +98,26 @@ corrupt; setup reports that failure and offers the existing local retry.
 
 ## Home
 
-Home leads with what is waiting for you. A meeting in your calendar within the hour comes first (if
-Talkies may read your calendar): when it is, with whom, one line worth knowing, such as "You owe
-Priya the runbook", and **Join and record** or **Record it** (`J`). Otherwise it says how many things
-wait, or that nothing does. Beside it are your talk key, **Record a meeting** and **Record a voice
-note**; for your first 20 dictations, how to use the key is the headline instead, with what to do
-when a word came out wrong. While a meeting or a voice note records, that leads, with **Stop and save**.
+While Talkies records, Home shows the recording and its stop action. Otherwise it gives you
+one place to resume work. The talk key stays nearby. If you have no history yet, Home shows
+how to use it.
 
-What needs a look or is offered is one card, a line each. A recording from the last week that wasn't
-written, though its sound is kept, is one of them, with **Try again**; the number beside History in
-the sidebar counts these, and is the only number there. So is the meeting that just ended, with what
-it needs next (**Name the voices**, **Write notes** or **Read them**), until you open it or a day
-has passed.
+- **Review and copy** opens a recent dictation when Talkies saved words but could not
+  confirm the paste. Check the destination before pasting to avoid duplicates. Copying
+  the saved text, a later successful paste or **Hide reminder** puts the prompt away.
+  The reminder covers the past seven days and leaves out private recordings. Hiding it
+  leaves the recording in History.
+- With calendar access, a meeting in the next hour offers **Join and record** or
+  **Record it** (`J`). If a missed paste needs attention, the meeting is still visible below.
+- Open tasks and recordings that need another try appear with their next action.
+  **Try again** uses retained audio. When a paste fails and part of the recording is missing,
+  you can still copy the words that were saved. Check the warning before using them.
+- **Write notes** or **Review notes** helps finish a recent meeting. Opening the transcript
+  leaves unfinished notes on Home. **Put away** dismisses the reminder, and the recording
+  stays in Meetings.
+- **Review the day** returns to the latest eligible day, even if you last looked at a different
+  date. Choose what goes in the update. Private recordings stay out. With only private
+  recordings, open History directly.
 
 Below are your last four dictations, each with its number: pressing it, on the page or on the
 keyboard, copies that one. If a model can answer, a box to ask your meetings a question follows
@@ -269,12 +281,18 @@ where it was.
 
 ## Insights
 
-If a name keeps coming out wrong and its spelling is certain, that comes first, with how it was
-written instead, how often, and a button to always write it right. From the next day on, **Put
-right** says how often it has been wrong since. Then the words of the week, the month or all time, a
-chart (point at a bar, or go along them with the arrow keys, for its numbers), the apps you dictate
-in, and whether everything was written. Every count opens what it counted, in History. Meetings
-aren't counted.
+If Talkies keeps getting a name wrong and has a spelling to suggest, you can review that
+change first. **Put right** shows how often it has gone wrong since.
+
+Choose a week, month or all time. The count of days with saved words includes dictations and
+voice notes in the selected period. Imports and private recordings can contribute. Meetings
+are separate. **Review your latest day** opens the most recent eligible date in that range.
+Private items stay out of shared updates.
+
+**Recording outcomes** separates problems such as a failed paste with saved text from a
+successful recording. A later copy is counted separately. Talkies cannot see whether you
+actually pasted that copy in the destination. The typing estimate uses the speed you set and
+dictations with a measured duration. It excludes waiting and editing.
 
 ## What Talkies keeps
 
@@ -306,8 +324,9 @@ text and no new voice profiles, choose **Only the text** and leave voice memory 
   you.
 - **Only the text** applies from the next recording. Older audio is still deleted at the age set
   for it, and voices already remembered stay until you forget them.
-- A recording that failed, or has no text yet, keeps its audio whatever you choose, so you can try
-  it again.
+- A transcription failure or a recording without words keeps its audio for another try.
+  When only the paste failed and the transcript is complete, your normal audio rule applies.
+  A partial capture with a failed paste keeps its recovery audio.
 - What you delete or empty in History is also written over in its database, so the words don't stay
   behind in that file; copies in backups (Time Machine), in snapshots of the file system and in what
   a disk keeps by itself are beyond Talkies.
@@ -428,6 +447,24 @@ Why does [1] return null when [2] is set?
   dictations there reads those as well. **Transcribe again** puts the numbers back.
 - It is off until you turn it on, as you may copy something for another reason while you talk, and
   the text may be for somebody who shouldn't see that.
+
+### Check details
+
+Open a saved dictation, voice note or meeting transcript. Under **More**, choose **Check
+details**. You can also search for the command with ⌘K on Mac or Ctrl+K on Linux.
+
+- Read the highlighted number, address, date, code or identifier in context. The list is a
+  prompt to check your work. It can miss important words, including names and negations.
+  It shows up to 100 matches and scans up to 500,000 UTF-16 code units.
+- Choose **Hear** when a matching timed passage and its audio are available. **Fix** opens
+  the existing editor with the detail selected. **Copy** copies just that detail.
+- For a dictation or original voice note up to 12,000 characters without attached clipboard
+  text, **Code and numbers** previews local formatting. For example, “port eight zero eight
+  zero” can become “port 8080”. Compare the original before choosing **Copy text**.
+  This leaves the stored transcript unchanged.
+
+Close with **Done** or Escape. If the recording changes while the sheet is open, reopen it
+to work from the current words.
 
 ### Look it over
 
@@ -983,6 +1020,18 @@ she came second" stays a sentence, as do "first of all" and "at first". Said far
 is wrong" and "add a bullet point about pricing" are sentences about one.
 
 ### Snippets
+
+Open a nonprivate dictation or voice note, then choose **More › Save as snippet**.
+If you are viewing a different version of a note, the draft uses the displayed wording.
+Review the text and choose a phrase of 2 to 60 characters. Save up to 4,000 characters of
+text. Cancel leaves your Dictionary alone. A saved snippet is independent of its source.
+Deleting the recording leaves the snippet in Dictionary until you delete it there.
+
+Say the phrase in a mode that uses snippets. To reuse it silently, choose **Copy** beside
+the phrase in Dictionary, or press ⌘K on Mac or Ctrl+K on Linux and choose **Copy a snippet**.
+On Mac you can also open the panel over another app with ⌃⌘K, search for “snippet”, press
+Return and select a phrase. Only the phrase names appear there. Copying leaves the next
+paste to you.
 
 Snippets write saved text when you say a phrase: "my calendar link" becomes the link, "sign off"
 your signature, line breaks included. Add them on the Dictionary page or in `[snippets]`:
@@ -2934,9 +2983,9 @@ new one, nothing is changed: Talkies says how much it needs instead of starting.
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
 rows; note and meeting audio is kept until you delete it, unless you
-[choose otherwise](#what-talkies-keeps). Never pruned is the audio of a dictation that failed or was
-recovered after a crash (it can still be transcribed again), or one with no transcript at all: it
-stays until you discard it, or until the whole dictation is older than you keep dictations for.
+[choose otherwise](#what-talkies-keeps). Audio retained for recovery, including speech that
+couldn’t be transcribed, stays until the recording itself is removed. When only delivery failed
+and the words are complete, audio follows the usual retention rule.
 Talkies' folders are private to your account (0700, files 0600). The window's data is served on
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).

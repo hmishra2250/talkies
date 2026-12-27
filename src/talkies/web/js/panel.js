@@ -341,7 +341,7 @@ function panelStrip() {
     const about = service.paused ? `Paused at ${fmtDur(service.recorded || 0)}. ${service.mode === "note" ? "Voice note" : "Meeting"}${sinceWhen(service.started_at)}` : `Recording ${what}${sinceWhen(service.started_at)}`;
     lines.push(`<div class="pp-line"><i class="pp-dot${service.paused ? " off" : ""}"></i><span>${esc(about)}</span>${panelButton("stop", "Stop", "⌘.")}</div>`);
   }
-  if (next && !S.offline) {
+  if (next && !S.offline && !P.snippetStep) {
     lines.push(`<div class="pp-line">${svg("people")}<span><b>${esc(next.title || "Your next meeting")}</b> ${esc(untilText(next.start))}</span>${next.link ? panelButton("join", "Join and record", "⌘J") : ""}</div>`);
   }
   if (refused) lines.push(`<div class="pp-line">${svg("lock")}<span>What’s typed there is hidden, as a password is. Nothing is pasted, only copied.</span></div>`);
@@ -362,8 +362,9 @@ function panelFoot() {
     if (hasAnswer()) buttons.push(["take", paste, "↩", true], ["copy", "Copy", "⌘↩"]);
     else if (S.askMtg.phase === "agree") buttons.push(["take", "Ask", "↩", true]);
     buttons.push(["back", "Back", "esc"]);
-  } else if (row?.snippet) {
-    buttons.push(["take", "Copy", "↩", true], ["back", "Back", "esc"]);
+  } else if (P.snippetStep) {
+    if (row?.snippet) buttons.push(["take", "Copy", "↩", true]);
+    buttons.push(["back", "Back", "esc"]);
   } else if (thing) {
     const long = thing.mode === "meeting";
     buttons.push(["take", long ? "Open in Talkies" : paste, "↩", true], ["copy", "Copy", "⌘↩"]);
@@ -392,7 +393,7 @@ function panelDo(action, row = PANEL.lit()) {
     const mode = { note: "note", dictation: "dictation" }[service.mode] || "meeting";
     if (service.state === "recording") panelTell(`/api/${mode}/stop`);
   } else if (action === "join") {
-    if (P.view?.next?.link) panelJoin(P.view.next.start);
+    if (!P.snippetStep && P.view?.next?.link) panelJoin(P.view.next.start);
   } else if (action === "back") panelBack();
   else if (P.sheet === "answer") {
     if (S.askMtg.phase === "agree" && action === "take") panelAsk(S.askMtg.question, true);
@@ -428,7 +429,7 @@ function panelKey(event, row) {
   const field = panelField();
   P.said = "";
   if (P.snippetStep) {
-    if (key === "Escape" || (key === "ArrowLeft" && !field.value)) {
+    if (key === "Escape" || (["ArrowLeft", "Backspace"].includes(key) && !field.value)) {
       panelDo("back");
       return true;
     }

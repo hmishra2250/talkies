@@ -1471,10 +1471,12 @@ await dictate();
 await H.advance(1000);
 const before = part("step-main");
 await click({ action: "setup-external-no", id: "7" });
-return { before, after: part("step-main"), steps: setup.steps, text: field().value };
+return { before, after: part("step-main"), title:part("step-title"), sample:field().placeholder,
+  steps:setup.steps, text:field().value };
 """,
     )
     assert "elsewhere" not in result["steps"] and result["text"] == ""
+    assert "Trying another app" in result["title"] and "lunch" not in result["sample"]
     assert "It worked" not in result["before"]
     if status in {"pasted", "saved"}:
         assert "Notes &lt;draft&gt;" in result["before"]

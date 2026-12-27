@@ -1,24 +1,21 @@
 # Talkies design system
 
-Talkies has one job: you hold a key, speak, let go, and your words appear at the cursor. Nothing
-leaves the machine. The design is built around that job. It should be calm while you work, clear
-at the moment the text lands, and quiet about everything else.
-
-This file covers the web dashboard (`src/talkies/web/`), the macOS recording pill
-(`src/talkies/macos_overlay.py`), the Linux Tk overlay, and the native macOS shell spec that
-`macos_app.py` implements.
+For current desktop decisions, start with the [product and design brief](../DESIGN.md).
+This longer reference preserves the original component, overlay and native shell studies.
+The color, type and motion tables in sections 2–5 describe an earlier exploration. Use the
+[live stylesheet](../src/talkies/web/app.css) for the active tokens.
 
 ## 1. Principles
 
-| Principle | What it means here | Why it works |
-| --- | --- | --- |
-| **Calm technology** | The app lives at the edge of attention: a small pill while you speak, nothing when you don't. The dashboard has no badges, unread counts or charts. | Weiser and Brown: tools that move between the periphery and the centre of attention only when needed earn trust and cost little attention. |
-| **Your words are the content** | Transcripts are set in a book serif (New York on macOS). Chrome, labels and controls use the system sans. | Changing the typeface separates *what you said* from *the app*, so the history reads like a notebook, not a log. |
-| **Peak–end** | The two moments people remember are the paste (the peak) and the confirmation as the pill fades (the end). Both get the strongest colour (Aqua Splash), a small scale pop on the check, and the word count. Everything else stays neutral. | Kahneman's peak–end rule: people judge an experience mostly by its most intense moment and how it ends. |
-| **Progressive disclosure** | An item in History is its words, its sound and one line of facts, over a bar with the four things done most and their keys; the rest waits in More. Audio, mode labels, retry and the raw key binding only appear when they apply. Dictation is the default mode, so it is not labelled; notes and meetings are. | Hick's law: fewer visible choices mean faster decisions. Default states are not repeated on every row. |
-| **Visible trust** | Every surface says where the data lives ("Transcribed on this device. Nothing is uploaded."), the settings page explains it in full, and permissions are shown in plain language. No network fonts, no CDN, no telemetry. | Privacy that people can see reduces the uncertainty that stops them dictating sensitive things. |
-| **Competence feedback** | The history page leads with one sentence: "58 words today, 117 this week. You speak at 152 wpm, about 3.8× faster than typing." | A concrete, personal benefit reinforces the habit (self-efficacy) better than a grid of KPI cards. |
-| **Keyboard first, never hover-only** | ⌘K finds any command, page, setting or recording, and shows each command's own key; `?` lists the keys. One table (`web/js/commands.js`) gives the palette, the window's keys, that list and both windows' menus: a new command goes there. The panel over any app (⌃⌘K, `web/js/panel.js`) is the same palette with rows of its own: what a key does now stands along its foot, as buttons, and what records stands above the list, never in it, so Return can’t stop a meeting. `/` or ⌘F focuses search, arrow keys move the status filter, ⌘↩ saves an edit and Esc discards it. Every action is a visible button (icon plus tooltip and aria-label). Hover only adds a tint. | The window runs in a WKWebView and on touchpads; essential actions can't depend on hover. |
+| Principle | What it means here |
+| --- | --- |
+| Respect attention | Make the listening state clear. Keep detailed charts in Insights and recovery work on Home. |
+| Preserve the speaker’s words | Use the bundled reading face and show context around a proposed edit. Let people compare, copy or leave the original alone. |
+| Name the actual outcome | Distinguish saved, copied, paste attempted and arrival confirmed by the speaker. Keep missing audio visible after a retry. |
+| Reveal complexity gradually | Keep common actions beside the transcript. Put advanced review and reuse under More and in the command palette. |
+| Make boundaries visible | Explain microphone access, local transcription, retention and optional external processing where the choice is made. |
+| Make numbers accountable | Label typing estimates and imported activity. Show saved words and delivery problems separately. |
+| Make the keyboard sufficient | Provide visible controls alongside shortcuts and a predictable way back after Escape. |
 
 ## 2. Colour
 
@@ -121,17 +118,17 @@ shows a static waveform.
   `--ink2`, the chosen one at full strength. A number only where something needs the user (recordings
   that can be tried again), never a total. The service's state shows only when it isn't ready, above
   Settings, so that nothing moves.
-- **Home's headline**: the one most pressing thing, of a recording under way, the next meeting, how
-  many things are due or left to do, or that nothing is. Under it, what the numbers count. When
-  nothing waits, the space stays empty.
+- **Home’s headline** follows the most immediate task. Show an active recording, a recent
+  missed paste, the next meeting, unfinished work, recent meeting notes or a review of the
+  latest eligible day. Hiding a reminder keeps the recording intact.
 - **Home is one headline and two lists**: what is still to do, and the last dictations. The two
   recordings to start stand beside the headline with the talk key. What needs a look or is offered
   is one card of quiet lines, their marks in one column and their words in the next (`homeRows()`).
   A dictation has "Copy" and its number, the key that does it, as plain words; the button's shape comes
   with the pointer or the keyboard. The question box is there only with a model to ask. What was decided is in To-dos.
-- **How to dictate** is Home's headline for the first 20 dictations, with the whole of it in order:
-  click where the words should go, hold, talk, let go; and, once there is one, what to do about a
-  word that came out wrong.
+- **How to dictate** leads when there is no earlier work to return to. Keep the talk key
+  nearby once recordings exist. Setup lets someone try realistic lines and check an external
+  paste before confirming it.
 - **A day is said in words** ("Sat, Jan 16"), on the button that sets it too: the system's date box
   only takes a day further off. A search field's × is drawn in the window's ink.
 - **Headings** of 20px and more are in `--f-disp`, all of them.
@@ -142,10 +139,9 @@ shows a static waveform.
   the page it belongs to and never on Home, once per page (`needModel()` in `answerers.js`).
 - **Toolbar** (sticky, blurred): search with a `/` hint key, segmented status filter with counts
   (Cancelled and Failed hide at zero), refresh.
-- **Timeline entry**: time gutter (mode label only for notes and meetings) | serif text, then a
-  footer with status tag, words, duration, audio player, and icon actions (copy, edit,
-  cancel/restore). Failed rows show the reason and a primary **Try again** button.
-  Entries are grouped under Today, Yesterday, weekday or date.
+- **Timeline entry** keeps reading, playback and correction together. For a missed paste with
+  saved text, Copy is primary. Offer Try again where speech is missing and audio remains.
+  Check details and Save as snippet belong to the item whose words they use.
 - **Editor**: inline serif textarea; Save (primary), Discard, ⌘↩ and Esc.
 - **Audio player**: round play/pause button; a progress line appears while playing.
 - **Key caps**: one, an outline in the ink of what it stands in, 18px high, for a key in a button, a
@@ -381,9 +377,9 @@ iconutil -c icns Talkies.iconset -o Talkies.icns
 To re-render the PNG after editing the SVG, open it in headless Chrome with
 `--default-background-color=00000000 --window-size=1024,1024 --screenshot`.
 
-## 9. Data the UI would use if the API offered it
+## 9. Data and display
 
-- `app_name` on history items (the store already records it, but `_normalise_transcript` drops it).
-  `web/js` already shows "in Slack" in the entry footer when `item.app_name` is present.
-- `busy` is already used ("Transcribing…" in the sidebar).
-- A `level` field for the pill (see section 7).
+History items can include an app name. Render it as text, and keep it optional. A Home
+reminder about a missed paste needs the record identifier and date, plus the destination if
+known. It does not need the sentence. When a user opens the record, check the saved version
+again before copying a formatted preview or replacing corrected words.

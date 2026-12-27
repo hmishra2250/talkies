@@ -847,6 +847,7 @@ html[data-skin="gnome"] .pick .s { font-size: 13px; line-height: 18px; }
 .heard + .p { margin-top: 2px; }
 .else { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); }
 .else h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: var(--ui-strong); }
+.else .acts + .p { margin-top: 12px; }
 .else h4 svg { color: var(--ok); stroke-width: 2.4; }
 
 /* What to keep: three radio rows. */
@@ -2320,7 +2321,7 @@ html[data-panel] .pal-box { inset: 0; width: auto; max-height: none; transform: 
 /* In a browser it is shown at its size, as it stands over an app. */
 @media (min-width: 641px) or (min-height: 485px) {
   html[data-panel] body { background: var(--flat); }
-  html[data-panel] .pal-box { inset: 18% auto auto 50%; width: 640px; height: 484px; transform: translateX(-50%); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.38); }
+  html[data-panel] .pal-box { inset: min(18%, max(0px, 50% - 242px)) auto auto 50%; width: min(640px, 100%); height: min(484px, 100%); transform: translateX(-50%); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.38); }
 }
 html[data-panel] .pal-field { height: 52px; }
 html[data-panel] .pal-list:has(.pal-row) { flex: 1; }

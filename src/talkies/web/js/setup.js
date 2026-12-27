@@ -128,6 +128,7 @@ function stepStatus(key) {
   }
   if (key === "assistants") return [assistantsStatus()];
   if (key === "pace") return [stepDone("pace") ? `You type ${typingNow()} words a minute` : "Optional, 40 seconds"];
+  if (S.trial?.elsewhere && S.trial.externalConfirmed !== S.trial.elsewhere.id) return ["Check the other app"];
   return [stepDone("elsewhere") ? "Tried another app" : stepDone("try") ? "Now try another app" : "Your first dictation"];
 }
 
@@ -623,16 +624,18 @@ function viewTry() {
   const trial = S.trial;
   const field = nodes.page.querySelector('[data-input="setup-try"]');
   if (field) {
-    if (field.placeholder !== trialLine()) field.placeholder = trialLine();
+    const prompt = trial.elsewhere ? "You can practice again here." : trialLine();
+    if (field.placeholder !== prompt) field.placeholder = prompt;
     if (document.activeElement !== field && field.value !== trial.text) field.value = trial.text;
     grow(field);
   }
   const lit = Boolean(S.liveSetup?.key_down) || trial.phase === "listening";
   const landed = trial.phase === "landed" && trial.item;
-  paint("step-title", landed ? "What Talkies wrote" : STEP_TITLES.try);
-  if (landed) paint("step-lead", '<p class="p" id="try-line">Read through the text. Look closely at names and numbers.</p>');
+  paint("step-title", trial.elsewhere ? "Trying another app" : landed ? "What Talkies wrote" : STEP_TITLES.try);
+  if (trial.elsewhere) paint("step-lead", '<p class="p" id="try-line">Check your draft in the other app. You can return to this box for another try.</p>');
+  else if (landed) paint("step-lead", '<p class="p" id="try-line">Read through the text. Look closely at names and numbers.</p>');
   else paint("step-lead", `<p class="p" id="try-line">Hold <span class="keys${lit ? " lit" : ""}">${talkKeyCaps()}</span> and read the line below, then let go.<span class="sr-only"> The line: ${esc(trialLine())}</span></p>${trialExamples()}`);
-  paint("step-state", tryState(trial));
+  paint("step-state", trial.elsewhere && trial.phase !== "blocked" ? "" : tryState(trial));
   paint("step-main", stepDone("try") || trial.elsewhere ? tryElsewhere(trial) : "");
 }
 
@@ -729,7 +732,7 @@ function tryElsewhere(trial) {
     if (item.status === "cancelled") return '<div class="else"><h4>That dictation was cancelled</h4><p class="p">It doesn’t confirm that pasting works. You can try again, or finish setup now.</p></div>';
     const complete = Boolean(item.text?.trim()) && (["pasted", "saved"].includes(item.status) || (deliveryFailed(item) && !deliveryPartial(item)));
     const copy = complete ? `<button type="button" class="btn" data-action="setup-external-copy" data-id="${item.id}"${trial.externalBusy ? " disabled" : ""}>Copy saved words</button>` : `<button type="button" class="btn" data-action="open-item" data-id="${item.id}">Review in History</button>`;
-    const result = item.status === "saved" ? `Pasting is off. The words were saved to the clipboard. Paste them into a blank document with ${mac() ? "⌘V" : "Ctrl+V"}, then check them.` : item.status === "failed" ? "The paste didn’t complete. Your saved recording is in History." : "Talkies sent the paste command, but can’t check what appeared in another app.";
+    const result = !item.text?.trim() ? "There are no words to confirm. Check the recording in History." : item.status === "saved" ? `Pasting is off. The words were saved to the clipboard. Paste them into a blank document with ${mac() ? "⌘V" : "Ctrl+V"}, then check them.` : item.status === "failed" ? "The paste didn’t complete. Your saved recording is in History." : "Talkies sent the paste command, but can’t check what appeared in another app.";
     const question = complete ? `<p class="p">Did your words appear in ${esc(app)}?</p><div class="acts"><button type="button" class="btn" data-action="setup-external-yes" data-id="${item.id}"${trial.externalBusy ? " disabled" : ""}>Yes, they appeared</button><button type="button" class="btn" data-action="setup-external-no" data-id="${item.id}"${trial.externalBusy ? " disabled" : ""}>No, help me</button>${copy}</div>` : `<div class="acts">${copy}</div>`;
     const help = trial.externalHelp ? `<p class="p">Click in a blank document and try again. Check the words before sending. ${setupSteps().some(([key]) => key === "access") ? '<button type="button" class="link" data-action="setup-step" data-step="access">Review permissions</button>' : '<button type="button" class="link" data-page-link="help">Open Help</button>'}</p>` : "";
     return `<div class="else"><h4>Check the other app</h4><p class="p">${result}</p>${question}${help}${trial.externalError ? `<p class="err" role="alert">${esc(trial.externalError)}</p>` : ""}</div>`;

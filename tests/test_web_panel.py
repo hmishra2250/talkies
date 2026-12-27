@@ -393,3 +393,26 @@ return { first, after: sheet(), posts: posts().length };
     )
     assert "would be sent to Example" in result["first"][0] and result["first"][1] == 1
     assert "Maya has it" in result["after"] and result["posts"] == 2
+
+
+def test_snippet_choice_hides_join_and_backspace_clears_names(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+const start = new Date(Date.now() + 120000).toISOString();
+await show({next: { title: "Design review", start, link: true }});
+await panelSnippets();
+const during = strip();
+mod("j");
+typed("zzzz");
+const noMatch = foot();
+typed("");
+key("Backspace");
+await H.advance(200);
+return { during, noMatch, after:strip(), posts:posts(), step:P.snippetStep, names:P.snippets };
+""",
+    )
+    assert "Design review" not in result["during"] and "Back" in result["noMatch"]
+    assert "Design review" in result["after"] and result["posts"] == []
+    assert not result["step"] and result["names"] == []
