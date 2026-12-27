@@ -226,6 +226,40 @@ def test_older_final_revisions_are_retracted_without_translating_history():
     assert sorted(event["source"] for event in view.values()) == ["1", "2"]
 
 
+def test_a_second_voice_renames_the_earlier_lines_and_takes_none_back(monkeypatch, capsys):
+    voices = {"them-1": {}}
+    rows = [final_line(i * 5, i * 5 + 4, f"Line {i}") for i in range(20)]
+    two = [*rows, final_line(100, 104, "Hello", "them-2")]
+    heard = [
+        snapshot(segments=rows, voices=voices),
+        snapshot(segments=two, voices={**voices, "them-2": {}}),
+    ]
+    feed = captions.Captions(lambda s: "En " + s, lines=6)
+    view = {}
+    for at in range(1, 21):
+        apply_events(view, feed.update(snapshot(segments=rows[:at], voices=voices)))
+    assert {event["speaker"] for event in view.values()} == {"Them"} and len(view) == 20
+    asked = []
+    feed.translate = lambda s: asked.append(s) or "En " + s
+    apply_events(view, feed.update(heard[1]))
+    assert len(view) == 21 and asked == ["Hello"]
+    assert {event["speaker"] for event in view.values()} == {"Speaker 1", "Speaker 2"}
+    assert all(event["translation"] == "En " + event["source"] for event in view.values())
+    assert not feed.update(heard[1])  # said once
+
+    # In a terminal the lines read long ago aren't printed anew.
+    local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
+    monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: local)
+    monkeypatch.setattr(writeup, "chat", lambda _model, _prompt, text, **kw: text.upper())
+    monkeypatch.setattr(captions.time, "sleep", lambda s: None)
+    reads = [snapshot(segments=rows[:at], voices=voices) for at in (6, 12, 18, 20)]
+    answers = iter([*reads, heard[1], snapshot(active=False)])
+    assert captions.run(args(), ask=lambda r: next(answers), config=Config()) == 0
+    printed = capsys.readouterr().out
+    assert printed.count("Line 0\n") == printed.count("LINE 0\n") == 1
+    assert "Speaker 2" in printed
+
+
 def test_time_and_voice_corrections_revise_without_translating_again():
     feed = captions.Captions(lambda s: s)
     row = final_line(1, 3, "Hello")
