@@ -1071,6 +1071,7 @@ return part("step-state");
 """,
     )
     assert "can’t hear your keys yet" in result and 'data-step="access"' in result
+    assert RETRY not in result  # nothing to try until it is allowed; the page sees that itself
     assert "Super" not in result
 
 
@@ -1085,12 +1086,16 @@ setup.access = [{ key: "keyboards", state: "needed", log_in_again: true, command
 await open();
 await step("try");
 await H.advance(400);
-return part("step-state");
+const deaf = part("step-state");
+live = { ...live, recording: "dictation" }; // started with the shortcut: no key was seen
+await H.advance(400);
+return { deaf, started: part("step-state") };
 """,
         search="?skin=gnome",
     )
-    assert "can’t hear your keys yet" in result and "Ctrl + Super + Space" in result
-    assert RETRY not in result  # nothing to try until it is allowed; the page sees that itself
+    assert "can’t hear your keys yet" in result["deaf"]
+    assert "Ctrl + Super + Space" in result["deaf"] and RETRY not in result["deaf"]
+    assert "Listening" in result["started"]
 
 
 def test_a_press_too_short_to_record_anything_says_so(tmp_path: Path) -> None:
