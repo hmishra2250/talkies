@@ -53,6 +53,7 @@ NAMES = {
         "chat-sessions",
         "chats",
         "collections",
+        "config",
         "dashboard-port",
         "dashboard-token",
         "dictionary-offers",
