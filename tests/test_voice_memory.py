@@ -1,0 +1,139 @@
+"""Turning voice memory off stops recognition and saved voiceprints, not speaker labels."""
+
+import json
+import time
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+from test_service import _meeting_with_voices, service
+
+from talkies.recording import ActiveRecording
+
+
+@pytest.mark.parametrize("method", ["_your_voice", "_your_voice_known"])
+def test_memory_off_never_reads_or_enrols_the_users_voice(tmp_path, monkeypatch, method):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = False
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("Voice memory is off")
+
+    monkeypatch.setattr(instance.store, "voice_samples", unexpected)
+    monkeypatch.setattr(instance.store, "search", unexpected)
+    monkeypatch.setattr("talkies.daemon.diarize.run_enroll", unexpected)
+    assert not getattr(instance, method)()
+
+
+@pytest.mark.parametrize("remember", [False, True])
+def test_live_speakers_use_the_users_profile_only_with_memory_on(tmp_path, monkeypatch, remember):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = remember
+    sample = {"name": "You", "seconds": 40, "embedding": [1.0, 0.0], "transcript_id": 1}
+    looked = []
+
+    def samples(side):
+        looked.append(side)
+        return [sample] if side == "you" else []
+
+    monkeypatch.setattr(instance.store, "voice_samples", samples)
+    monkeypatch.setattr(instance, "_live_speakers_on", lambda: True)
+    speakers = SimpleNamespace(you=None, start=lambda: None)
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", lambda _path: speakers)
+    active = SimpleNamespace(path=tmp_path / "meeting.wav", known_voices=None, speakers=None)
+    instance._tell_apart_live(active)
+    assert active.speakers is speakers
+    assert speakers.you == ([1.0, 0.0] if remember else None)
+    assert ("you" in looked) == remember
+
+
+@pytest.mark.parametrize("remember", [False, True])
+def test_saved_live_labels_keep_names_without_prints_when_memory_is_off(
+    tmp_path, monkeypatch, remember
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = remember
+    lines = [{"start": 0, "end": 4, "text": "Hello", "speaker": "them", "voice": "them-1"}]
+    voices = {"them-1": {"name": "Priya", "seconds": 4, "embedding": [1.0, 0.0]}}
+    speakers = SimpleNamespace(
+        stop=lambda: None,
+        seal=lambda: None,
+        steps=1,
+        step_seconds=0.1,
+        label=lambda *_a, **_kw: (lines, voices),
+    )
+    active = SimpleNamespace(speakers=speakers, known_voices=None)
+    kept = instance._live_voices(active, {"segments": lines})
+    assert kept["segments"] == lines
+    assert kept["voices"]["them-1"]["name"] == "Priya"
+    assert ("embedding" in kept["voices"]["them-1"]) == remember
+    assert "embedding" in voices["them-1"]  # the in-call result isn't changed
+
+
+@pytest.mark.parametrize("remember", [False, True])
+def test_offline_separation_saves_labels_but_no_prints_with_memory_off(
+    tmp_path, monkeypatch, remember
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = remember
+    meeting = _meeting_with_voices(instance)
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    found = {
+        "turns": [[2, 4, 1], [4, 6, 2]],
+        "voices": {
+            "1": {"seconds": 40, "embedding": [1.0, 0.0]},
+            "2": {"seconds": 20, "embedding": [0.0, 1.0]},
+        },
+    }
+    assert instance._label_voices(meeting, found, None, None, time.perf_counter())["ok"]
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["voices"]["them-1"]["name"] == "Priya"
+    assert metadata["segments"][1]["voice"] == "them-1"
+    assert all(("embedding" in voice) == remember for voice in metadata["voices"].values())
+    assert "embedding" in found["voices"]["1"]
+
+
+def test_switching_memory_off_while_learning_does_not_store_the_profile(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    audio = tmp_path / "dictation.wav"
+    audio.touch()
+    instance.store.save(
+        mode="dictation", text="hello", audio_path=audio, note_path=None, metadata={}
+    )
+
+    def enrolled(_paths):
+        instance.config.behavior.remember_voices = False
+        return {"seconds": 40, "embedding": [1.0, 0.0]}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run_enroll", enrolled)
+    assert instance._your_voice() is None
+    assert instance.store.voice_samples("you") == []
+
+
+def test_switching_off_stops_active_recognition_and_preserves_older_saved_data(
+    tmp_path, monkeypatch
+):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _meeting_with_voices(instance)
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    before = instance.store.get(meeting)["metadata_json"]
+    samples = instance.store.voice_samples("them")
+    active = ActiveRecording("meeting", datetime.now().astimezone(), tmp_path / "live.wav")
+    finishing = ActiveRecording("meeting", datetime.now().astimezone(), tmp_path / "old.wav")
+    for recording in (active, finishing):
+        recording.speakers = SimpleNamespace(you=[1.0, 0.0])
+        recording.known_voices = {"priya": {"embedding": [1.0, 0.0]}}
+    instance.active = active
+    instance._finishing.append(finishing)
+    assert instance.set_option("remember_voices", False)["ok"]
+    for recording in (active, finishing):
+        assert recording.known_voices is None and recording.speakers.you is None
+    assert instance.store.voice_samples("them") == samples
+    assert instance.store.get(meeting)["metadata_json"] == before
+    assert instance._known_voices() == {}
+    instance._learn_voices(
+        meeting,
+        {"them-2": {"name": "New name", "embedding": [0.0, 1.0], "seconds": 60}},
+        named={"them-2"},
+    )
+    assert instance.store.voice_samples("them") == samples

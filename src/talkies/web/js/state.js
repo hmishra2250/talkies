@@ -19,6 +19,7 @@ const S = {
   build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
   insights: new Map(),
+  insightErrors: new Map(), // one range can fail while the others remain available
   insightDays: 30,
   recent: null, // Home's last dictations
   recall: null, // Home's decisions and open action items from meetings (/api/home)

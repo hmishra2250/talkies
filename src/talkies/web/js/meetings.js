@@ -21,14 +21,15 @@ function meetingKind() {
 }
 
 // The layout and the meeting it is drawn for: the Make Private button and the notes box belong to
-// one meeting, so a different meeting (or its privacy changed elsewhere) draws them afresh.
+// one meeting, so a different meeting or changed privacy choices draw them afresh.
 function meetingShape() {
   const kind = meetingKind();
-  if (kind === "live") return `live ${S.live.started_at} ${Boolean(S.live.private)}`;
+  const never = Boolean(S.settings?.switches?.never_send);
+  if (kind === "live") return `live ${S.live.started_at} ${Boolean(S.live.private)} ${never}`;
   if (kind === "failed") return `failed ${S.meetings[0].id}`;
   if (kind !== "after") return kind;
   const last = S.meetings[0];
-  return `after ${last.id} ${Boolean(last.metadata?.private)}`;
+  return `after ${last.id} ${Boolean(last.metadata?.private)} ${never}`;
 }
 
 function privateSwitch(on, id) {
@@ -45,6 +46,11 @@ function askPanel(title) {
   }
   // After the meeting, Ask and Copy name the meeting shown, not "the newest recording".
   const which = !live && last ? ` data-id="${last.id}"` : "";
+  if (S.settings?.switches?.never_send) {
+    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">“Never send anything” is on, so Talkies won’t hand this meeting to an assistant. You can still copy its transcript${!live && localNotes() ? ` or write notes on ${where()}` : ""}.</span>${privateSwitch(false, live ? null : last?.id)}</div>
+      ${!live ? writeUpRow(last?.id ?? null) : ""}
+      <button type="button" class="btn" data-action="mtg-copy"${which}>${svg("copy")}Copy transcript</button></div>`;
+  }
   const seg = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" data-action="ask-with" data-with="${key}" aria-pressed="${S.askWith === key}">${label}</button>`)
     .join("");

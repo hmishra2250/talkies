@@ -68,6 +68,9 @@ async function onClick(event) {
       if (next && document.activeElement !== next) document.querySelector('[data-action="side"]')?.focus();
       break;
     }
+    case "speech-retry":
+      await loadSpeech();
+      break;
     case "model-download":
       await downloadModel();
       break;

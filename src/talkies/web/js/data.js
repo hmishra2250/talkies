@@ -143,9 +143,15 @@ async function loadInsights(days) {
   const typing = S.settings?.options?.typing_wpm;
   // Kept unless counted at another typing speed than the one set now.
   if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
-  const response = await getJson(`/api/insights?days=${days}`);
-  S.insights.set(days, response.insights);
-  return response.insights;
+  S.insightErrors.delete(days);
+  try {
+    const response = await getJson(`/api/insights?days=${days}`);
+    S.insights.set(days, response.insights);
+    return response.insights;
+  } catch (error) {
+    S.insightErrors.set(days, error.message);
+    throw error;
+  }
 }
 
 async function loadRecent() {
@@ -160,7 +166,10 @@ function historyQuery(extra = {}) {
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("recovery", "all");
   if (S.hist.filter.startsWith("recovery:")) query.set("recovery", S.hist.filter.slice(9));
-  if (S.hist.filter.startsWith("status:")) query.set("status", S.hist.filter.slice(7));
+  if (S.hist.filter === "failed:dictation") {
+    query.set("mode", "dictation");
+    query.set("status", "failed");
+  } else if (S.hist.filter.startsWith("status:")) query.set("status", S.hist.filter.slice(7));
   else if (!notesOnly()) query.set("discarded", "no"); // counted, and listed under their own filter (discard.js)
   return query;
 }

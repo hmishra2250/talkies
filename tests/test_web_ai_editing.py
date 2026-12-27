@@ -79,7 +79,7 @@ return { before, after: await shown(), consent: [CONSENT, meetings] };
     assert result["consent"][0] in edit and result["consent"][1] in notes
     assert "Claude Code (Anthropic) rewrites what you dictate" in rewrite
     for group in result["after"]:
-        assert ">Never send anything</button> is on: nothing leaves" in group
+        assert ">Never send anything</button> is on." in group
         assert "Claude Code isn’t used" in group
         assert "sent to" not in group and "rewrites what you dictate" not in group
 
@@ -131,7 +131,7 @@ await click({ action: "edit-provider-confirm" });
 await H.advance(0);
 return { local, asked, cancelled, sent: H.sent("/api/options").map((r) => r.body),
   chosen: page().includes(CONSENT), cancel: page().includes("press Cancel on it to stop"),
-  footer: page().includes("the text you ask to edit goes to Anthropic")
+  footer: page().includes("Text you ask to edit goes to Anthropic")
     && !page().includes("Nothing leaves") };
 """,
     )

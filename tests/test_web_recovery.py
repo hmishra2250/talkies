@@ -145,6 +145,7 @@ return { counted, kinds, older: histFilters().find(([key]) => key === "failed")[
             "Sound, but no text 7",
             "Stopped by an error 11",
             "No audio",
+            "Failed dictations",
             "All",
         ],
         "older": "Needs a look",
@@ -208,4 +209,5 @@ S.settings = { switches: { keep_dictation_audio: false,
 return settingsPage();
 """,
     )
-    assert "A recording that failed keeps its audio whatever you choose" in result
+    assert "If transcription fails or returns no text" in result
+    assert "keeps the audio for retry even when audio saving is off" in result

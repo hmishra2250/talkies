@@ -62,7 +62,7 @@ const PANE_GROUPS = {
   ],
   speech: (c) => [
     // An older service has no pickers: the model as text, as before.
-    ["", S.speech ? speechRows(S.speech, c.service, modelLoaded(c.service)) : [plainModelRow(c.settings, c.service)]],
+    ["", [...speechStatusRows(), ...(S.speech ? speechRows(S.speech, c.service, modelLoaded(c.service)) : S.speechError ? [] : [plainModelRow(c.settings, c.service)])]],
     ["While you speak", [...c.sw("dictate"), ...c.opt("finish_when_quiet", "other_sound", "max_dictation_minutes"), pillRow()]],
     ["Where your words go", landingRows(c.switches, c.options)],
   ],
@@ -103,7 +103,7 @@ const PANE_GROUPS = {
   ],
   privacy: (c) => [
     ["", privacyRows(c.switches), privacyNote(c.settings)],
-    ["Recordings", keptRows(c), `${keepNote(c.settings.retention)} Discard or delete a failed recording when you no longer need it.`],
+    ["Recordings", keptRows(c), `${keepNote(c.settings.retention)} Discarding moves an item to Discarded. Delete it there to remove it for good.`],
     c.service.permissions ? ["Permissions", permissionRows(c.service.permissions)] : null,
     ["In History now", historyRows()],
   ],

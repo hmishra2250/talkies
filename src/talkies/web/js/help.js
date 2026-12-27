@@ -124,17 +124,21 @@ const QUESTIONS = [
   ["find", "Where did my words go?", ["lost", "disappeared", "find my text", "where is my text", "gone", "paste again", "get it back"],
     () => `<p>Everything you say is kept in History, also when no text field had the cursor.${mac() ? ` ${keysHtml("⌃", "⌘", "V")} writes the last one again, wherever the cursor is.` : ""}</p><div class="acts">${pageButton("history", "Open History")}</div>`],
   ["leaves", `What leaves ${where()}?`, ["privacy", "private", "who can hear", "is it safe", "company", "cloud", "internet", "upload", "data", "gdpr"],
-    () => `<p>${S.settings?.switches?.never_send ? "Nothing: Never send anything is on." : "Nothing you say, unless you choose a service that needs it, such as Claude for write-ups. Speech is turned into text here, without the internet."} Whatever does leave is listed, with the time and where it went.</p><div class="acts">${pageButton("left", "See the list")}${settingButton("never_send", "Never send anything")}</div>`],
+    () => `<p>${privacyNote(S.settings || {})}</p><p>The activity log lists Talkies handoffs. It can’t track what other apps do with text you paste or files you sync.</p><div class="acts">${pageButton("left", "See the list")}${settingButton("never_send", "Never send anything")}</div>`],
   ["kept", "How long is what I say kept?", ["delete after a week", "delete", "retention", "keep", "stored", "erase", "how long", "forget"],
-    () => `<p>${esc(keepSentence())} You can discard anything in History, and delete it for good there.</p><div class="acts">${settingButton("dictation_text_retention_days", "Change it")}</div>`],
+    () => `<p>${esc(keepSentence())} Discarding moves an item to Discarded. To remove it, delete it for good there. Copies in other apps, exports and published pages need to be removed separately.</p><div class="acts">${settingButton("dictation_text_retention_days", "Change it")}</div>`],
   ["tidy", "Can it write more tidily, or exactly what I said?", ["tidy", "clean", "exact", "word for word", "um", "too much", "changes my words", "grammar"],
     () => `<p>Choose how much Talkies tidies: from only the words, to leaving out “um” and what you took back. History always has what you really said.</p><div class="acts">${settingButton("cleanup_level", "How much to clean up")}</div>`],
-  ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting"],
-    () => `<p>Press Record a meeting when it begins. Nobody joins the call, and both sides are written down on ${where()}. Tell the others that you are recording.</p><div class="acts">${pageButton("meetings", "Open Meetings")}</div>`],
+  ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting", "consent", "recording notice"],
+    () => `<p>Press Record a meeting when it begins. Nobody joins the call, and both sides are written down on ${where()}. Talkies doesn’t alert the other participants. Before recording, explain why, who will see the result and how long you’ll keep it. Get any required permission. Other computer audio can be captured too.</p><div class="acts">${pageButton("meetings", "Open Meetings")}</div>`],
   ["website", "Can it write differently for one client or website?", ["website", "site", "web page", "browser", "url", "domain", "per app", "for each client", "two clients", "nda", "confidential", "keep apart", "gmail"],
     () => `<p>Yes, with a mode of its own. Make one under Modes and say there how it writes and which words it knows. Then give it a shortcut${mac() ? ", or name the apps and the websites it is for" : ", or name the apps it is for"}.</p><p>The words of each client go into a list of their own, under Client and project dictionaries.</p><p>To keep one client’s recordings from an assistant that works for another, ${guideLink("guide.md#two-clients", "read Two clients in the guide")}.</p><div class="acts">${pageButton("modes", "Open Modes")}</div>`],
   ["subtitles", "How do I get subtitles for a video?", ["subtitles", "srt", "vtt", "webvtt", "subtitle file", "closed captions", "caption file"],
     () => `<p>Drop the video on this window, or press Transcribe a file. When it is in History, open it, press More and choose Save as Subtitles, SRT. Meetings and voice notes have the same.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["account", "Do I need an account?", ["login", "sign up", "signup", "sign in", "log in", "password", "register", "account", "subscription"],
+    () => `<p>No Talkies account is needed. Once the speech model is installed, you can dictate and record meetings offline. History stays on ${where()}.</p><p>Optional services such as Claude Code and Codex use their own sign-in. For local write-ups, choose a local writing model.</p><div class="acts">${settingButton("model", "Speech model")}${settingButton("notes_provider", "Write-ups")}</div>`],
+  ["voice-memory", "How do I forget a voice?", ["voiceprint", "biometric", "recognition", "forget speaker", "remember voices", "privacy"],
+    () => `<p>Talkies can label speakers in one meeting without remembering them. With voice memory on, Talkies can learn your voice from saved dictations and keep a voiceprint for a speaker you name to recognise them in later meetings. Voiceprints stay on ${where()}.</p><p>Get permission before saving voices. Turning memory off stops future learning and recognition. To remove a saved speaker profile, open Meetings in ${esc(pageLabel("settings"))} and choose Forget voice next to the person. Names in transcripts stay.</p><div class="acts">${settingButton("remember_voices", "Voice memory")}</div>`],
   ["login", "Does it start by itself when I log in?", ["start at login", "open at login", "launch at startup", "start at startup", "autostart", "automatically start", "login item", "boot", "startup"],
     () => (mac() ? "<p>Yes, once Open at Login is ticked in Talkies’ menu, under its icon in the menu bar. Choose it there to turn it on or off.</p>" : "<p>Yes. The installer sets that up, and Talkies then waits in the background for your key.</p>")],
   ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],
@@ -151,11 +155,19 @@ function freedAfter() {
 
 function keepSentence() {
   const now = S.settings?.retention;
-  if (!now) return `It stays on ${where()} until you delete it.`;
-  const words = now.words ? `The words of a dictation stay on ${where()} for ${keepSpan(now.words)}, and are then deleted by themselves.` : `The words stay on ${where()} until you delete them. You can also have dictations deleted by themselves after a week or a month.`;
-  const days = now.audio?.dictation;
-  const sound = days === null ? "The sound isn’t kept." : days ? `The sound is kept for ${keepSpan(days)}.` : "The sound is kept as long.";
-  return `${words} ${sound}`;
+  if (!now?.audio) return "Talkies couldn’t check your retention settings.";
+  const sound = (label, days) => {
+    if (days === undefined) return "";
+    if (days === null) return `${label} is removed after successful transcription.`;
+    return `${label} stays ${days ? "for " + keepSpan(days) : "until you delete it"}.`;
+  };
+  return [
+    textRetention(now),
+    sound("Dictation audio", now.audio.dictation),
+    sound("Voice note audio", now.audio.note),
+    sound("Meeting audio", now.audio.meeting),
+    "If transcription fails or returns no text, Talkies keeps the audio so you can try again.",
+  ].filter(Boolean).join(" ");
 }
 
 // Questions, each with its answer under it while it is open: [id, question, , answer].

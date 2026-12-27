@@ -2665,7 +2665,8 @@ return { sent, on, back: S.page, note: privacyNote(S.settings) };
     )
     assert result["sent"] == [{"key": "never_send", "value": True}] and result["on"]
     assert result["back"] == "home"  # where it was opened from
-    assert result["note"].startswith("Never send anything is on: nothing leaves")
+    assert result["note"].startswith("Never send anything is on.")
+    assert "Other apps" in result["note"]
 
 
 def test_since_when_is_true_of_the_whole_day_it_names(tmp_path: Path) -> None:

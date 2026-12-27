@@ -161,7 +161,7 @@ await click({ action: "shadow-provider-confirm" });
 await H.advance(0);
 return { asked, cancelled, sent: H.sent("/api/options").map((r) => r.body),
   note: page().includes("Each dictation you paste also goes to Anthropic."),
-  privacy: page().includes("each dictation goes to Anthropic for a second cleanup") };
+  privacy: page().includes("A second cleanup sends non-private dictations to Anthropic") };
 """,
     )
     assert result == {

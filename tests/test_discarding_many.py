@@ -187,3 +187,158 @@ return { ...seen, left: rows.map((one) => one.id).join() };
 """,
     )
     assert result == {"state": "cccp", "asks": True, "left": "2"}
+
+
+@needs_node
+def test_a_bulk_discard_stopped_part_way_refreshes_and_can_undo_what_changed(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+H.routes["/api/transcripts/4/status"] = () => ({ ok: false, error: "History is read-only" });
+S.multi = new Set([5, 4, 3]);
+await discardAction("bulk-discard");
+const partial = {
+  listed: listed(),
+  statuses: rows.map((one) => one.status),
+  selected: [...S.multi],
+  said: nodes.toast.textContent,
+  undo: TAKEN.done.at(-1)?.items || [],
+};
+await takeBack("undo");
+return { partial, final: rows.map((one) => one.status), back: listed() };
+""",
+    )
+    assert result["partial"]["listed"] == "4,3,2"
+    assert result["partial"]["statuses"] == ["cancelled", "pasted", "failed", "pasted"]
+    assert result["partial"]["undo"] == [5]
+    assert result["partial"]["selected"] == [4, 3]
+    assert "Discarded 1 dictation" in result["partial"]["said"]
+    assert "History is read-only" in result["partial"]["said"]
+    assert result["final"] == ["pasted", "pasted", "failed", "pasted"]
+    assert result["back"] == "5,4,3,2"
+
+
+@needs_node
+def test_a_bulk_restore_stopped_part_way_keeps_undo_for_only_the_restored_items(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+rows[0].status = rows[1].status = "cancelled";
+await setHistFilter(DISCARDED);
+H.routes["/api/transcripts/4/status"] = () => ({ ok: false, error: "History is read-only" });
+S.multi = new Set([5, 4]);
+await discardAction("bulk-restore");
+const restored = [listed(), nodes.toast.textContent, TAKEN.done.at(-1)?.items || []];
+await takeBack("undo");
+return { restored, statuses: rows.slice(0, 2).map((one) => one.status), back: listed() };
+""",
+    )
+    assert result["restored"][0] == "4"
+    assert "Restored 1 dictation" in result["restored"][1]
+    assert "History is read-only" in result["restored"][1]
+    assert result["restored"][2] == [5]
+    assert result["statuses"] == ["cancelled", "cancelled"]
+    assert result["back"] == "5,4"
+
+
+@needs_node
+def test_a_bulk_undo_stopped_part_way_can_be_retried_without_losing_the_step(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+S.multi = new Set([5, 4]);
+await discardAction("bulk-discard");
+const answer = H.routes["/api/transcripts/4/status"];
+H.routes["/api/transcripts/4/status"] = () => ({ ok: false, error: "History is read-only" });
+await takeBack("undo");
+const refused = [TAKEN.done.length, listed(), nodes.toast.textContent];
+H.routes["/api/transcripts/4/status"] = answer;
+await takeBack("undo");
+return { refused, final: [TAKEN.done.length, TAKEN.undone.length, listed(),
+  rows.map((one) => one.status)] };
+""",
+    )
+    assert result["refused"] == [1, "5,3,2", "History is read-only"]
+    assert result["final"] == [0, 1, "5,4,3,2", ["pasted", "pasted", "failed", "pasted"]]
+
+
+@needs_node
+def test_a_bulk_permanent_delete_cannot_be_confirmed_twice_while_working(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+const finishes = [];
+let calls = 0;
+const answer = H.routes["/api/transcripts/5/delete"];
+H.routes["/api/transcripts/5/delete"] = async () => {
+  calls++;
+  await new Promise((resolve) => { finishes.push(resolve); });
+  return answer();
+};
+S.wiping = { ids: [5] };
+const first = discardAction("wipe-confirm");
+await H.settle();
+const second = discardAction("wipe-confirm");
+await H.settle();
+await discardAction("wipe-cancel");
+const waiting = [calls, S.wiping?.busy, /data-action="wipe-cancel" disabled/.test(wipeCard())];
+finishes.forEach((finish) => finish());
+await Promise.all([first, second]);
+return { waiting, calls, left: rows.map((one) => one.id) };
+""",
+    )
+    assert result == {"waiting": [1, True, True], "calls": 1, "left": [4, 3, 2]}
+
+
+@needs_node
+def test_partial_permanent_deletion_reports_what_was_removed_and_published(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+H.routes["/api/transcripts/5/delete"] = () => {
+  rows.splice(rows.findIndex((one) => one.id === 5), 1);
+  return { ok: true, pages: { said: "~/project.html still shows it." } };
+};
+H.routes["/api/transcripts/4/delete"] = () => ({ ok: false, error: "Recording is read-only" });
+S.wiping = { ids: [5, 4] };
+await wipe();
+return { said: nodes.toast.textContent, tone: nodes.toast.dataset.tone,
+  left: rows.map((one) => one.id) };
+""",
+    )
+    assert result["left"] == [4, 3, 2]
+    assert result["tone"] == "error"
+    assert "Deleted 1 permanently" in result["said"]
+    assert "~/project.html still shows it." in result["said"]
+    assert "Recording is read-only" in result["said"]
+
+
+@needs_node
+def test_a_refused_permanent_deletion_preserves_the_existing_undo(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+S.multi = new Set([5, 4]);
+await discardAction("bulk-discard");
+H.routes["/api/transcripts/5/delete"] = () => ({ ok: false, error: "History is read-only" });
+S.wiping = { ids: [5] };
+await wipe();
+const refused = [TAKEN.done.length, nodes.toast.textContent];
+await takeBack("undo");
+return { refused, final: rows.map((one) => one.status) };
+""",
+    )
+    assert result["refused"] == [1, "History is read-only"]
+    assert result["final"] == ["pasted", "pasted", "failed", "pasted"]

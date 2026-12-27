@@ -71,7 +71,7 @@ function chatHtml() {
   }
   const clear = messages.length
     ? c.confirmClear
-      ? `<span class="acts" style="margin:0"><span class="note" style="margin:0">Delete this chat${c.model?.cloud ? `, and ${esc(c.model.server)}’s copy of it` : ""}?</span><button type="button" class="btn" data-action="chat-clear-yes">Delete</button><button type="button" class="btn" data-action="chat-clear-no">Keep</button></span>`
+      ? `<span class="acts" style="margin:0"><span class="note" style="margin:0">Delete this chat from this computer? Talkies also tries to delete its local Claude Code or Codex sessions. It can’t recall anything already sent.</span><button type="button" class="btn" data-action="chat-clear-yes">Delete</button><button type="button" class="btn" data-action="chat-clear-no">Keep</button></span>`
       : `<button type="button" class="link" data-action="chat-clear">Clear chat</button>`
     : "";
   if (chatNeeds()) parts.push(needModel());

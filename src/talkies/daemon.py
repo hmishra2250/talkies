@@ -737,6 +737,15 @@ def _careful(transcriber: Any) -> Any:
     return functools.partial(words, careful=True) if words else None
 
 
+def _without_voiceprints(voices: dict[str, Any]) -> dict[str, Any]:
+    """Keep speaker labels and names without storing or exposing their voiceprints."""
+
+    return {
+        key: {name: value for name, value in voice.items() if name != "embedding"}
+        for key, voice in voices.items()
+    }
+
+
 def _carry_voices(
     segments: list[dict[str, Any]], previous: list[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
@@ -2436,7 +2445,9 @@ class TalkiesService:
         speakers = live_speakers.LiveSpeakers(recording.path)
         try:
             # Only as remembered: learning it from dictations takes a while (_your_voice).
-            if samples := self.store.voice_samples("you"):
+            if self.config.behavior.remember_voices and (
+                samples := self.store.voice_samples("you")
+            ):
                 speakers.you = next(iter(diarize.profiles(samples).values()))["embedding"]
         except Exception:  # noqa: BLE001 - the user's lines are a voice like the others
             LOG.exception("Couldn't read the user's voice")
@@ -2729,6 +2740,8 @@ class TalkiesService:
         )
         if not voices:
             return metadata
+        if not self.config.behavior.remember_voices:
+            voices = _without_voiceprints(voices)
         return {**metadata, "segments": labelled, "voices": voices}
 
     def draft_snapshot(self, started_at: str | None = None) -> dict[str, Any]:
@@ -2828,10 +2841,7 @@ class TalkiesService:
                 )
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
         segments = pauses.marked(segments, active.pauses.gaps, whole=everything)
-        shown_voices = {
-            key: {k: v for k, v in value.items() if k != "embedding"}
-            for key, value in (voices or {}).items()
-        }
+        shown_voices = _without_voiceprints(voices or {})
         return {
             "ok": True,
             "active": True,
@@ -5969,6 +5979,8 @@ class TalkiesService:
     def _your_voice_known(self) -> bool:
         """Whether the user's voice is learned, or can be from kept dictation audio."""
 
+        if not self.config.behavior.remember_voices:
+            return False
         if self.store.voice_samples("you"):
             return True
         return any(
@@ -6253,6 +6265,8 @@ class TalkiesService:
     def _your_voice(self) -> list[float] | None:
         """The user's voice: learned once from their kept dictation audio, then remembered."""
 
+        if not self.config.behavior.remember_voices:
+            return None
         samples = self.store.voice_samples("you")
         if samples:
             return next(iter(diarize.profiles(samples).values()))["embedding"]
@@ -6268,7 +6282,7 @@ class TalkiesService:
         except Exception as exc:  # noqa: BLE001 - without it, the microphone stays "You"
             LOG.warning("Couldn't learn your voice: %s", exc)
             return None
-        if not learned:
+        if not learned or not self.config.behavior.remember_voices:
             return None
         self.store.remember_voice(
             name="You",
@@ -6304,6 +6318,8 @@ class TalkiesService:
         )
 
     def _known_voices(self, *, exclude: int | None = None) -> dict[str, dict[str, Any]]:
+        if not self.config.behavior.remember_voices:
+            return {}
         samples = [
             sample
             for sample in self.store.voice_samples("them")
@@ -6328,6 +6344,8 @@ class TalkiesService:
         one of them is renamed.
         """
 
+        if not self.config.behavior.remember_voices:
+            return
         before: set[str] = set()
         for sample in [*self.store.voice_samples("them"), *self.store.voice_samples("room")]:
             if sample["transcript_id"] == transcript_id:
@@ -6542,6 +6560,8 @@ class TalkiesService:
             self._learn_voices(transcript_id, voices, named=recognised | carried)
         segments = files.without_side(metadata, segments)
         hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)
+        if not self.config.behavior.remember_voices:
+            voices = _without_voiceprints(voices)
         seconds = round(time.perf_counter() - clock, 2)
         basis = notefile.summary_before_change(row, metadata)
         self.store.update_metadata(
@@ -9025,6 +9045,12 @@ class TalkiesService:
             self.config.behavior.cleanup_level = cleanup.CUSTOM
         if key == "never_send" and value:
             outbound.stop_all()  # what is being sent now, too
+        if key == "remember_voices" and not value:
+            for recording in (self.active, *self._finishing):
+                if recording is not None:
+                    recording.known_voices = None
+                    if recording.speakers is not None:
+                        recording.speakers.you = None
         if key == "sound_cues" and value:
             self.speakers.prepare()
         if key == "restore_clipboard":

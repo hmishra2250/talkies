@@ -248,7 +248,9 @@ return { shown, confirm, early, cleared: chatText(), toast: nodes.toast.textCont
     assert "started a new one and sent it the whole transcript again" in result["shown"]
     assert 'class="note msg-ev"' in result["shown"]
     assert result["copies"] == [{"transcript_id": 7, "index": 1}]
-    assert "Delete this chat, and Claude Code’s copy of it?" in result["confirm"]
+    assert "Delete this chat from this computer?" in result["confirm"]
+    assert "local Claude Code or Codex sessions" in result["confirm"]
+    assert "can’t recall anything already sent" in result["confirm"]
     assert result["early"] == 0 and result["clears"] == [{"transcript_id": 7}]
     assert 'class="msg' not in result["cleared"] and "Clear chat" not in result["cleared"]
     assert result["toast"] == "Chat cleared"
@@ -488,3 +490,17 @@ return { unsent, answered, gone };
     assert result["unsent"] == {"field": typed, "says": "Talkies isn’t answering"}
     assert result["answered"] == {"field": "", "says": ""}
     assert result["gone"] == {**result["unsent"], "log": 2}
+
+
+def test_clear_explains_the_scope_even_after_switching_to_a_local_model(tmp_path: Path) -> None:
+    html = run_page(
+        tmp_path,
+        """
+S.chat = { loaded: true, confirmClear: true, model: { model: 'Local', cloud: false },
+  thread: { messages: [{ role: 'you', text: 'What changed?' }] } };
+return chatHtml();
+""",
+    )
+    assert "local Claude Code or Codex sessions" in html
+    assert "can’t recall anything already sent" in html
+    assert 'data-action="chat-clear-no"' in html
