@@ -122,7 +122,7 @@ def test_linux_plays_only_bundled_words_and_times_out(tmp_path, monkeypatch):
     assert len(calls) == 2
     for (argv, timeout), word in zip(calls, ("starting", "stopped"), strict=True):
         assert argv[0] == "pw-play" and len(argv) == 2
-        assert 0 < timeout <= 2.5
+        assert 2 < timeout <= 2.5
         path = Path(argv[1])
         assert path.name == f"{word}.wav"
         with wave.open(str(path)) as audio:

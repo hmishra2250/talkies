@@ -1842,7 +1842,7 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
 - **Spoken meeting prompts.** Turn these on in **Settings › Meetings** or during the **Talk key**
   step of setup. Talkies plays “Starting recording” just before opening the inputs and
   “Recording stopped” after closing them. The two short English clips play on this computer,
-  including for automatic meetings. Allow about a second for the first prompt and wait for the
+  including for automatic meetings. Allow a moment for the first prompt and wait for the
   recording indicator. People may hear your speakers. These prompts do not get anyone’s
   permission, tell you if both inputs work or confirm that the transcript was saved.
 - **Before recording.** When starting from the Talkies window, review the audio source,

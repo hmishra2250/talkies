@@ -145,7 +145,8 @@ class Speakers:
                     finally:
                         sound.stop()
             elif command := player():
-                subprocess.run([*command, str(path)], capture_output=True, timeout=2, check=True)
+                # PulseAudio can take two seconds to drain even a one-second clip.
+                subprocess.run([*command, str(path)], capture_output=True, timeout=2.5, check=True)
         except Exception:
             LOG.warning("Could not play the meeting prompt", exc_info=True)
 
