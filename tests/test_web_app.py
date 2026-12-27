@@ -2819,3 +2819,38 @@ return { before, after: answerText(), requests: H.sent("/api/meetings/ask").map(
     assert "We release on the third." in result["after"]
     assert "Never send anything" in result["after"]
     assert result["requests"] == [{"question": "When will we release?", "preview": True}]
+
+
+@pytest.mark.parametrize("initially_blocked", [True, False])
+def test_switching_privacy_during_meeting_search_never_upgrades_it_to_a_cloud_request(
+    tmp_path: Path, initially_blocked: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + f"const initial = {json.dumps(initially_blocked)};"
+        + """
+let finish;
+const found = { ok: true, preview: true, model: { model: "Claude", cloud: true },
+  answer: null, sources: [source("M1", 11, { lines: [
+    said("L2", "M1", 11, 65, "Daniel", "Release planned for Friday.") ] })] };
+H.routes["/api/meetings/ask"] = ({ body }) => body.preview
+  ? new Promise(resolve => { finish = resolve; }) : found;
+go("meetings");
+await H.advance(0);
+S.settings = { switches: { never_send: initial } };
+typeQuestion("When will we release?");
+const button = goText();
+const request = submitQuestion();
+await H.advance(0);
+S.settings.switches.never_send = !initial;
+finish(found);
+await request;
+return { button, text: answerText(), requests: H.sent("/api/meetings/ask").map(r => r.body) };
+""",
+    )
+    assert result["requests"] == [{"question": "When will we release?", "preview": True}]
+    assert "Release planned for Friday." in result["text"]
+    assert ("Never send anything" in result["text"]) is not initially_blocked
+    assert (">Search<" in result["button"]) is initially_blocked

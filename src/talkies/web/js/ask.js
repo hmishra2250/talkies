@@ -224,6 +224,7 @@ async function askMeetings() {
   const question = S.askMtg.question.trim();
   if (!question || S.askMtg.phase === "searching" || S.askMtg.phase === "asking") return;
   const asked = { question, ...askIn() };
+  const requestedSearch = searchOnly(S.notesModel);
   askTurn += 1;
   const turn = askTurn;
   const set = (state) => {
@@ -242,8 +243,9 @@ async function askMeetings() {
     }
     // The local preview already contains the matching lines. Recheck after it returns in
     // case the user changed the switch or the service chose a different model.
-    if (searchOnly(found.model || S.notesModel)) {
-      set({ phase: "done", result: { ...found, answer: null, missing: "“Never send anything” is on" } });
+    if (requestedSearch || searchOnly(found.model || S.notesModel)) {
+      const missing = S.settings?.switches?.never_send ? "“Never send anything” is on" : "Searched on this computer";
+      set({ phase: "done", result: { ...found, answer: null, missing } });
       return;
     }
     set({ phase: "asking", result: found });
