@@ -18,3 +18,8 @@ updates:
     groups:
       libraries:
         patterns: ["*"]
+    ignore: # nothing built for macOS 14 from 0.33 on (pyproject.toml)
+      - dependency-name: mlx
+        versions: [">=0.33"]
+      - dependency-name: mlx-metal
+        versions: [">=0.33"]
