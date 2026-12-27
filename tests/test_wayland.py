@@ -46,6 +46,19 @@ def test_hold_key_advice_names_the_group_command(monkeypatch) -> None:
     assert "sudo usermod -aG input $USER" in wayland.hold_key_advice()
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: True)
     assert "Log out and back in" in wayland.hold_key_advice()
+    # Logged in again within seconds, the services keep the old groups: not the same words for ever.
+    assert "restart the computer" in wayland.hold_key_advice()
+
+
+def test_a_system_python_without_gi_is_told_what_to_install(tmp_path) -> None:
+    """It said "The Wayland helper stopped", in setup and with each dictation that wasn't pasted."""
+
+    for code, said in ((3, "sudo apt install python3-gi"), (1, "The Wayland helper stopped")):
+        script = tmp_path / f"exits_{code}.py"
+        script.write_text(f"import sys\nsys.stdin.readline()\nsys.exit({code})\n")
+        helper = wayland.Helper(python=sys.executable, script=script)
+        with pytest.raises(wayland.HelperError, match=said):
+            helper.request("status")
 
 
 @pytest.mark.parametrize("program", ["xfce4-terminal", "mate-terminal", "qterminal", "lxterminal"])
@@ -879,7 +892,8 @@ def test_doctor_checks_on_wayland(monkeypatch) -> None:
     assert checks["paste: Wayland helper (python3-gi)"] is True
     assert "paste: allowed in GNOME's dialog" not in checks  # advice, not a failure
     assert any("sudo usermod -aG input $USER" in line for line in advice)
-    assert any("GNOME asks once" in line for line in advice)
+    # Share can't be chosen before that switch is on.
+    assert any("GNOME asks once" in line and "Turn on Allow Remote" in line for line in advice)
     wayland.token_path().parent.mkdir(parents=True, exist_ok=True)
     wayland.token_path().write_text("token")
     assert not any("GNOME asks once" in line for line in wayland.doctor_checks()[1])
@@ -903,6 +917,23 @@ def test_doctor_says_which_session_and_what_is_missing(monkeypatch, capsys) -> N
     cli.doctor()
     assert "Session: X11" in capsys.readouterr().out
     assert "xdotool" in reports[-1] and "X11 session" in reports[-1]
+
+
+def test_doctor_names_the_packages_of_the_programs_it_misses(monkeypatch, capsys) -> None:
+    """A cross beside "xprop" or "pactl" names no package anybody could install."""
+
+    from talkies import cli
+
+    monkeypatch.setattr(cli, "_doctor_report", lambda config, checks: 0)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.setenv("DISPLAY", ":1")
+    missing = {"xprop", "pactl"}
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None if name in missing else name)
+    cli.doctor()
+    assert "sudo apt install pulseaudio-utils x11-utils" in capsys.readouterr().out
+    missing.clear()
+    cli.doctor()
+    assert "apt install" not in capsys.readouterr().out
 
 
 def test_helper_reads_gnomes_wrapped_mime_types() -> None:

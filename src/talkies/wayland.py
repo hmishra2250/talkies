@@ -122,7 +122,10 @@ def hold_key_advice() -> str:
     """What to do when the keyboards can't be read on Wayland."""
 
     if listed_in_input_group():
-        return "Log out and back in: you were added to the input group since this login."
+        return (
+            "Log out and back in: you were added to the input group since this login. If you have, "
+            "restart the computer: a login right after logging out can keep the old one's groups."
+        )
     return (
         f"Run `{INPUT_GROUP_COMMAND}`, then log out and back in. Until then, use the "
         "toggle shortcut (Ctrl+Super+Space) instead of holding a key."
@@ -131,6 +134,9 @@ def hold_key_advice() -> str:
 
 def token_path() -> Path:
     return state_dir() / "wayland-portal-token"
+
+
+NO_GI = "Pasting needs python3-gi: sudo apt install python3-gi gir1.2-atspi-2.0"
 
 
 class HelperError(RuntimeError):
@@ -237,7 +243,7 @@ class Helper:
                     self._kill()  # stuck: the next request starts a fresh one
             raise HelperError("The Wayland helper did not answer in time")
         if not answer:
-            raise HelperError("The Wayland helper stopped", "unavailable")
+            raise HelperError(_why_it_stopped(process), "unavailable")
         self.timeouts = 0
         reply = answer[0]
         if not reply.get("ok"):
@@ -259,6 +265,14 @@ class Helper:
                 process.wait(timeout=6)
             except (OSError, subprocess.TimeoutExpired):
                 process.kill()
+
+
+def _why_it_stopped(process: subprocess.Popen[str]) -> str:
+    try:
+        code = process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        code = None
+    return NO_GI if code == 3 else "The Wayland helper stopped"  # 3: wayland_helper.main, no gi
 
 
 _helper: Helper | None = None
@@ -568,6 +582,7 @@ def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]
     if not token_path().exists():
         advice.append(
             "Paste: when Talkies starts, GNOME asks once to allow remote interaction. "
-            "Choose Share, with Allow Clipboard Access on; it is remembered after that."
+            "Turn on Allow Remote Interaction, keep Allow Clipboard Access on, then choose "
+            "Share; it is remembered after that."
         )
     return checks, advice

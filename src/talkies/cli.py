@@ -474,6 +474,27 @@ def doctor(report: Path | None = None) -> int:
     return code
 
 
+# The Ubuntu and Debian package of each program looked for below.
+LINUX_PACKAGES = {
+    "ffmpeg": "ffmpeg",
+    "pactl": "pulseaudio-utils",
+    "notify-send": "libnotify-bin",
+    "xclip": "xclip",
+    "xdotool": "xdotool",
+    "xprop": "x11-utils",
+    "xinput": "xinput",
+    "xmodmap": "x11-xserver-utils",
+}
+
+
+def _say_what_to_install(checks: dict[str, bool]) -> None:
+    missing = [
+        LINUX_PACKAGES[name] for name, ok in checks.items() if not ok and name in LINUX_PACKAGES
+    ]
+    if missing:
+        print(f"Missing: sudo apt install {' '.join(missing)}, then talkies restart")
+
+
 def _checks() -> int:
     config = load_config()
     if IS_MACOS:
@@ -492,6 +513,7 @@ def _checks() -> int:
         checks.update(more)
         for line in advice:
             print(line)
+        _say_what_to_install(checks)
         return _doctor_report(config, checks)
     print(
         "Session: X11 (hold key with xinput, paste with xclip and xdotool)"
@@ -510,6 +532,7 @@ def _checks() -> int:
         "X11 session": os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
         and bool(os.environ.get("DISPLAY")),
     }
+    _say_what_to_install(checks)
     return _doctor_report(config, checks)
 
 

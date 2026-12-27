@@ -481,6 +481,7 @@ return { needed, joined, x11: setupSteps().map(([key]) => key), step: S.step };
     )
     assert "sudo usermod -aG input $USER" in result["needed"] and "Ask now" in result["needed"]
     assert "usermod" not in result["joined"] and "Log out and back in" in result["joined"]
+    assert "restart the computer" in result["joined"]  # that login may not have been a new one
     # GNOME's dialog lets nobody choose Share before its first switch is on. The way through it
     # stays in sight while the dialog is open.
     for shown in (result["needed"], result["joined"]):
