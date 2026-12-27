@@ -159,8 +159,9 @@ def test_parakeet_stream_stays_on_model_worker_and_preserves_attention(monkeypat
         assert threading.get_ident() != calls[0][1]
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize("fails", [False, True])
-def test_service_saves_and_pastes_normal_recognition_once(tmp_path, monkeypatch, fails):
+def test_service_saves_and_pastes_normal_recognition_once(tmp_path, monkeypatch, fails, wrapped):
     from test_service import SampleTranscriber, ToneRecorder, service
 
     from talkies.config import load_config
@@ -175,7 +176,14 @@ def test_service_saves_and_pastes_normal_recognition_once(tmp_path, monkeypatch,
     engine.open_stream = lambda: session
     calls = []
     engine.transcribe = lambda path: calls.append(path) or ("Do not publish on Tuesday.", {})
-    instance.transcriber = engine
+    if wrapped:
+        from talkies.transcriber import ParakeetOrWhisper
+
+        engine.config = instance.config.transcription
+        engine.load = lambda: None
+        instance.transcriber = ParakeetOrWhisper(engine, instance.config.transcription)
+    else:
+        instance.transcriber = engine
     monkeypatch.setattr(instance, "_transcribe_live", lambda *a, **kw: None)
     monkeypatch.setattr("talkies.daemon.overlay_running", lambda: True)
     assert not instance.config.behavior.streaming_dictation
@@ -212,3 +220,71 @@ def test_no_streaming_work_without_visible_live_words(tmp_path, monkeypatch):
         instance.handle({"command": "start", "mode": "dictation"})
         assert instance.active.words is None
         instance.handle({"command": "stop"})
+
+
+def test_cached_mac_model_through_the_service(tmp_path, monkeypatch):
+    """Offline opt-in check. Only capture and delivery use synthetic devices."""
+
+    import os
+    from pathlib import Path
+
+    from talkies import parakeet
+
+    if os.environ.get("TALKIES_TEST_MLX_STREAM") != "1" or not parakeet.use_mlx():
+        pytest.skip("set TALKIES_TEST_MLX_STREAM=1 on a Mac with Parakeet v3 cached")
+
+    from faster_whisper.audio import decode_audio
+    from test_service import FakeRecorder, service
+
+    from talkies import daemon, engine_process
+
+    class Recording(FakeRecorder):
+        def start(self, path, *, include_system_audio=False):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.path = path
+            with wave.open(str(path), "wb") as f:
+                f.setparams((1, 2, 16000, 0, "NONE", ""))
+                f.writeframes((samples * 32767).astype("<i2").tobytes())
+
+    app = service(tmp_path, monkeypatch)
+    app.config.transcription.model = parakeet.DEFAULT
+    app.config.transcription.offline = True
+    app.config.behavior.streaming_dictation = True
+    app.config.behavior.live_words = True
+    app.recorder = Recording()
+    app.transcriber = engine_process.make_transcriber(app.config.transcription, fallback=True)
+    shown = threading.Event()
+    sent = []
+    inject = app.injector.inject
+
+    def deliver(text, **kwargs):
+        sent.append(text)
+        return inject(text, **kwargs)
+
+    def show(event):
+        if event.get("kind") == daemon.PARTIAL_KIND and event.get("text"):
+            shown.set()
+
+    monkeypatch.setattr(app.injector, "inject", deliver)
+    monkeypatch.setattr(daemon, "overlay_running", lambda: True)
+    monkeypatch.setattr(daemon, "publish", show)
+    speech = Path(__file__).parent / "data" / "speech"
+    try:
+        app.transcriber.load()
+        for name, start, end in (
+            ("5764-299665-0027", "a man wishing", "road divides"),
+            ("2300-131720-0040", "we were more", "commercial part"),
+        ):
+            samples = decode_audio(str(speech / f"{name}.flac"), sampling_rate=16000)
+            shown.clear()
+            sent.clear()
+            assert app.handle({"command": "start", "mode": "dictation"})["ok"]
+            assert isinstance(app.active.words, StreamWords)
+            assert shown.wait(15)
+            result = app.handle({"command": "stop"})
+            assert result["ok"]
+            assert sent == [app.store.get(result["transcript_id"])["text"]]
+            text = sent[0].casefold().strip(" .!?")
+            assert text.startswith(start) and text.endswith(end)
+    finally:
+        app.transcriber.close()

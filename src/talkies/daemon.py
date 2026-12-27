@@ -3637,12 +3637,17 @@ class TalkiesService:
         def show(text: str) -> None:
             publish({"kind": PARTIAL_KIND, "text": partial_tail(text)})
 
-        if self.config.behavior.streaming_dictation and getattr(
-            transcriber, "streaming_supported", False
-        ):
+        # Only the in-process MLX engine owns a streaming cache. Keep the
+        # normal transcriber (including its Whisper fallback) for final text.
+        preview = (
+            getattr(transcriber, "engine", transcriber)
+            if self.config.behavior.streaming_dictation
+            else None
+        )
+        if getattr(preview, "streaming_supported", False):
             from .streaming import StreamWords
 
-            active.words = StreamWords(active.path, transcriber, show)
+            active.words = StreamWords(active.path, preview, show)
         else:
             active.words = LiveWords(
                 active.path,

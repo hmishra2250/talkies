@@ -324,7 +324,8 @@ transcribed in full, quiet and whispered speech too: audio over 25 s goes in pie
 pause. Whisper still skips what its voice detector doesn't hear as speech, which can be quiet or
 whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (Settings, "Shows
 words as you speak"; off by default) the pill shows the last few words heard, about once a
-second; what is pasted is still the final transcription.
+second. On Apple silicon, you can try [streaming live words](streaming-preview.md) with
+Parakeet. Drafts may miss words. The normal final pass supplies the text you paste.
 
 The pill says "Listening", and the start sound plays, when the microphone's first sound arrives.
 Until then it says "Opening the microphone": a Bluetooth headset can take a second or more, and
@@ -2825,6 +2826,7 @@ Useful defaults:
 | `behavior.spoken_cues` | `false` | Spoken start and stop for voice notes and dictation started hands-free. Held dictation and commands use short tones |
 | `behavior.meeting_prompts` | `false` | Spoken start and stop for meetings, including automatic recordings |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.streaming_dictation` | `false` | Experimental incremental preview for Parakeet on Apple silicon when live words and the pill are enabled |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |

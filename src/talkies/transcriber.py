@@ -430,13 +430,6 @@ class ParakeetOrWhisper:
             return
         self._engine.load()
 
-    @property
-    def streaming_supported(self) -> bool:
-        return bool(getattr(self._engine, "streaming_supported", False))
-
-    def open_stream(self) -> Any:
-        return self._engine.open_stream()
-
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
         try:
             self.load()
