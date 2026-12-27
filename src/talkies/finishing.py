@@ -381,9 +381,12 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                 # notes, without filling History with accidental shortcut taps.
                 gone = folder_gone(active.path)
                 if not run.cancelled and (
-                    recorded >= SILENCE_CHECK_SECONDS or active.notes.strip() or active.chat_thread
+                    recorded >= SILENCE_CHECK_SECONDS
+                    or active.notes.strip()
+                    or active.chat_thread
+                    or gone
                 ):
-                    active.failure_stage = "empty_capture"
+                    active.failure_stage = "folder_gone" if gone else "empty_capture"
                     return service._save_failed_recording(
                         active,
                         getattr(service.recorder, "refusal", None)

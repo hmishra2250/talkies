@@ -4269,6 +4269,7 @@ class TalkiesService:
         path = active.path
         health = inspect_audio(path)
         empty = active.failure_stage == "empty_capture"
+        gone = folder_gone(path) if active.failure_stage == "folder_gone" else None
         if empty:
             health.update(signal="empty", audio_seconds=0.0)
         duration = (
@@ -4342,7 +4343,8 @@ class TalkiesService:
             notify("The disk is full", error, urgency="critical")
         elif not empty and (full or unsaved is not None):
             error = self._say_kept(message, health["audio_seconds"], full, unsaved, quietly)
-        elif empty and (gone := folder_gone(path)):
+        elif gone:  # its row has where the sound is, for when the disk is back
+            error = message
             self._say({"kind": "error", "message": FOLDER_GONE, "detail": "Connect its disk"})
             if active.warning != FOLDER_GONE:  # else it was said as it happened
                 notify(*gone, urgency="critical")

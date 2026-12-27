@@ -34,8 +34,8 @@ def folder_gone(path: Path) -> tuple[str, str] | None:
     if path.parent.is_dir():
         return None
     return "The recording’s folder is gone", (
-        f"Nothing more is recorded: {tilde(path.parent)} isn’t there. Connect its disk and restart "
-        "Talkies: what was said until then will be in History."
+        f"Nothing more is recorded: {tilde(path.parent)} isn’t there. Connect its disk, then "
+        "transcribe what was said until then in History."
     )
 
 

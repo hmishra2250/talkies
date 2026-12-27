@@ -844,17 +844,19 @@ def test_a_disk_pulled_out_isnt_the_microphones_fault(talkies, tmp_path, mode) -
         disk.rename(away)
         talkies.check_recording()
 
-    record(talkies, mode, seconds=2.6, then=pulled_out)
+    record(talkies, mode, seconds=0.6, then=pulled_out)
     assert said(talkies) == ("Folder gone", "Connect its disk")
     ((title, text),) = talkies.notices  # once
-    assert title == "The recording’s folder is gone" and "restart Talkies" in text
+    assert title == "The recording’s folder is gone" and "Connect its disk" in text
     (row,) = talkies.store.search()
     assert kept(talkies, {"transcript_id": row["id"]})["error"] == text
+    talkies.handle({"command": "set_private", "transcript_id": row["id"], "private": True})
     refused = talkies.handle({"command": "start", "mode": mode})
     assert "is on a disk that isn’t there. Connect it" in refused["error"]
-    away.rename(disk)
-    found = TalkiesService(Config()).store.search()
-    assert any(row["duration_seconds"] >= 2 for row in found)
+    away.rename(disk)  # the same entry has its sound, also after a restart, and stays private
+    (again,) = TalkiesService(Config()).store.search()
+    assert again["id"] == row["id"] and store.is_private(again)
+    assert talkies.retry_transcript(row["id"])["text"] == "one two three"
 
 
 def test_what_ffmpeg_says_of_a_full_disk_is_heard() -> None:
