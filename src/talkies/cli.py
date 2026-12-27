@@ -1166,7 +1166,7 @@ def import_wispr(args: argparse.Namespace) -> int:
     if args.dry_run:
         print(f"initial_prompt = {json.dumps(prompt, ensure_ascii=False)}")
     else:
-        save_replacements(replacements)
+        save_replacements(replacements, was=config.replacements)
         if write_prompt:
             save_initial_prompt(prompt)
         print("Saved. Run `talkies restart` to apply.")

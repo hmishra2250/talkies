@@ -1,7 +1,11 @@
+import contextlib
+import errno
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
+import pytest
 from test_service import service
 
 from talkies import config as settings
@@ -316,9 +320,12 @@ def test_speaker_separation_defaults_to_auto_and_is_read(tmp_path: Path) -> None
     assert load_config(path).behavior.speaker_separation == "classic"
 
 
-def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("writers", ["the service's", "a command's in the terminal too"])
+def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch, writers) -> None:
     """Each save writes the whole file: one that began earlier must not undo the other."""
 
+    if writers != "the service's":  # another process has a lock of its own
+        monkeypatch.setattr(settings, "_SAVING", contextlib.nullcontext())
     path, write = tmp_path / "config.toml", settings._atomic_write_toml
     second = threading.Thread(
         target=settings.save_setting, args=("behavior", "never_send", True, path)
@@ -335,6 +342,28 @@ def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch) -
     second.join(60)
     saved = load_config(path)
     assert saved.behavior.never_send is True and saved.replacements == {"talkys": "Talkies"}
+
+
+def test_a_save_the_disk_has_no_room_for_leaves_the_file_and_nothing_else(
+    tmp_path: Path, monkeypatch
+) -> None:
+    path, made = tmp_path / "own/config.toml", tempfile.NamedTemporaryFile
+    settings.save_setting("behavior", "never_send", True, path)
+    was = path.read_bytes()
+
+    def full(*args, **how):
+        handle = made(*args, **how)
+
+        def write(_text) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        handle.write = write
+        return handle
+
+    monkeypatch.setattr(settings.tempfile, "NamedTemporaryFile", full)
+    with pytest.raises(OSError, match="No space"):
+        settings.save_setting("behavior", "never_send", False, path)
+    assert path.read_bytes() == was and list(path.parent.iterdir()) == [path]
 
 
 BY_HAND = """

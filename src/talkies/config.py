@@ -1229,7 +1229,11 @@ _SAVING = threading.RLock()
 def _one_at_a_time(save: Callable[..., None]) -> Callable[..., None]:
     @functools.wraps(save)
     def saved(*args: Any, **how: Any) -> None:
-        with _SAVING:
+        with _SAVING, contextlib.ExitStack() as held:
+            # Nor a command in the terminal and the service. The lock isn't beside the file, which
+            # may be among somebody's dotfiles; where there can be none, it is saved all the same.
+            with contextlib.suppress(OSError):
+                held.enter_context(locked_file(state_dir() / "config.toml"))
             save(*args, **how)
 
     return saved
@@ -1264,12 +1268,13 @@ def _atomic_write_toml(path: Path, content: str) -> None:
     a link (dotfiles kept elsewhere), the file it points to is written, and the link stays."""
     tomllib.loads(content)
     path = Path(os.path.realpath(path))
-    with tempfile.NamedTemporaryFile(
+    handle = tempfile.NamedTemporaryFile(  # noqa: SIM115 - closed below
         mode="w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", delete=False
-    ) as handle:
-        handle.write(content)
-        temporary = Path(handle.name)
+    )
+    temporary = Path(handle.name)
     try:
+        with handle:
+            handle.write(content)
         temporary.chmod(stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600)
         os.replace(temporary, path)
     finally:
