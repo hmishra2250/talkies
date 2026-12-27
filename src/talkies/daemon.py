@@ -249,6 +249,7 @@ from .store import (
     is_private,
     meeting_title,
     recording_sidecar,
+    sidecar_made_private,
     write_note,
     write_sidecar,
 )
@@ -5936,6 +5937,9 @@ class TalkiesService:
                 )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
+            if recording.private:  # and not as the one from before has it
+                with self._sidecar_lock, contextlib.suppress(OSError):
+                    sidecar_made_private(recording.path)
 
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
         sides = {segment.get(key) for segment in segments for key in ("speaker", "heard")}

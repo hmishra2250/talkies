@@ -17,7 +17,7 @@ import pytest
 from test_linux_pill import layout
 from test_service import _command_model, service
 
-from talkies import audio, capture, wavparts
+from talkies import audio, capture, store, wavparts
 from talkies.config import Config
 from talkies.daemon import TalkiesService
 from talkies.injector import (
@@ -654,6 +654,35 @@ def test_with_no_room_in_history_either_the_sound_comes_back(talkies, full, mode
     assert text.endswith("It will be in History when Talkies next starts and has room.")
     (row,) = TalkiesService(Config()).store.search()
     assert row["mode"] == mode and row["duration_seconds"] > 0.3
+
+
+@pytest.mark.parametrize("in_place", [True, False])
+def test_made_private_as_the_disk_is_full_it_comes_back_private(
+    talkies, full, monkeypatch, in_place
+) -> None:
+    """What was noted beside the sound before says that it isn't, and can't be written anew."""
+
+    replace, opened = store.Path.replace, store.Path.open
+
+    def no_room(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def make_private() -> None:
+        about = {"started_at": talkies.active.started_at.isoformat()}
+        assert talkies.handle({"command": "meeting_notes", "text": "- the offer", **about})["ok"]
+        full("sound", "History")
+        monkeypatch.setattr(store.Path, "replace", no_room)
+        if not in_place:
+            monkeypatch.setattr(store.Path, "open", no_room)
+        assert talkies.handle({"command": "set_private", "private": True, **about})["ok"]
+        monkeypatch.setattr(store.Path, "open", opened)
+        assert not list(talkies.active.path.parent.glob("*.tmp"))
+
+    record(talkies, "meeting", then=make_private)
+    monkeypatch.setattr(store.Path, "replace", replace)
+    (row,) = TalkiesService(Config()).store.search()
+    assert store.is_private(row)
+    assert json.loads(row["metadata_json"]).get("notes") == ("- the offer" if in_place else None)
 
 
 @pytest.mark.parametrize("fails", ["the save", "the model"])
