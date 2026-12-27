@@ -2534,8 +2534,8 @@ errors in them.
 
 ### Install from source
 
-On Ubuntu or Debian, clone the repository and run the installer (or run `./install.sh` in an
-existing checkout):
+On Ubuntu or Debian, clone the repository (`sudo apt install git` if `git` isn't there) and run
+the installer (or run `./install.sh` in an existing checkout):
 
 ```bash
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
@@ -2572,6 +2572,9 @@ Two things need you once:
   ```bash
   sudo usermod -aG input $USER    # then log out and back in
   ```
+
+  If the talk key still isn't heard after that, restart the computer: a login right after logging
+  out can keep the old one's groups.
 
   This lets programs you run read all keyboards. Talkies only reads: it watches for the hold
   key and the keys that go with it, and keeps and logs no other key. With **Talk with a mouse

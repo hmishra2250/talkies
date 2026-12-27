@@ -54,6 +54,9 @@ GNOME shortcut Ctrl+Super+Space (`talkies toggle`) still starts and stops a dict
 sudo usermod -aG input $USER    # then log out and back in
 ```
 
+systemd keeps a user's services for ten seconds after logout, so a quicker login gets them back
+with the old groups, and the key stays off. Restarting the computer always takes up the new one.
+
 Joining the group lets every program the user runs read every keyboard. That is the price of
 a hold key on GNOME 46. The GlobalShortcuts portal in GNOME 48 can replace it later.
 

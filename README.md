@@ -223,17 +223,18 @@ and no longer count: turn it off and on again. Details: [macOS guide](docs/guide
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
 ```
 
-The installer adds missing audio and desktop packages with `apt`, installs `uv` and Talkies,
-downloads the speech models, starts the `talkies.service` user service and the top-bar icon
-(`talkies-tray.service`), registers the GNOME fallback shortcut, runs `talkies doctor`, and offers
-to connect the AI assistants on this computer.
+If `git` isn't there yet: `sudo apt install git`. The installer adds missing audio and desktop
+packages with `apt`, installs `uv` and Talkies, downloads the speech models, starts the
+`talkies.service` user service and the top-bar icon (`talkies-tray.service`), registers the GNOME
+fallback shortcut, runs `talkies doctor`, and offers to connect the AI assistants on this computer.
 
-Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
-the default), GNOME asks once to allow remote interaction so Talkies can paste, and the talk key
-needs you in the `input` group: `sudo usermod -aG input $USER`, then log out and back in (until
-then, Ctrl+Super+Space starts and stops). Wayland support is new: whole dictations were tested in
-a headless GNOME 46 session, not yet on a real Wayland login. Details:
-[Linux guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
+Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland, the
+default), GNOME asks once to allow remote interaction so Talkies can paste: turn on **Allow Remote
+Interaction**, then choose **Share**. The talk key needs you in the `input` group: `sudo usermod -aG
+input $USER`, then log out and back in, or restart if that isn't enough (until then,
+Ctrl+Super+Space starts and stops). Wayland support is new: whole dictations were tested in a
+headless GNOME 46 session, not yet on a real Wayland login. Details: [Linux
+guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
 as on the Mac: start and stop dictation, voice notes and meetings, paste or copy the last
