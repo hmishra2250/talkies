@@ -153,7 +153,7 @@ async function onClick(event) {
       await joinParts(Number(target.dataset.id), Number(target.dataset.first));
       break;
     case "mtg-start":
-      await meetingCommand("start", {});
+      await openRecordConsent();
       break;
     case "lp-copy":
       await copyLive(target.dataset.minutes ? { minutes: Number(target.dataset.minutes) } : {});

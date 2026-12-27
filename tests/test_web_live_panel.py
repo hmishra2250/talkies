@@ -127,6 +127,7 @@ go("live");
 await H.advance(0);
 const page = nodes.page.innerHTML;
 await click({ action: "mtg-start" });
+await confirmRecordConsent();
 await H.advance(0);
 return { page, reads: chatReads(), started: H.sent("/api/meeting/start").map((r) => r.body) };
 """,
