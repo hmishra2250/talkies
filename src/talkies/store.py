@@ -1782,9 +1782,17 @@ class TranscriptStore:
             # Match diarize.profiles, including names SQLite's ASCII lower() cannot fold.
             connection.create_function("voice_key", 1, _of_bytes(str.casefold), deterministic=True)
             cursor = connection.execute(
-                "DELETE FROM voice_samples WHERE voice_key(CAST(name AS BLOB)) = ?",
+                "DELETE FROM voice_samples WHERE side != 'you' "
+                "AND voice_key(CAST(name AS BLOB)) = ?",
                 (name.strip().casefold(),),
             )
+        return cursor.rowcount
+
+    def forget_own_voice(self) -> int:
+        """Remove owner enrollments, including samples on discarded dictations."""
+
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM voice_samples WHERE side = 'you'")
         return cursor.rowcount
 
     def voice_samples(self, side: str = "them") -> list[dict[str, object]]:

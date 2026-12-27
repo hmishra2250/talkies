@@ -96,6 +96,7 @@ def test_offline_separation_saves_labels_but_no_prints_with_memory_off(
 
 def test_switching_memory_off_while_learning_does_not_store_the_profile(tmp_path, monkeypatch):
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
     audio = tmp_path / "dictation.wav"
     audio.touch()
     instance.store.save(
@@ -115,6 +116,7 @@ def test_switching_off_stops_active_recognition_and_preserves_older_saved_data(
     tmp_path, monkeypatch
 ):
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
     meeting = _meeting_with_voices(instance)
     instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
     before = instance.store.get(meeting)["metadata_json"]
@@ -169,6 +171,7 @@ def test_turning_memory_off_during_separation_drops_the_previously_loaded_profil
     tmp_path, monkeypatch
 ):
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
     meeting = _meeting_with_voices(instance)
     monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0])
     seen = []
@@ -197,3 +200,120 @@ def test_restore_without_voiceprints_never_guesses_a_split_or_enrols_a_name():
     split = [dict(new[0], end=4), dict(new[0], start=4, voice="them-3")]
     voices, learn = carry_live_names(split, {"them-2": {}, "them-3": {}}, old, previous)
     assert all(not voice.get("name") for voice in voices.values()) and not learn
+
+
+@pytest.mark.parametrize("configured", [None, False, True])
+def test_voice_memory_requires_an_explicit_choice_and_preserves_existing_choices(
+    tmp_path, configured
+):
+    from talkies.config import DEFAULT_CONFIG, BehaviorConfig, load_config
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        "[behavior]\n"
+        + ("" if configured is None else f"remember_voices = {str(configured).lower()}\n")
+    )
+    assert load_config(config).behavior.remember_voices is (configured is True)
+    assert BehaviorConfig().remember_voices is False
+    config.write_text(DEFAULT_CONFIG)
+    assert load_config(config).behavior.remember_voices is False
+
+
+@pytest.mark.parametrize("remember", [False, True])
+@pytest.mark.parametrize("preset", ["everything", "audio_days", "text_only"])
+def test_audio_presets_preserve_the_independent_voice_memory_choice(
+    tmp_path, monkeypatch, remember, preset
+):
+    from talkies.config import load_config
+
+    instance = service(tmp_path, monkeypatch)
+    assert instance.set_option("remember_voices", remember)["ok"]
+    response = instance.handle({"command": "set_retention", "preset": preset, "days": 30})
+    assert response["ok"] and response["saved"]
+    assert response["retention"]["preset"] == preset
+    assert response["retention"]["voices"] is remember
+    assert instance.config.behavior.remember_voices is remember
+    assert load_config().behavior.remember_voices is remember
+
+
+def test_forgetting_the_owner_stops_relearning_and_keeps_named_people_and_meetings(
+    tmp_path, monkeypatch
+):
+    from talkies.config import load_config
+
+    instance = service(tmp_path, monkeypatch)
+    instance.set_option("remember_voices", True)
+    meeting = _meeting_with_voices(instance)
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "You"})
+    metadata = instance.store.get(meeting)["metadata_json"]
+    for status in ("saved", "cancelled"):
+        row = instance.store.save(
+            mode="dictation",
+            text="hello",
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            status=status,
+        )
+        instance.store.remember_voice(
+            name="You",
+            transcript_id=row,
+            voice="you-self",
+            seconds=40,
+            embedding=[1.0, 0.0],
+            source="dictation",
+        )
+    known = instance.people()
+    assert known["your_voice"] == {"samples": 1, "seconds": 40}
+    assert [p["name"] for p in known["people"]] == ["You"]
+    response = instance.handle({"command": "forget_own_voice"})
+    assert response["ok"] and response["forgotten"] == 2
+    assert response["your_voice"] == {"samples": 0, "seconds": 0}
+    assert [p["name"] for p in response["people"]] == ["You"]
+    assert instance.store.get(meeting)["metadata_json"] == metadata
+    assert load_config().behavior.remember_voices is False
+    assert instance._your_voice() is None
+    # Restoring discarded dictations cannot revive an enrollment.
+    instance.store.set_status(row, "saved")
+    assert instance.store.voice_samples("you") == []
+
+
+def test_forgetting_own_voice_during_enrollment_drops_the_pending_result(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.set_option("remember_voices", True)
+    instance.config.behavior.remember_voices = True
+    audio = tmp_path / "dictation.wav"
+    audio.touch()
+    instance.store.save(
+        mode="dictation", text="hello", audio_path=audio, note_path=None, metadata={}
+    )
+
+    def enrolled(_paths):
+        assert instance.handle({"command": "forget_own_voice"})["ok"]
+        return {"seconds": 40, "embedding": [1.0, 0.0]}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run_enroll", enrolled)
+    assert instance._your_voice() is None
+    assert instance.store.voice_samples("you") == []
+
+
+def test_forgetting_a_person_named_you_preserves_the_owner_enrollment(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.set_option("remember_voices", True)
+    _meeting_with_voices(instance)
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "You"})
+    dictation = instance.store.save(
+        mode="dictation", text="hello", audio_path=None, note_path=None, metadata={}
+    )
+    instance.store.remember_voice(
+        name="You",
+        transcript_id=dictation,
+        voice="you-self",
+        seconds=40,
+        embedding=[1.0, 0.0],
+        source="dictation",
+    )
+    response = instance.handle({"command": "forget_person", "name": "you"})
+    assert response["ok"] and response["forgotten"] == 1
+    assert response["your_voice"] == {"samples": 1, "seconds": 40}
+    assert response["people"] == [] and response["remember"] is True

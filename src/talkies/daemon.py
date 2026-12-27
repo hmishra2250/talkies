@@ -6380,6 +6380,10 @@ class TalkiesService:
         return {
             "ok": True,
             "remember": self.config.behavior.remember_voices,
+            "your_voice": {
+                "samples": len(own := self.store.voice_samples("you")),
+                "seconds": sum(float(sample["seconds"]) for sample in own),
+            },
             "people": sorted(
                 (
                     {
@@ -6392,6 +6396,14 @@ class TalkiesService:
                 key=lambda person: person["name"].casefold(),
             ),
         }
+
+    def forget_own_voice(self) -> dict[str, Any]:
+        """Remove owner enrollments and stop relearning from kept dictations."""
+
+        with self._voices_lock:
+            self.set_option("remember_voices", False)
+            forgotten = self.store.forget_own_voice()
+        return {**self.people(), "forgotten": forgotten}
 
     def forget_person(self, name: str) -> dict[str, Any]:
         """Forget a person's voice. Meetings keep the names already given."""
@@ -9742,6 +9754,8 @@ class TalkiesService:
             return {"ok": True, "next": self.check_calendar(announce=False)}
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
+        if command == "forget_own_voice":
+            return self.forget_own_voice()
         if command == "crm_link":
             return self.crm_link(
                 int(request.get("transcript_id") or 0), request.get("crm"), request
@@ -10012,6 +10026,7 @@ class TalkiesService:
             "add_meeting_note",
             "people",
             "forget_person",
+            "forget_own_voice",
             "transform_transcript",
             "put_back_transcript",
             "again_choices",

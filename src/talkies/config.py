@@ -218,8 +218,8 @@ class BehaviorConfig:
     # of their words against 36%, against human transcripts) but takes about 1.6x the time, over
     # the 1.5x allowed for it, so it is off until tried on real calls; see live.py.
     separate_channels: bool = False
-    # Recognise people named in earlier meetings by their voice (kept on this machine only).
-    remember_voices: bool = True
+    # Opt in to learning your voice and recognising named speakers across meetings locally.
+    remember_voices: bool = False
     # Ask your meetings finds lines by what they mean, not only by their words (meaning.py).
     # Off until the user downloads the model it needs (EmbeddingGemma 2, 207 MB) in Settings.
     search_by_meaning: bool = False
@@ -740,8 +740,9 @@ speaker_separation = "auto"
 # Transcribe your microphone and the call each by itself: more of two people talking at once
 # is kept, but it takes longer.
 separate_channels = false
-# Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
-remember_voices = true
+# Opt in after getting permission to remember voices across meetings, including your own.
+# Voiceprints stay on this computer. Audio retention does not enable this.
+remember_voices = false
 # Ask your meetings finds lines by what they mean, not only by their words. It needs a model
 # (EmbeddingGemma 2, 207 MB), which Settings downloads; everything stays on this computer.
 search_by_meaning = false

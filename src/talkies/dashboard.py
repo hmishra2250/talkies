@@ -1643,6 +1643,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/people/forget-own":
+                self._read_json()
+                self._send_json(self.server.context.service_call({"command": "forget_own_voice"}))
+                return
             if parsed.path == "/api/people/forget":
                 name = str(self._read_json().get("name") or "")
                 self._send_json(

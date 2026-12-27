@@ -610,6 +610,8 @@ def test_the_people_known_by_voice_can_be_listed_and_forgotten(tmp_path: Path) -
             {"command": "forget_person", "name": "Priya"},
             {"command": "people"},
         ]
+        _send_json(f"{handle.url}api/people/forget-own", "POST", {})
+        assert service.requests[-1] == {"command": "forget_own_voice"}
     finally:
         handle.shutdown()
 

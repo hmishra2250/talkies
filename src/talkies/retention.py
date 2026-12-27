@@ -1,7 +1,8 @@
 """What Talkies keeps, as one choice instead of eight settings.
 
-Three presets cover the audio of dictations, voice notes and meetings, and the voices the user
-names. Each is only a name for a set of ordinary settings (config.toml, Settings › Privacy),
+Three presets cover the audio of dictations, voice notes and meetings. Voice memory is a
+separate choice and is never changed by an audio preset. Each preset is a name for ordinary
+settings (config.toml, Settings › Privacy),
 so nothing new decides what is deleted: the switches decide whether audio is saved at all, and
 the three numbers of days decide when saved audio is pruned (store.prune_audio). Settings that
 match no preset are "custom", which is also what a fresh install is until somebody chooses.
@@ -101,13 +102,12 @@ def settings_for(preset: str, days: int = DEFAULT_DAYS) -> dict[str, bool | int]
     elif preset == TEXT_ONLY:
         # The numbers of days stay as they are: they say when audio already kept is deleted,
         # and choosing to save none from now on must not change that unasked.
-        return {**dict.fromkeys(KEEPS.values(), False), VOICES: False}
+        return dict.fromkeys(KEEPS.values(), False)
     else:
         raise ValueError(f"What to keep is one of {', '.join(PRESETS)}")
     return {
         **dict.fromkeys(DAYS.values(), days),
         **dict.fromkeys(KEEPS.values(), True),
-        VOICES: True,
     }
 
 
@@ -116,11 +116,11 @@ def current(behavior: Any) -> dict[str, Any]:
 
     keeps = {mode: bool(getattr(behavior, key, True)) for mode, key in KEEPS.items()}
     days = {mode: int(getattr(behavior, key, 0) or 0) for mode, key in DAYS.items()}
-    voices = bool(getattr(behavior, VOICES, True))
+    voices = bool(getattr(behavior, VOICES, False))
     preset, shared = CUSTOM, None
-    if not any(keeps.values()) and not voices:
+    if not any(keeps.values()):
         preset = TEXT_ONLY
-    elif all(keeps.values()) and voices and len(set(days.values())) == 1:
+    elif all(keeps.values()) and len(set(days.values())) == 1:
         shared = days["dictation"]
         preset = AUDIO_FOR_DAYS if shared else EVERYTHING
     return {

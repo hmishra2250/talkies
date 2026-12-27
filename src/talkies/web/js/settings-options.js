@@ -36,7 +36,7 @@ const SWITCHES = [
   ["separate_channels", "Transcribes your mic and the call separately", "Keeps more of two people talking at once. Takes about 1.6× the processing time", "transcript"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "voices"],
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript", "voices", "Uses one processor core at most, and about 0.7 GB of memory. The voices are told apart again after the meeting."],
-  ["remember_voices", "Remembers the voices you name", "Uses local voiceprints to recognise speakers in later meetings. Get permission first", "voices", "Talkies can learn your voice from saved dictations. Turning this off leaves saved profiles in place. Use Forget voice to remove a named profile."],
+  ["remember_voices", "Remember voices across meetings", "Off by default. Turn on after getting permission to save local voiceprints, including your own", "voices", "When on, Talkies learns your voice from saved dictations and remembers named speakers. Audio retention choices leave this switch unchanged. Turning it off stops learning and matching, and leaves saved profiles in place. Forget voice removes a saved profile."],
   ["search_by_meaning", "Finds answers by meaning", "Ask when you’ll ship, and find “The release goes live on Monday”", "finding", "For Ask your meetings. Private meetings are never read."],
   ["search_by_meaning_older", "Reads older meetings too", "When off, meetings from before the last 90 days are found by their words alone", "finding"],
   ["stop_with_call", "Stops recording when the call ends", "When a Zoom, Teams or Meet call ends, the meeting is saved", "calls"],

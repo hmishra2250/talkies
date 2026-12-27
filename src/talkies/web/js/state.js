@@ -16,6 +16,8 @@ const S = {
   count: null,
   settings: null,
   people: null,
+  yourVoice: null,
+  forgettingOwn: false,
   build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
   insights: new Map(),

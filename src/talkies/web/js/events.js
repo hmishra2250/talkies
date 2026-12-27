@@ -547,6 +547,16 @@ async function onClick(event) {
     case "mode-terminals":
       await useExactInTerminals();
       break;
+    case "forget-own":
+    case "forget-own-no":
+      S.forgettingOwn = action === "forget-own";
+      updatePage();
+      nodes.page.querySelector(`[data-action="forget-own-${S.forgettingOwn ? "no" : "yes"}"]`)?.focus();
+      break;
+    case "forget-own-yes":
+      S.forgettingOwn = false;
+      await forgetOwnVoice();
+      break;
     case "forget-person":
     case "forget-person-no":
       S.forgetting = action === "forget-person" ? target.dataset.name : "";

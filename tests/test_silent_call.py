@@ -529,6 +529,7 @@ def test_people_in_the_room_stay_when_the_users_voice_is_no_longer_known(
     tmp_path, monkeypatch
 ) -> None:
     service = Desk(tmp_path, monkeypatch).service
+    service.config.behavior.remember_voices = True  # match the saved meeting’s voiceprints
     kept = [
         line(0, 8, "you"),
         line(10, 18, "you", voice="room-1"),
