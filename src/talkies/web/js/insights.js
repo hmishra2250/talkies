@@ -229,7 +229,7 @@ function appRows(data) {
     const [query, filter] = app.name === "Voice notes" ? [span, "note"] : [[appQuery(app.name), span].filter(Boolean).join(" "), "dictation"];
     return `<button type="button" class="app-r" ${openAttrs(query, filter)} aria-label="${esc(says)}">${inner}</button>`;
   });
-  return `<div class="grp apps">${rows.join("") || '<p class="empty">No dictations in this time.</p>'}</div>`;
+  return `<div class="grp apps">${rows.join("") || '<p class="empty">No words written in this period.</p>'}</div>`;
 }
 
 function writtenRows(data) {

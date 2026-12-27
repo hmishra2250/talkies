@@ -319,7 +319,7 @@ function peopleGroup() {
     "People known by voice",
     S.people.map(
       (person) => S.forgetting === person.name
-        ? `<div class="fr" role="alertdialog" aria-label="Forget ${esc(person.name)}’s voice"><span><b>Forget ${esc(person.name)}’s voice?</b><span class="s">This deletes the saved recognition profile. You can’t undo it. Existing meeting audio, speaker labels and names stay</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="forget-person-yes" data-name="${esc(person.name)}">Forget it</button><button type="button" class="btn" data-action="forget-person-no">Cancel</button></span></div>`
+        ? `<div class="fr" role="alertdialog" aria-label="Forget ${esc(person.name)}’s voice"><span><b>Forget ${esc(person.name)}’s voice?</b><span class="s">This deletes the saved recognition profile and can’t be undone. Existing meeting audio, speaker labels and names stay.</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="forget-person-yes" data-name="${esc(person.name)}">Forget it</button><button type="button" class="btn" data-action="forget-person-no">Cancel</button></span></div>`
         : `<div class="fr" data-row="person-${esc(person.name)}"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice…</button></div>`,
     ),
   ];

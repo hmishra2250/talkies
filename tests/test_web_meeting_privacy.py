@@ -75,18 +75,83 @@ H.routes["/api/live"] = () => live("A");
 S.settings = { switches: { never_send: false } };
 go("meetings");
 await H.advance(0);
-const before = nodes.page.innerHTML;
+const before = region("mtg-assist").innerHTML;
 type("Keep my typed notes");
 S.settings.switches.never_send = true;
 updateMeetings();
-const stopped = nodes.page.innerHTML;
+const stopped = region("mtg-assist").innerHTML;
 const savedDraft = notesBox().value;
 S.settings.switches.never_send = false;
 updateMeetings();
-return { before, stopped, after: nodes.page.innerHTML, savedDraft, draft: notesBox().value };
+return { before, stopped, after: region("mtg-assist").innerHTML,
+  savedDraft, draft: notesBox().value };
 """,
     )
     assert 'data-action="mtg-ask"' in result["before"]
     assert 'data-action="mtg-ask"' not in result["stopped"]
     assert 'data-action="mtg-ask"' in result["after"]
     assert result["savedDraft"] == result["draft"] == "Keep my typed notes"
+
+
+@pytest.mark.parametrize("focus", ["notes", "chat"])
+@pytest.mark.parametrize("choice", ["never_send", "private"])
+def test_changing_live_privacy_keeps_saved_notes_and_the_editing_fields(
+    tmp_path: Path, focus: str, choice: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + f'const focus = "{focus}"; const choice = "{choice}";'
+        + """
+H.routes["/api/live"] = () => live("A", { notes: "" });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null,
+  model: { model: "llama", server: "Ollama", cloud: false } });
+S.settings = { switches: { never_send: false } };
+go("meetings");
+await H.advance(0);
+type("Latest saved note");
+await saveMeetingNotes();
+const notes = notesBox();
+const chat = nodes.page.querySelector('[data-input="chat-q"]');
+chat.value = "Who is responsible?";
+onInput({ target: chat });
+const field = focus === "notes" ? notes : chat;
+field.focus();
+field.setSelectionRange(3, 8);
+// A poll begun before the save can still return the old empty notes.
+await loadLive();
+updateMeetings();
+const before = notesBox().value;
+if (choice === "never_send") S.settings.switches.never_send = true;
+else S.live.private = true;
+updateMeetings();
+const stopped = region("mtg-assist").innerHTML;
+const after = { value: notesBox().value, notesSame: notesBox() === notes,
+  chatSame: nodes.page.querySelector('[data-input="chat-q"]') === chat,
+  focused: document.activeElement === field,
+  selection: [field.selectionStart, field.selectionEnd] };
+if (choice === "never_send") S.settings.switches.never_send = false;
+else S.live.private = false;
+updateMeetings();
+return { before, after, stopped, allowed: region("mtg-assist").innerHTML,
+  saved: H.sent("/api/meeting/notes").map((one) => one.body.text),
+  notesSame: notesBox() === notes,
+  chatText: nodes.page.querySelector('[data-input="chat-q"]').value };
+""",
+    )
+    assert result["before"] == "Latest saved note"
+    assert result["after"] == {
+        "value": "Latest saved note",
+        "notesSame": True,
+        "chatSame": True,
+        "focused": True,
+        "selection": [3, 8],
+    }
+    assert result["saved"] == ["Latest saved note"]
+    assert result["notesSame"] and result["chatText"] == "Who is responsible?"
+    assert 'data-action="mtg-ask"' not in result["stopped"]
+    assert ("Never send anything" if choice == "never_send" else "meeting is private") in result[
+        "stopped"
+    ]
+    assert 'data-action="mtg-ask"' in result["allowed"]

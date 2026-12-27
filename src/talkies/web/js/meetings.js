@@ -20,12 +20,12 @@ function meetingKind() {
   return last && Date.now() - new Date(last.created_at).getTime() < RECENT_MEETING_MS ? "after" : "idle";
 }
 
-// The layout and the meeting it is drawn for: the Make Private button and the notes box belong to
-// one meeting, so a different meeting or changed privacy choices draw them afresh.
+// A new meeting gets a new layout. Live privacy controls update in their own region so notes
+// and chat fields stay in place while their privacy choices change.
 function meetingShape() {
   const kind = meetingKind();
   const never = Boolean(S.settings?.switches?.never_send);
-  if (kind === "live") return `live ${S.live.started_at} ${Boolean(S.live.private)} ${never}`;
+  if (kind === "live") return `live ${S.live.started_at}`;
   if (kind === "failed") return `failed ${S.meetings[0].id}`;
   if (kind !== "after") return kind;
   const last = S.meetings[0];
@@ -84,7 +84,7 @@ function mountMeetings() {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
         <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div><div class="lines" data-region="mtg-lines"></div></div><p class="note">${helpLink("more-captions", "Read it in two languages")}</p></div>
-        <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div>${askPanel("Ask about this meeting")}${chatPanel({ started_at: S.live.started_at }, "Chat about this meeting")}
+        <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div><div data-region="mtg-assist">${askPanel("Ask about this meeting")}</div>${chatPanel({ started_at: S.live.started_at }, "Chat about this meeting")}
           <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
       </div>${askMeetingsPanel()}${past}`;

@@ -2457,7 +2457,11 @@ class TalkiesService:
             LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
             speakers.stop(wait=0)  # its process may have started
             return
-        recording.speakers = speakers
+        with self._voices_lock:
+            if not self.config.behavior.remember_voices:
+                recording.known_voices = None
+                speakers.you = None
+            recording.speakers = speakers
 
     def _undo_start(self, recording: ActiveRecording, exc: BaseException) -> bool:
         """A recording that can't go on, a moment after the recorder was started or as it was:
@@ -6282,16 +6286,17 @@ class TalkiesService:
         except Exception as exc:  # noqa: BLE001 - without it, the microphone stays "You"
             LOG.warning("Couldn't learn your voice: %s", exc)
             return None
-        if not learned or not self.config.behavior.remember_voices:
-            return None
-        self.store.remember_voice(
-            name="You",
-            transcript_id=int(rows[0]["id"]),
-            voice="you-self",
-            seconds=float(learned["seconds"]),
-            embedding=list(learned["embedding"]),
-            source="dictation",
-        )
+        with self._voices_lock:
+            if not learned or not self.config.behavior.remember_voices:
+                return None
+            self.store.remember_voice(
+                name="You",
+                transcript_id=int(rows[0]["id"]),
+                voice="you-self",
+                seconds=float(learned["seconds"]),
+                embedding=list(learned["embedding"]),
+                source="dictation",
+            )
         LOG.info("Learned your voice from %.0f s of dictation", learned["seconds"])
         return list(learned["embedding"])
 
@@ -6519,6 +6524,10 @@ class TalkiesService:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
+        if not self.config.behavior.remember_voices:
+            # The switch may have changed during separation. Carry names by timing only.
+            you = None
+            previous = _without_voiceprints(previous)
         before = files.with_side(metadata)
         # Without the microphone's pass, a caller's lines from there would be looked for on the
         # silent call: nobody's until it works. The others keep who they were given to (below).
@@ -9032,6 +9041,18 @@ class TalkiesService:
         if not isinstance(value, bool):
             raise ValueError("A switch is true or false")
         section = section_of(key)
+        if key == "remember_voices":
+            # Serialize the switch with committing a learned profile or a labelled meeting.
+            with self._voices_lock:
+                save_setting(section, key, value)
+                self.config.behavior.remember_voices = value
+                if not value:
+                    for recording in (self.active, *self._finishing):
+                        if recording is not None:
+                            recording.known_voices = None
+                            if recording.speakers is not None:
+                                recording.speakers.stop_recognising()
+            return {"ok": True, "key": key, "value": value}
         save_setting(section, key, value)
         setattr(getattr(self.config, section), key, value)
         if key in SPEECH_SETTINGS:
@@ -9045,12 +9066,6 @@ class TalkiesService:
             self.config.behavior.cleanup_level = cleanup.CUSTOM
         if key == "never_send" and value:
             outbound.stop_all()  # what is being sent now, too
-        if key == "remember_voices" and not value:
-            for recording in (self.active, *self._finishing):
-                if recording is not None:
-                    recording.known_voices = None
-                    if recording.speakers is not None:
-                        recording.speakers.you = None
         if key == "sound_cues" and value:
             self.speakers.prepare()
         if key == "restore_clipboard":

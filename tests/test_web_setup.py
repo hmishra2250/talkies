@@ -184,6 +184,68 @@ return { pending, requests, state: setup.state, setup: Boolean(region("setup")) 
     assert result["state"] == "done" and result["setup"] is False
 
 
+def test_a_setup_save_that_never_answers_leaves_a_manual_retry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await step("try");
+field().value = "Keep my rehearsal.";
+onInput({ target: { dataset: { input: "setup-try" }, value: field().value } });
+const save = H.routes["/api/setup"];
+let stall = true;
+H.routes["/api/setup"] = (request) => request.body?.state === "done" && stall
+  ? new Promise(() => {}) : save(request);
+let settled = false;
+const request = click({ action: "setup-done" }).then(() => { settled = true; });
+await H.advance(7000);
+const waiting = { settled, on: part("step-on") };
+await H.advance(2000);
+const failed = { settled, setup: Boolean(region("setup")), value: field()?.value,
+  on: part("step-on"), state: setup.state, error: nodes.toast.textContent,
+  requests: H.sent("/api/setup").filter((r) => r.body?.state === "done").length };
+if (!settled) return { waiting, failed };
+await request;
+stall = false;
+await click({ action: "setup-done" });
+return { waiting, failed, retried: { state: setup.state, setup: Boolean(region("setup")),
+  requests: H.sent("/api/setup").filter((r) => r.body?.state === "done").length } };
+""",
+    )
+    assert result["waiting"]["settled"] is False
+    assert "Saving" in result["waiting"]["on"] and "disabled" in result["waiting"]["on"]
+    assert result["failed"]["settled"] is True
+    assert result["failed"]["setup"] is True and result["failed"]["state"] == "started"
+    assert result["failed"]["value"] == "Keep my rehearsal."
+    assert "Talkies isn’t answering" in result["failed"]["error"]
+    assert "disabled" not in result["failed"]["on"]
+    assert result["failed"]["requests"] == 1
+    assert result["retried"] == {"state": "done", "setup": False, "requests": 2}
+
+
+@pytest.mark.parametrize("words", [0, 7])
+def test_setup_explains_text_expiry_once_and_keeps_privacy_discoverable(
+    tmp_path: Path, words: int
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f'kept = {{ ...kept, preset: "everything", words: {words} }};'
+        + """
+await open();
+await step("keep");
+return part("step-main");
+""",
+    )
+    if words:
+        assert "The words of a dictation stay" in result
+        assert "The words of dictations can go by themselves too" not in result
+    else:
+        assert "The words of dictations can go by themselves too" in result
+    assert "Privacy" in result or "Settings" in result
+
+
 @pytest.mark.parametrize("answer", [None, {}])
 def test_setup_waits_for_model_status_and_accepts_an_older_working_service(
     tmp_path: Path, answer: dict | None

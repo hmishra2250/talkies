@@ -24,12 +24,18 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 ## Setting up
 
+You can use local dictation and meetings without signing up or signing in. **Open at Login**
+starts Talkies when you sign in to your Mac. Optional assistants such as Claude Code and
+Codex have their own sign-in and usage terms.
+
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
 window and carry on later: it opens where you left off. **Go through setup again**, in Settings
 under General, opens it.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
-- **Speech model.** The size, then the progress as it downloads. The other steps don't wait for it.
+- **Speech model.** You can continue setup during the download. If an installed model can
+  handle your language, Speech shows which one is running while the preferred model is
+  missing. Download it there or retry a failed download.
 - **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
   is ticked within a few seconds of being allowed, and Talkies starts hearing the talk key without
   a restart where the system lets it. Where macOS only tells an app when it starts, Talkies starts
@@ -252,8 +258,9 @@ asked in setup and before your first meeting, and is at the top of **Settings �
 | **All text, and audio for** 1 week to 1 year | Deleted once it is that old | Recognised in later meetings |
 | **Only the text** | Deleted once it's written down | Not remembered |
 
-The text stays until you delete it, unless you choose otherwise for dictations: **Keeps dictations
-for** (below the choice) deletes older ones for good, words and all, after a day, a week, a month, 3
+The audio choice leaves your dictation text timer unchanged. With a timer, the first two
+choices read **Keep audio** and **Keep audio for**. **Keeps dictations for** (below the choice)
+deletes older dictations for good, words and audio together, after a day, a week, a month, 3
 months or a year. Voice notes, meetings and any dictation you put in a folder stay. It says how many
 it would delete at once and waits for you; after that it looks every hour, by this computer's clock.
 If that clock has moved on by more than a week since Talkies last looked, nothing old is deleted for
@@ -1811,8 +1818,10 @@ talkies download-model distil-large-v3
 ## Meetings
 
 Talkies records meetings without a bot joining the call, and transcribes them on your computer
-while they happen. Ask everyone's consent before you record them. The design, the pipeline and
-every measurement are in [meetings.md](meetings.md).
+while they happen. Talkies does not notify other participants, including when recording starts
+automatically. Before recording, tell people why, who will have access and how long you intend
+to keep the recording. Get the permissions you need. Check the audio source as well, since
+system audio can include other apps. See [meetings.md](meetings.md) for the design and measurements.
 
 - **Recording.** Choose **Record a Meeting** in the menu bar or on the Meetings page, or run
   `talkies meeting`. Your microphone is the left channel and the other side the right, so the
@@ -1911,12 +1920,18 @@ every measurement are in [meetings.md](meetings.md).
 - **Recognised in later meetings.** People on the call you name are recognised by voice in later
   meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
   ("It's Priya"). This covers voices on the call; people in the room can be named but are not
-  recognised in later meetings. Voiceprints never leave this computer; Settings lists the people
-  Talkies knows and can forget a voice (`talkies speakers --people`, `--forget Priya`;
-  `behavior.remember_voices = false` turns it off).
+  recognised in later meetings. Voiceprints stay on this computer. Get permission before
+  remembering voices. **Settings → Meetings → Forget voice** removes a named person's
+  reusable profile (`talkies speakers --people`, `--forget Priya`). It leaves existing meeting
+  files, speaker data and names in place.
+- **With voice memory off** (`behavior.remember_voices = false`), Talkies stops learning and
+  matching saved profiles, including your own. It can still separate speakers within a meeting.
+  New speaker labels are saved without voiceprints. When you run separation again, Talkies
+  uses overlap in speaking times to keep typed names when the match is clear. Check names after
+  a split or merge. Turning the switch off leaves earlier saved profiles in place.
 - **People in the room.** People in the room with you, on your microphone, are told apart from
   you after the meeting ("In the room") once Talkies knows your voice, which it learns from your
-  kept dictation audio; without that they stay "You".
+  kept dictation audio. Without a match, some lines can stay labelled "Mic" or "You".
 - **Lines that say "Mic".** They begin 12 seconds into the call's silence, also in a call that was
   silent from its start; a meeting in a room, without a call, stays "You". Once told apart they keep
   who said them when you transcribe again. A to-do of yours that rests on a "Mic" line is shown as
@@ -1989,10 +2004,11 @@ every measurement are in [meetings.md](meetings.md).
   - **Private meetings** never go to Claude Code or Codex: a private meeting's chat is answered by
     the model on your computer, or not at all. Making a meeting private stops an answer being
     written.
-  - **Clear chat** deletes the chat and the session Claude Code (`claude purge` of the chat's
-    folder) or Codex (`codex delete`) kept of it; if one can't be deleted, it says so, and it is
-    tried again at the next Clear chat. A discarded meeting has no chat until it is restored;
-    **Delete permanently** deletes its chat the same way.
+  - **Clear chat** deletes the chat on this computer and tries to delete its local Claude Code
+    and Codex sessions. Talkies reports sessions it could not remove and retries them the next
+    time it clears a chat. Clearing a chat cannot recall text already sent to a provider.
+    Discarding a meeting hides the chat until you restore the meeting. **Delete permanently**
+    clears the chat in the same way.
   - **From the terminal:** `talkies chat "Who owns the runbook?"` asks the chat of the meeting
     being recorded, else the latest (`--meeting ID` for another, `--preset catch_up`, `--show`,
     `--clear`; `--yes` agrees to the first-use confirmation).

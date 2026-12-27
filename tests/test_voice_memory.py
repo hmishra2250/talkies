@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import _meeting_with_voices, service
 
+from talkies.live_speakers import LiveSpeakers, carry_live_names
 from talkies.recording import ActiveRecording
 
 
@@ -121,13 +122,17 @@ def test_switching_off_stops_active_recognition_and_preserves_older_saved_data(
     active = ActiveRecording("meeting", datetime.now().astimezone(), tmp_path / "live.wav")
     finishing = ActiveRecording("meeting", datetime.now().astimezone(), tmp_path / "old.wav")
     for recording in (active, finishing):
-        recording.speakers = SimpleNamespace(you=[1.0, 0.0])
+        recording.speakers = LiveSpeakers(recording.path)
+        recording.speakers.you = [1.0, 0.0]
+        recording.speakers.names["them-2"] = "Typed"
+        recording.speakers.recognised["them-1"] = {"name": "Priya", "named_by": "voice"}
         recording.known_voices = {"priya": {"embedding": [1.0, 0.0]}}
     instance.active = active
     instance._finishing.append(finishing)
     assert instance.set_option("remember_voices", False)["ok"]
     for recording in (active, finishing):
         assert recording.known_voices is None and recording.speakers.you is None
+        assert recording.speakers.named() == ["Typed"]
     assert instance.store.voice_samples("them") == samples
     assert instance.store.get(meeting)["metadata_json"] == before
     assert instance._known_voices() == {}
@@ -137,3 +142,58 @@ def test_switching_off_stops_active_recognition_and_preserves_older_saved_data(
         named={"them-2"},
     )
     assert instance.store.voice_samples("them") == samples
+
+
+def test_voice_memory_off_keeps_manual_names_across_repeated_separation(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = False
+    meeting = _meeting_with_voices(instance)
+    found = {
+        "turns": [[2, 4, 1], [4, 6, 2], [6, 8, 3]],
+        "voices": {
+            str(i): {"seconds": 20, "embedding": [float(k == i) for k in (1, 2, 3)]}
+            for i in (1, 2, 3)
+        },
+    }
+    assert instance._label_voices(meeting, found, None, None, time.perf_counter())["ok"]
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    # No stored print to match against. The speaker still owns exactly the same lines.
+    assert instance._label_voices(meeting, found, None, None, time.perf_counter())["ok"]
+    result = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert result["voices"][result["segments"][1]["voice"]]["name"] == "Priya"
+    assert all("embedding" not in value for value in result["voices"].values())
+    assert instance.store.voice_samples("them") == []
+
+
+def test_turning_memory_off_during_separation_drops_the_previously_loaded_profile(
+    tmp_path, monkeypatch
+):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _meeting_with_voices(instance)
+    monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0])
+    seen = []
+
+    def separate(path, channels, progress):
+        assert 0 in channels
+        instance.set_option("remember_voices", False)
+        return {i: {"turns": [], "voices": {}} for i in channels}
+
+    def label_mic(segments, room, you, voices):
+        seen.append(you)
+        return segments, {}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", separate)
+    monkeypatch.setattr("talkies.daemon.diarize.label_only_mic", label_mic)
+    assert instance._separate_voices(meeting, tmp_path / "meeting.wav")["ok"]
+    assert seen == [None]
+
+
+def test_restore_without_voiceprints_never_guesses_a_split_or_enrols_a_name():
+    previous = {"them-1": {"name": "Sam"}}
+    old = [{"voice": "them-1", "speaker": "them", "start": 0, "end": 8}]
+    new = [{"voice": "them-2", "speaker": "them", "start": 0, "end": 8}]
+    voices, learn = carry_live_names(new, {"them-2": {}}, old, previous)
+    assert voices["them-2"]["name"] == "Sam" and not learn
+    split = [dict(new[0], end=4), dict(new[0], start=4, voice="them-3")]
+    voices, learn = carry_live_names(split, {"them-2": {}, "them-3": {}}, old, previous)
+    assert all(not voice.get("name") for voice in voices.values()) and not learn

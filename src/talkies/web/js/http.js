@@ -73,13 +73,13 @@ async function getBlob(path) {
   return response.ok && response.status !== 204 ? response.blob() : null;
 }
 
-async function sendJson(path, method, body) {
+async function sendJson(path, method, body, { within = 0 } = {}) {
   return readResponse(
     await reach(path, {
       method,
       headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
       body: JSON.stringify(body),
-    }),
+    }, within),
   );
 }
 

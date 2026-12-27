@@ -23,6 +23,7 @@ function updateMeetings() {
     draw(acts, html);
   }
   if (live.active) {
+    paint("mtg-assist", askPanel("Ask about this meeting"));
     const title = region("mtg-title");
     if (title) draw(title, `${recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`);
     const brief = region("mtg-brief");

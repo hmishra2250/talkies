@@ -41,7 +41,10 @@ function keepNow(now) {
 
 function keepNote(now) {
   const only = now?.preset === "text_only" ? " This choice leaves earlier audio and voice profiles in place. Existing expiry rules still apply." : "";
-  return `${now?.words ? textRetention(now) + " " : ""}Copies that have left Talkies aren’t covered. If transcription fails or returns no text, Talkies keeps the audio for retry even when audio saving is off.${only}`;
+  const memory = now?.preset === "custom" && typeof now.voices === "boolean"
+    ? now.voices ? "Voice memory is on. Get permission before remembering voices. " : "Voice memory is off. "
+    : "";
+  return `${memory}${now?.words ? textRetention(now) + " " : ""}Copies that have left Talkies aren’t covered. If transcription fails or returns no text, Talkies keeps the audio for retry even when audio saving is off.${only}`;
 }
 
 function keepConfirm() {
@@ -79,13 +82,14 @@ function keepRow() {
   const ask = S.keep.ask;
   const value = (preset, days) => (preset === "audio_days" ? `audio_days:${days}` : preset);
   const current = ask && !ask.body.setting ? value(ask.body.preset, ask.body.days) : value(now.preset, now.days);
+  const audioLabel = now.words ? "Keep audio" : "All text, audio";
   const choices = [
     ["everything", now.words ? "Keep audio" : "Everything"],
-    ...KEEP_DAYS.map(([n, name]) => [`audio_days:${n}`, `${now.words ? "Keep audio" : "All text, audio"} for ${name}`]),
+    ...KEEP_DAYS.map(([n, name]) => [`audio_days:${n}`, `${audioLabel} for ${name}`]),
     ["text_only", "Only the text"],
   ];
   if (!choices.some(([key]) => key === current)) {
-    choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `All text, audio for ${keepSpan(now.days)}`]);
+    choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `${audioLabel} for ${keepSpan(now.days)}`]);
   }
   const rows = [
     `<div class="fr wraps" data-row="keep"><span><b>What to keep</b><span class="s">Sets the switches below, and whether voices are remembered</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices

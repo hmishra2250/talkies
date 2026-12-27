@@ -197,3 +197,17 @@ return { dictations, chips, all: filters() };
     assert 'data-value="failed:dictation" aria-pressed="true"' in result["chips"]
     assert 'data-value="status:failed"' in result["chips"]
     assert result["all"] == [None, "failed", "failed"]
+
+
+def test_failure_only_history_does_not_claim_there_were_no_dictations(tmp_path: Path) -> None:
+    html = run_page(
+        tmp_path,
+        SHOWN
+        + """
+shown = { ...shown, words: 0, dictations: 0, failed: 2, apps: [], bars: [] };
+return await open();
+""",
+    )
+    assert "No dictations in this time" not in html
+    assert "2 of 2 dictations" in html
+    assert "No words written" in html

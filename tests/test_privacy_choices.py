@@ -94,3 +94,19 @@ return { off, on, help: helpQuestions() };
     assert "OpenAI" in result["on"] and "chat" in result["on"]
     assert "voiceprint" in result["help"] and "Forget voice" in result["help"]
     assert 'data-setting="remember_voices"' in result["help"]
+
+
+def test_custom_retention_shows_voice_memory_and_nonstandard_audio_expiry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const on = keepNote({ preset: "custom", voices: true });
+const off = keepNote({ preset: "custom", voices: false });
+S.settings = { retention: { preset: "audio_days", words: 7, days: 17, voices: true } };
+return { on, off, row: keepRow()[0] };
+""",
+    )
+    assert "Voice memory is on" in result["on"] and "permission" in result["on"]
+    assert "Voice memory is off" in result["off"]
+    assert "All text" not in result["row"]
+    assert "Keep audio for 17 days" in result["row"]

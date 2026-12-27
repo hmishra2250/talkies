@@ -10,6 +10,7 @@
 
 const LIVE_MS = { microphone: 90, key: 90, try: 200, pace: 200 };
 const SETUP_STATUS_MS = 2000;
+const SETUP_SAVE_MS = 8000;
 const NOTHING_HEARD_MS = 2000;
 const PASTE_WAIT_MS = 700;
 const KEY_WAIT_MS = 12000; // on the rehearsal with no key seen: long enough to have read the line
@@ -521,7 +522,8 @@ function viewKeep() {
     return;
   }
   const until = now.preset === "custom" ? `Talkies keeps what you say so that you can find it, copy it or hear it again. ${stepDone("keep") ? "Your own choice" : "Until you choose"}: ${esc(keepNow(now))}.` : `You can change this any time in ${pageLabel("settings")}.`;
-  paint("step-main", `<p class="p">${until}</p>${keepChoices()}<p class="p dim">The words of dictations can go by themselves too, after a day, a week or a month: choose that in ${pageLabel("settings")}, Privacy.</p><p class="p dim">${keepNote(now)}</p>`);
+  const textChoice = Number(now.words) > 0 ? "" : `<p class="p dim">The words of dictations can go by themselves too, after a day, a week or a month: choose that in ${pageLabel("settings")}, Privacy.</p>`;
+  paint("step-main", `<p class="p">${until}</p>${keepChoices()}${textChoice}<p class="p dim">${keepNote(now)}</p>`);
 }
 
 /* ---------- the rehearsal ---------- */
@@ -851,7 +853,7 @@ async function endSetup() {
   endingSetup = true;
   updateSetup();
   try {
-    await sendJson("/api/setup", "POST", { state: "done" });
+    await sendJson("/api/setup", "POST", { state: "done" }, { within: SETUP_SAVE_MS });
   } catch (error) {
     showToast(`Setup wasn’t saved. ${error.message}`, "error");
     return false;

@@ -343,6 +343,7 @@ class LiveSpeakers:
         self.path, self.channel = path, channel
         self.error: str | None = None
         self.names: dict[str, str] = {}  # voice -> the name the user typed during the call
+        self._recognition_stopped = False
         self.recognised: dict[str, dict[str, Any]] = {}  # voice -> named_by/suggestion fields
         self.cleared: set[str] = set()  # names the user took away: not recognised again
         self.complete = False  # the process heard the whole recording and ended well
@@ -502,11 +503,12 @@ class LiveSpeakers:
                 "embedding": self.prints.get(column),
                 "live": True,
             }
-        if known:
-            self._recognise(voices, known)
-        for key, fields in self.recognised.items():
-            if key in voices and not voices[key]["name"]:
-                voices[key].update(fields)
+        with self._lock:
+            if known and not self._recognition_stopped:
+                self._recognise(voices, known)
+            for key, fields in self.recognised.items():
+                if key in voices and not voices[key]["name"]:
+                    voices[key].update(fields)
         return labelled, voices
 
     def _number(self) -> str:
@@ -618,6 +620,13 @@ class LiveSpeakers:
             known = [fields.get("name") for fields in list(self.recognised.values())]
             return [name for name in [*self.names.values(), *known] if name]
 
+    def stop_recognising(self) -> None:
+        """Drop automatic matches for this call, including suggestions. Keep typed names."""
+        with self._lock:
+            self._recognition_stopped = True
+            self.you = None
+            self.recognised.clear()
+
     def forget(self, name: str) -> None:
         """A person forgotten during the call: no longer named or suggested by voice (a name
         the user typed stays)."""
@@ -680,18 +689,21 @@ def carry_live_names(
     live_segments: list[dict[str, Any]],
     live_voices: dict[str, Any],
 ) -> tuple[dict[str, Any], set[str]]:
-    """The names typed during the call, on the voices told apart after it.
+    """Match typed names by shared lines, also for a saved pass without voiceprints.
 
     Transfer requires at least a second of shared lines, 60% coverage of both voices, and
     1.5 times the overlap of either competing match. Otherwise the name needs confirmation.
     A name remembered voices gave live is left to them to give again.
-    Returns the voices and the keys that took a name.
+    Only new names typed during the call are returned for learning. Restoring a name from
+    an earlier saved pass must not re-enrol a forgotten person.
     """
 
     typed = {
         key: value["name"]
         for key, value in (live_voices or {}).items()
-        if value.get("live") and value.get("name") and value.get("named_by") != "voice"
+        if (value.get("live") or not value.get("embedding"))
+        and value.get("name")
+        and value.get("named_by") != "voice"
     }
     out = {key: dict(value) for key, value in voices.items()}
     if not typed:
@@ -757,7 +769,8 @@ def carry_live_names(
         if new not in out or out[new].get("name") or new in carried or old in given:
             continue
         out[new]["name"] = typed[old]
-        carried.add(new)
+        if live_voices[old].get("live"):
+            carried.add(new)
         given.add(old)
     return out, carried
 
