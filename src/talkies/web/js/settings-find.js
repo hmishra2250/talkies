@@ -103,7 +103,7 @@ const SETTING_WORDS = {
   "assistant-cursor": "mcp ai connect agent editor",
   mcp_allow_changes: "mcp agent claude codex cursor names dictionary",
   mcp_ask_by_voice: "mcp agent claude codex question",
-  "move-from": "import migrate superwhisper wispr macwhisper export switch",
+  "move-from": "import migrate superwhisper wispr macwhisper hex hexwords dictionary file csv json export switch",
   never_send: "offline cloud network internet private local telemetry",
   what_left: "log record audit network sent",
   things: "export backup folder import bring move disk space size storage finder files",

@@ -1457,7 +1457,7 @@ doesn't work it out as a formula. What came from files is taken out with
 
 ### Coming from Hex
 
-Export a Hex words file. In **Settings → Move from another app**, choose **Choose file…**
+Export a Hex words file. In **Settings › Connections › Move from another app**, select **Choose file…**
 and review what will be added before pressing **Import**. Existing entries keep their current
 spelling, and the preview explains conflicts and unsupported rules. Replacements apply across
 apps. **Remove…** covers every dictionary file imported so far and keeps entries changed since.

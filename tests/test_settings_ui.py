@@ -65,7 +65,9 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # language, speech model and microphone (Settings, Transcription), the model for meetings
     # (Settings, Meetings), and Settings' Calendar group (calendarGroup in web/js).
     elsewhere = {"hold_key", "notes_provider", "model", "language", "microphone"}
-    elsewhere |= {"meeting_model"}
+    # The offline-only copy is set by "Use this model" and cleared by a normal model selection.
+    assert 'saveOption("reuse_model", value)' in dashboard.web_script()
+    elsewhere |= {"meeting_model", "local_model"}
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
     elsewhere |= {"meeting_reminder"}
     # Settings' Cleanup level picker and AI editing's "Edit text with" (web/js), the window's
