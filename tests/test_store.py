@@ -805,3 +805,43 @@ def test_own_words_leave_out_what_is_not_the_users_or_not_to_be_read(tmp_path: P
     mark = store.words_mark()
     store.update_metadata(first, {"private": True})
     assert store.words_mark() != mark
+
+
+def test_failed_redaction_cleanup_is_not_a_crashed_recording(tmp_path: Path) -> None:
+    from talkies.store import protect_redacted_audio
+
+    history = tmp_path / "history.sqlite3"
+    store = TranscriptStore(history)
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    removed, unfinished = [
+        recordings / f"2026-09-30_20-48-09-{at}-meeting.wav" for at in ("292315", "292316")
+    ]
+    for file in (removed, unfinished):
+        file.write_bytes(b"RIFF" + b"0" * 100)
+    # The row was detached in a committed redaction. Even if the item is later
+    # deleted and the folder moved, a leftover WAV must never reappear for retry.
+    with store._connect() as connection:
+        protect_redacted_audio(connection, [str(removed)])
+    moved = recordings.rename(tmp_path / "moved")
+    reopened = TranscriptStore(history)
+    (recovered,) = reopened.recover_orphaned_audio(moved)
+    assert reopened.get(recovered)["audio_path"] == str(moved / unfinished.name)
+    assert reopened.recover_orphaned_audio(moved) == []
+    assert (moved / removed.name).exists()
+
+
+def test_recording_recovery_marker_is_atomic_and_can_be_retired(tmp_path: Path) -> None:
+    from talkies.store import protect_redacted_audio
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    paths = [str(tmp_path / f"meeting-{i}.wav") for i in range(2)]
+    for path in paths:
+        Path(path).write_bytes(b"RIFF" + b"0" * 100)
+    with store._connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        protect_redacted_audio(connection, paths)
+        connection.rollback()
+        protect_redacted_audio(connection, paths[1:])
+    store.release_redacted_audio(paths[1:])
+    assert len(store.recover_orphaned_audio(tmp_path)) == 2

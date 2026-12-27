@@ -57,6 +57,25 @@ CLEARING_SECONDS = 10.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
+def _redacted_audio_key(path: str | Path) -> str:
+    # Recordings have unique timestamped names. Moving the data folder changes
+    # their parent but must not turn a failed unlink into a new transcription.
+    return "redacted_audio:" + hashlib.sha256(os.fsencode(Path(path).name)).hexdigest()
+
+
+def protect_redacted_audio(connection: sqlite3.Connection, paths: list[str]) -> None:
+    """Mark these files in the same transaction that unlinks them from History.
+
+    A crash or permissions error can leave the sound behind even after the user
+    deletes the redacted row. Never offer those recordings for automatic recovery.
+    """
+
+    connection.executemany(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES (?, '1')",
+        [(_redacted_audio_key(path),) for path in paths],
+    )
+
+
 def has_recording(value: object) -> bool:
     """Exclude missing files and empty WAV containers. Keep uncertain formats accessible."""
     if not value:
@@ -2018,6 +2037,16 @@ class TranscriptStore:
                 notefile.moved_audio(Path(moved.get(note, note)), audio, moved[audio])
         return changed
 
+    def release_redacted_audio(self, paths: list[str]) -> None:
+        """Retire recovery exclusions only for files whose removal succeeded."""
+
+        if paths:
+            with self._connect() as connection:
+                connection.executemany(
+                    "DELETE FROM meta WHERE key = ?",
+                    [(_redacted_audio_key(path),) for path in paths],
+                )
+
     def recover_orphaned_audio(self, recordings: Path) -> list[int]:
         """Add history rows for recordings whose transcription never finished.
 
@@ -2042,13 +2071,19 @@ class TranscriptStore:
                          AND json_extract(metadata_json, '$.voices_audio') IS NOT NULL"""
                 )
             }
+            redacted = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT key FROM meta WHERE key GLOB 'redacted_audio:*'"
+                )
+            }
             row = connection.execute("SELECT value FROM meta WHERE key = ?", (BEGUN_ANEW,))
             begun = row.fetchone()
         begun_anew = datetime.fromisoformat(begun[0]) if begun else None
         recovered: list[int] = []
         waiting: dict[Path, Exception] = {}  # sidecars of those that couldn't be saved now
         for path in sorted(recordings.glob("*.wav")):
-            if str(path) in known:
+            if str(path) in known or (redacted and _redacted_audio_key(path) in redacted):
                 continue
             try:
                 # Once one has waited for another program in vain, the rest don't.
