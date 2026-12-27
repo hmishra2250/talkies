@@ -272,6 +272,56 @@ def test_the_deb_leaves_out_of_its_import_check_only_what_needs_a_mac() -> None:
     assert set(ast.literal_eval(left_out.group(1))) - {"__main__"} == needs_a_mac
 
 
+def test_doctor_names_only_packages_that_the_installer_brings() -> None:
+    from talkies.cli import LINUX_PACKAGES
+
+    assert set(LINUX_PACKAGES.values()) <= _install_packages()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="install.sh is for Linux")
+@pytest.mark.parametrize("healthy", [True, False])
+def test_the_installer_says_how_to_answer_gnome_before_it_asks(tmp_path, healthy) -> None:
+    """GNOME asks as Talkies starts, and a doctor that finds a fault ended the script without a
+    word: no "installed", nothing about the assistants or a new terminal."""
+
+    log = tmp_path / "log"
+    talkies = tmp_path / "talkies-local/bin/talkies"
+    talkies.parent.mkdir(parents=True)
+    commands = {
+        "dpkg-query": 'case "$2" in *Version*) echo 9;; *) printf installed;; esac',
+        "dpkg": "exit 0",
+        "uv": f'case "$1" in export) echo a==1 > "${{!#}}";; tool) echo {tmp_path};; esac',
+        "id": "echo adm",
+    }
+    needed = "ffmpeg pactl xclip xdotool xprop xinput xmodmap systemctl gsettings notify-send sudo"
+    commands |= dict.fromkeys(needed.split(), "exit 0")
+    for name, body in commands.items():
+        (tmp_path / name).write_text(f"#!/bin/bash\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+    fault = "" if healthy else '[ "$1" = doctor ] && exit 1\n'
+    talkies.write_text(f'#!/bin/bash\necho "ran: $1"\necho "$1" >> {log}\n{fault}exit 0\n')
+    talkies.chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(SCRIPTS / "install.sh")],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "XDG_SESSION_TYPE": "wayland",
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    said = done.stdout
+    assert "Allow Remote Interaction" in said.partition("ran: install")[0], done.stderr
+    assert "sudo usermod -aG input $USER" in said
+    assert log.read_text().split() == ["download-model", "install", "doctor", "mcp"]
+    assert "Open a new terminal" in said
+    assert ("Talkies is ready" in said) == healthy
+    assert ("see each ✗ above" in said) != healthy
+    assert done.returncode == (0 if healthy else 1)
+
+
 def test_the_install_scripts_parse() -> None:
     for name in ("install.sh", "build-id.sh", "package-linux.sh", "package-macos.sh"):
         subprocess.run(["bash", "-n", str(SCRIPTS / name)], check=True)

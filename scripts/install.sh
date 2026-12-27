@@ -72,10 +72,6 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
     printf 'and for the window GTK 4, libadwaita and WebKitGTK 6 with their GObject introspection data.\n' >&2
     exit 1
   fi
-  if ! command -v sudo >/dev/null 2>&1; then
-    printf 'sudo is required to install missing system packages.\n' >&2
-    exit 1
-  fi
   # Said before sudo asks for a password and other packages are installed for nothing.
   for package in "${!MINIMUM_VERSIONS[@]}"; do
     candidate="$(apt-cache policy "$package" 2>/dev/null | sed -n 's/^ *Candidate: //p')"
@@ -88,8 +84,14 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
     fi
   done
   printf 'Installing required Ubuntu/Debian packages: %s\n' "${missing_packages[*]}"
-  sudo apt-get update
-  sudo apt-get install -y "${missing_packages[@]}"
+  # A source of the user's own that is gone fails the update; the packages may be had all the same.
+  sudo apt-get update || true
+  if ! sudo apt-get install -y "${missing_packages[@]}"; then
+    printf "\nThe packages couldn't be installed. If sudo is missing or refused you, as on a Debian set\n" >&2
+    printf 'up with a root password, run this as root (su -), then this script again as yourself:\n' >&2
+    printf '  apt-get install %s\n' "${missing_packages[*]}" >&2
+    exit 1
+  fi
   for package in "${!MINIMUM_VERSIONS[@]}"; do
     if ! package_ok "$package"; then
       printf 'Talkies needs %s %s or newer; this system has an older one.\n' \
@@ -128,22 +130,29 @@ if ! "$TALKIES_BIN" download-model auto; then
   printf 'setup offers the download again: open Talkies from your apps.\n\n' >&2
 fi
 
-"$TALKIES_BIN" install --hotkey "${TALKIES_HOTKEY:-<Control><Super>space}"
-if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
-  printf 'On Wayland, GNOME asks once to allow remote interaction: choose Share, so Talkies can paste.\n'
-  if ! id -nG | tr ' ' '\n' | grep -qx input; then
-    printf 'To hold a key (Right Ctrl), let Talkies read the keyboards, then log out and back in:\n'
-    printf '  sudo usermod -aG input $USER\n'
-    printf 'Until then, Ctrl+Super+Space starts and stops.\n'
-  fi
+if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then  # before Talkies starts: that is when GNOME asks
+  printf '\nAs Talkies starts, GNOME asks once to allow remote interaction, so that it can paste. Turn on\n'
+  printf 'Allow Remote Interaction, leave the other two on, then choose Share. If the question has gone,\n'
+  printf "Talkies' setup asks it again: open Talkies from your apps.\n\n"
 fi
-"$TALKIES_BIN" doctor || [[ "$model" == missing ]]
+"$TALKIES_BIN" install --hotkey "${TALKIES_HOTKEY:-<Control><Super>space}"
+if [[ "${XDG_SESSION_TYPE:-}" == wayland ]] && ! id -nG | tr ' ' '\n' | grep -qx input; then
+  printf 'To hold a key (Right Ctrl), let Talkies read the keyboards, then log out and back in:\n'
+  printf '  sudo usermod -aG input $USER\n'
+  printf 'Until then, Ctrl+Super+Space starts and stops.\n'
+fi
+checked=ok
+"$TALKIES_BIN" doctor || [[ "$model" == missing ]] || checked=failed
 
-if [[ "$model" == here ]]; then
-  printf '\nTalkies is ready. Press Ctrl+Super+Space to start, speak, then press it again.\n\n'
-else
+if [[ "$model" == missing ]]; then
   printf '\nTalkies is installed. Once it has its speech model, press Ctrl+Super+Space to start,\n'
   printf 'speak, then press it again.\n\n'
+elif [[ "$checked" == failed ]]; then
+  printf "\nTalkies is installed, but not all it needs is there: see each ✗ above. 'talkies doctor'\n"
+  printf 'checks again.\n\n'
+else
+  printf '\nTalkies is ready. Press Ctrl+Super+Space to start, speak, then press it again.\n'
+  printf 'To test the microphone and choose your talk key, open Talkies from your apps.\n\n'
 fi
 
 # Claude Code, Codex and others on this computer can read Talkies once connected: asked for each.
@@ -154,3 +163,4 @@ if ! (PATH="$path_before"; command -v talkies >/dev/null 2>&1); then
   printf '\nOpen a new terminal to use the talkies command. If it is not found there either, log\n'
   printf 'out and back in once.\n'
 fi
+[[ "$checked" == ok ]]
