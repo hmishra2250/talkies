@@ -83,6 +83,29 @@ def for_meeting(row: dict[str, Any], metadata: dict[str, Any] | None = None) -> 
     metadata = metadata if metadata is not None else outcomes.load_metadata(row)
     if fixed_lines.text_only(row.get("edited_at"), str(row.get("text") or ""), metadata):
         return []
+    # Validate the original entries before any passage builder can skip or merge them.
+    # Outcomes reads these entries too, including empty ones a passage would omit.
+    segments = metadata.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return []
+    previous_start = 0.0
+    for segment in segments:
+        if not isinstance(segment, dict):
+            return []
+        try:
+            if isinstance(segment["start"], bool) or isinstance(segment["end"], bool):
+                return []
+            start, end = float(segment["start"]), float(segment["end"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return []
+        if (
+            not math.isfinite(start)
+            or not math.isfinite(end)
+            or start < previous_start
+            or end < start
+        ):
+            return []
+        previous_start = start
     lines = meeting_lines(row, metadata)
     if not lines or any(
         line.start is None

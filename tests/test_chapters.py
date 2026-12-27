@@ -125,3 +125,56 @@ def test_stale_writeup_is_not_attached_to_current_chapters(monkeypatch):
     monkeypatch.setattr(chapters.notefile, "summary_is_stale", lambda *args: True)
     result = chapters.for_meeting(row, meta)
     assert result and all(not c["actions"] and not c["decisions"] for c in result)
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        "bad",
+        None,
+        {},
+        {"start": 1},
+        {"start": float("nan"), "end": 4, "text": ""},
+        {"start": 4, "end": 2, "text": ""},
+        {"start": True, "end": 4, "text": ""},
+        {"start": [], "end": 4, "text": ""},
+    ],
+)
+def test_recovered_transcript_opens_without_chapters_from_damaged_raw_segments(store, damaged):
+    text = "We agreed to use Atlas."
+    n = save(store, "meeting", text)
+    store.update_metadata(n, {"segments": [damaged, {"start": 0, "end": 5, "text": text}]})
+    item = _DashboardContext(None, store).get(n)
+    assert item["text"] == text and item["chapters"] == []
+    result = call("get_chapters", {"id": n}, store=store)
+    assert not result["isError"]
+    assert result["structuredContent"]["chapters"] == []
+    assert store.get(n)["text"] == text
+
+
+@pytest.mark.parametrize("segments", ["bad", {"start": 0, "end": 5}, None])
+def test_non_list_segments_offer_no_chapters(store, segments):
+    n = save(store, "meeting", "Recovered words.")
+    store.update_metadata(n, {"segments": segments})
+    assert _DashboardContext(None, store).get(n)["chapters"] == []
+    result = call("get_chapters", {"id": n}, store=store)
+    assert not result["isError"] and result["structuredContent"]["chapters"] == []
+
+
+def test_valid_overlapping_speakers_keep_chapters_and_outcomes(store):
+    n = save(store, "meeting", "We agreed to use Atlas. I'll send it.")
+    store.update_metadata(
+        n,
+        {
+            "segments": [
+                {"start": 0, "end": 8, "text": "We agreed to use Atlas.", "speaker": "them"},
+                {"start": 3, "end": 10, "text": "I'll send it.", "speaker": "you"},
+            ]
+        },
+    )
+    item = _DashboardContext(None, store).get(n)
+    [chapter] = item["chapters"]
+    assert chapter["start"] == 0 and chapter["end"] == 10
+    assert chapter["decisions"] and chapter["actions"]
+    result = call("get_chapters", {"id": n}, store=store)
+    assert not result["isError"] and result["structuredContent"]["chapters"] == [chapter]
