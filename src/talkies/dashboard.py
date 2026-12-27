@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import (
     app_icons,
+    chapters,
     cleanup,
     collections,
     earlier_text,
@@ -462,7 +463,11 @@ class _DashboardContext:
         # Kept from everybody, or thrown away: the published pages that show it all the same.
         out = row.get("status") == "cancelled" or is_private(row)
         pages = collections.showing(transcript_id) if out else {}
-        return {**_normalise_transcript(row), **({"pages": pages} if pages else {})}
+        return {
+            **_normalise_transcript(row),
+            "chapters": chapters.for_meeting(row),
+            **({"pages": pages} if pages else {}),
+        }
 
     def history_state(self, transcript_id: int) -> dict[str, object]:
         """Reconcile an interrupted write without loading its text or speaker data."""

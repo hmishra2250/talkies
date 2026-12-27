@@ -49,6 +49,7 @@ from typing import IO, Any
 
 from . import (
     apart,
+    chapters,
     fixed_lines,
     meeting_recall,
     notefile,
@@ -467,6 +468,23 @@ TOOLS: list[dict[str, Any]] = [
         "annotations": {"title": "Folders", **READ_ONLY},
     },
     {
+        "name": "get_chapters",
+        "title": "Meeting chapters",
+        "description": "Suggested topic chapters from current timed transcript excerpts, with "
+        "matched decisions and open actions. Labels and boundaries are navigation hints. "
+        "No model is called. Corrected text without valid timing has no chapters.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "description": "Meeting id"},
+                "query": {"type": "string", "description": "Filter titles and linked outcomes"},
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Meeting chapters", **READ_ONLY},
+    },
+    {
         "name": "get_decisions",
         "title": "Decisions across meetings",
         "description": (
@@ -773,6 +791,7 @@ class Server:
             "live_meeting": self.live_meeting,
             "list_meetings": self.list_meetings,
             "get_transcript": self.get_transcript,
+            "get_chapters": self.get_chapters,
             "search_transcripts": self.search_transcripts,
             "list_folders": self.list_folders,
             "get_decisions": self.get_decisions,
@@ -1507,6 +1526,38 @@ class Server:
             for item in items
         ]
         return "\n".join(lines), {"folders": items}
+
+    def get_chapters(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        transcript_id = _integer(arguments, "id", required=True)
+        query = arguments.get("query", "")
+        if not isinstance(query, str) or len(query) > 200:
+            raise ToolError("query must be text of at most 200 characters")
+        store = self._history()
+        row = store.get(transcript_id) if store else None
+        if row is None or is_private(row) or row.get("status") == "cancelled":
+            raise ToolError("Meeting is unavailable to this assistant.")
+        if row.get("mode") != "meeting":
+            raise ToolError("Chapters are available for meetings.")
+        entries = chapters.matching(chapters.for_meeting(row), query)
+        item = {
+            "notice": STRUCTURED_NOTICE,
+            **_summary(row),
+            "chapters": entries,
+            "chapter_note": "Suggested boundaries; titles are transcript excerpts. "
+            "Transcript-only outcomes are unconfirmed. Read the source before acting.",
+        }
+        parts = []
+        for chapter in entries:
+            parts.append(f"[{chapter['time']}] {chapter['title']}")
+            for kind in (outcomes.DECISIONS, outcomes.ACTIONS):
+                for line in chapter[kind]:
+                    parts.append(
+                        f"  {kind}: {line.get('text') or line.get('quote', '')} "
+                        f"({line['source']}; {line.get('at', '')})"
+                    )
+        return _wrapped(
+            item["chapter_note"], "\n".join(parts) or "No matching timed chapters."
+        ), item
 
     def get_decisions(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         return self._outcomes(arguments, outcomes.DECISIONS)

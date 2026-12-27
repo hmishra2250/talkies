@@ -160,6 +160,7 @@ def test_tools_list_schema() -> None:
         "live_meeting",
         "list_meetings",
         "get_transcript",
+        "get_chapters",
         "search_transcripts",
         "list_folders",
         "get_decisions",

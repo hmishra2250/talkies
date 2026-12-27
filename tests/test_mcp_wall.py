@@ -128,6 +128,7 @@ def asks(outside: dict[str, int]) -> dict[str, list[dict[str, Any]]]:
     return {
         "live_meeting": [{}, {"minutes": 5}, {"since": cursor_from_elsewhere()}],
         "list_meetings": [{}, {"limit": 100}, {"folder": "none"}],
+        "get_chapters": [*each, *({**one, "query": "salary"} for one in each)],
         "get_transcript": [
             {**one, **more} for one in each for more in ({}, {"lines": True}, {"around": "00:01"})
         ],

@@ -3067,3 +3067,24 @@ So do `talkies stop` and `talkies cancel`, as there is nothing to end.
 it says so and exits with status 1. Run it again when that is done. To restart it all the same, use
 `talkies restart --force` on Linux, or quit Talkies from its menu and open it again on a Mac. A
 recording ends there; its audio is kept.
+
+
+### Meeting chapters
+
+In a saved meeting’s Transcript tab, expand **Chapters** to skim suggested topics.
+Choose a chapter’s timestamp to listen from its beginning. Decisions and open actions
+with a matching passage appear underneath, with their own source timestamps. Without
+an audio file the index still reads as text. **Find in this meeting** locates the words
+used for a title in the transcript.
+
+Chapter titles quote the transcript. Boundaries follow topic cues, silences or changes
+in vocabulary, with a new section at about four minutes in a continuous discussion.
+They are navigation suggestions. Check the linked passage before acting on an item.
+Outcomes inferred from speech without a write-up say **unconfirmed**. A stale write-up
+contributes no outcomes. Chapters are rebuilt locally when you open the meeting and
+never sent to a writing provider. Replacing the transcript without valid word times
+removes the index. Deleting the meeting removes its source.
+
+Connected assistants can use `get_chapters` to read the same index, optionally filtered
+by words in its titles or linked outcomes. Private, discarded and inaccessible meetings
+remain unavailable to them.

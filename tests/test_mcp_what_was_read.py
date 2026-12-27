@@ -60,7 +60,9 @@ def test_the_record_names_every_recording_a_tool_gave_something_of(store, tool) 
     first, second = meeting(store, 2), meeting(store, 1)
     meeting(store, 1, private=True)
     store.move_to_folder([first], int(store.create_folder("Work", "")["id"]))
-    arguments = {"get_transcript": {"id": first}, **ARGUMENTS}.get(tool, {})
+    arguments = {"get_transcript": {"id": first}, "get_chapters": {"id": first}, **ARGUMENTS}.get(
+        tool, {}
+    )
     answer = call(tool, arguments, store=store, request=lambda _payload: live())
     assert not answer["isError"]
     (trip,) = ledger.trips()
@@ -70,5 +72,5 @@ def test_the_record_names_every_recording_a_tool_gave_something_of(store, tool) 
     elif tool == "list_folders":  # their names, and how many are in them
         assert named == set()
     else:
-        expected = {first} if tool == "get_transcript" else {first, second}
+        expected = {first} if tool in {"get_transcript", "get_chapters"} else {first, second}
         assert named == ids_in(answer["structuredContent"]) == expected
