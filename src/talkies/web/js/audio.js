@@ -25,7 +25,9 @@ const PASSAGE_LEAD = 0.5; // a passage starts a little before its first word, or
 
 async function loadPlayer(item) {
   if (S.playerFor === item.id) return;
+  const revision = savedContentRevision;
   const blob = await fetchAudio(item);
+  if (revision !== savedContentRevision) throw new Error("The recording changed. Open it again to listen.");
   if (S.playerFor === item.id) return; // a second click loaded it meanwhile
   if (S.playerUrl) URL.revokeObjectURL(S.playerUrl);
   S.playerUrl = URL.createObjectURL(blob);

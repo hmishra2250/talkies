@@ -2828,3 +2828,12 @@ html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 1
   html[data-skin] .sw[aria-checked="true"] span { background: HighlightText; }
   :is([aria-current="page"], [role="option"][aria-selected="true"], [role="tab"][aria-selected="true"], [aria-pressed="true"]):not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* Sensitive transcript removal keeps its preview separate from the irreversible action. */
+.redact .rd-body { overflow: auto; padding: 16px 24px 20px; }
+.redact .rd-field { display: grid; gap: 6px; }
+.redact .rd-text { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--hair); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+.redact ul { padding-left: 20px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.redact .sh-to { align-items: flex-start; }
+.redact .sh-foot .acts { justify-content: flex-end; }
+.redact .sh-foot { max-height: 50vh; overflow: auto; }

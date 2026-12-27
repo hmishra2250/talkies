@@ -64,7 +64,13 @@ async function reach(path, options, within = 0) {
 }
 
 async function getJson(path, { within = 0 } = {}) {
-  return readResponse(await reach(path, { headers: keyHeaders({ Accept: "application/json" }) }, within));
+  const revision = savedContentRevision;
+  const answer = await readResponse(await reach(path, { headers: keyHeaders({ Accept: "application/json" }) }, within));
+  // A read begun before removal can return its old snapshot after the current page was
+  // cleared. Discard it, leaving the caller's normal retry/reload path in charge.
+  const savedWords = /^\/api\/(?:transcripts(?:\/|\?|$)|history(?:\?|$)|proofs(?:\?|$)|home(?:\?|$)|todos(?:\/|\?|$)|day(?:\/|\?|$)|year(?:\/|\?|$)|meetings\/folder(?:\?|$)|panel(?:\/|\?|$))/.test(path);
+  if (savedWords && revision !== savedContentRevision) throw new Error("The meeting changed. Try again.");
+  return answer;
 }
 
 // A picture the service has, or null: an <img> can't send the page's key.
