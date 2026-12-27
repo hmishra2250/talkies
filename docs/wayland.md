@@ -127,6 +127,12 @@ The target is recorded as `wayland:<pid>:<name>` (an X window id for Xwayland ap
 `injector.window_app_name` reads the name back out, and `wayland.target_pid` the pid.
 
 When neither finds the app, Talkies pastes into whatever has the focus, as you would by hand.
+foot, kitty, Alacritty and WezTerm never register with AT-SPI. When no app is named and one of
+them is open, Talkies presses Ctrl+Shift+V, which terminals, browsers and Electron apps all paste
+with (in VS Code it opens the preview of a Markdown file instead).
+
+An app that pastes asks the portal for the text. When none has within about two seconds of the
+paste key, nothing was pasted: the text stays on the clipboard, and Talkies says so.
 If the app was known when the dictation started and can't be named at the end, Talkies treats
 it as another app: it pastes but doesn't press Return, and a command (which replaces a
 selection) leaves its result on the clipboard.
@@ -154,6 +160,10 @@ This module only finds which app is in front. Reading the text on screen for con
 | The app in front | the same session | named the GTK app; `None` while the overview was open |
 | Reading the keyboards | on the test machine's real keyboards (user in `input`) | all 8 keyboards opened and read, and the listener stopped cleanly. No real key press was sent: `/dev/uinput` is root-only |
 | Hold key state machine on device events | unit tests (fake device files) | start, stop, Ctrl+C ignored, keycode bindings, hot-plug, two keyboards |
+
+In December 2026, whole dictations were tried in a container: GNOME Shell 46 as above, a virtual
+microphone, and Right Ctrl held on a virtual keyboard (`/dev/uinput`). The words arrived once, and
+the clipboard came back, in a GTK 4 window, GNOME Terminal, foot and kitty.
 
 **Not yet tested on a real Wayland login:**
 

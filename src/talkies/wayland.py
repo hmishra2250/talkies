@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,10 @@ WAYLAND_TERMINALS = {
     "xfce4-terminal",
     "xterm",
 }
+
+# Those of them that never register with AT-SPI, by their processes' names: with one in front,
+# no app is.
+UNNAMED_TERMINALS = {"alacritty", "foot", "footclient", "kitty", "wezterm-gui"}
 
 
 def session_type(env: dict[str, str] | None = None) -> str:
@@ -333,6 +338,19 @@ def is_terminal(target: str | None) -> bool:
     return name in WAYLAND_TERMINALS
 
 
+def unnamed_terminal_runs(proc: Path = Path("/proc")) -> bool:
+    """Whether the user has a terminal open that AT-SPI can't name: when it names no app in
+    front, that terminal may be it."""
+
+    for comm in proc.glob("[0-9]*/comm"):
+        try:
+            if comm.stat().st_uid == os.getuid() and comm.read_text().strip() in UNNAMED_TERMINALS:
+                return True
+        except OSError:
+            continue  # it ended meanwhile
+    return False
+
+
 # The clipboard: through the portal when GNOME shares it, else xclip through Xwayland.
 
 # As injector.Saved: ("text", text), (a type, its bytes), or ("types", {type: bytes}).
@@ -398,6 +416,22 @@ def clipboard_set(text: str, *, temporary: bool = False) -> None:
 
     if _run(["xclip", "-selection", "clipboard", "-in"], input_text=text).returncode != 0:
         raise HelperError("Could not update the clipboard")
+
+
+def unasked(seconds: float) -> bool:
+    """Whether no app asks for the text within ``seconds`` of the paste key: then nothing was
+    pasted. False when that can't be told (as through xclip)."""
+
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            if helper().request("asked").get("asked") is not False:
+                return False
+        except HelperError:
+            return False
+        if time.monotonic() >= until:
+            return True
+        time.sleep(0.1)
 
 
 def _reply_of(saved: Saved) -> dict[str, Any]:

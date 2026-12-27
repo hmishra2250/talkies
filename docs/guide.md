@@ -2580,7 +2580,9 @@ Two things need you once:
   Ctrl+Super+Space starts and stops a dictation.
 
 Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
-pastes. Apps that don't register there get Ctrl+V and the "other" style. With a layout that has
+pastes. Apps that don't register there get Ctrl+V and the "other" style. While foot,
+kitty, Alacritty or WezTerm is open, they get Ctrl+Shift+V instead, as those terminals don't register
+either. If no app takes the text, it stays on the clipboard and Talkies says so. With a layout that has
 no Latin letters on (Russian, Greek), the V of Ctrl+V is the key your next layout has it on.
 Wayland support is new: [wayland.md](wayland.md) has the design, what was tested, and a checklist
 for a first Wayland login.

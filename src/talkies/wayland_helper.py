@@ -311,6 +311,8 @@ class Portal:
         self.owner: str | None = None  # the portal's bus name when the session started
         self.owned_types: list[str] = []  # what the clipboard holds now, as the portal said
         self.own = False
+        self.asked = 0  # one more each time an app asks for what is offered here
+        self.asked_at_paste: int | None = None  # that count as the last paste key was pressed
         self.xkb: XkbLayouts | None = None  # loaded at the first letter pressed
         self.bus.signal_subscribe(
             PORTAL, REQUEST, "Response", None, None, 0, self._on_response, None
@@ -350,6 +352,7 @@ class Portal:
         session, kind, serial = params.unpack()
         if session != self.session:
             return
+        self.asked += 1
         data = self.offer.get(kind)
         generation = self.generation
         threading.Thread(
@@ -634,6 +637,8 @@ class Portal:
             presses.append((keysym, "Keysym") if code is None else (code, "Keycode"))
 
         def press() -> None:
+            if key_names(combo)[-1] == "v":
+                self.asked_at_paste = self.asked
             pressed: list[tuple[int, str]] = []
             try:
                 for key, how in presses:
@@ -645,6 +650,14 @@ class Portal:
                     self._send(key, 0, how)
 
         self._again(press)
+
+    def paste_asked(self) -> bool | None:
+        """Whether an app has asked for the text since the last paste key: one that pastes
+        does. None where that can't be told: the clipboard isn't shared, or isn't this one's."""
+
+        if not (self.session and self.clipboard and self.own) or self.asked_at_paste is None:
+            return None
+        return self.asked > self.asked_at_paste
 
     def set_clipboard(self, offer: dict[str, bytes]) -> None:
         def offer_it() -> None:
@@ -851,6 +864,8 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
         if op == "keys":
             portal.keys(str(request["combo"]))
             return {"ok": True}
+        if op == "asked":
+            return {"ok": True, "asked": portal.paste_asked()}
         if op == "set_clipboard":
             if "expect" in request:
                 # Only over what the caller saw there: read again right before writing.

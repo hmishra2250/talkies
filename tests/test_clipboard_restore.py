@@ -184,6 +184,8 @@ class FakeHelper:
                 return {"ok": True, "text": text.decode()}
             kind, data = next(iter(self.held.items()))
             return {"ok": True, "type": kind, "data": base64.b64encode(data).decode()}
+        if op == "asked":
+            return {"ok": True, "asked": True}
         raise AssertionError(op)
 
 

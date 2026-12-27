@@ -118,6 +118,7 @@ class KeyPortal(wayland_helper.Portal):
 
     def __init__(self) -> None:
         self.session, self.xkb, self.sent = "session", None, []
+        self.asked = 0
 
     def _call(self, _iface, method, args):
         self.sent.append((method, *args[1][2:]))
@@ -510,6 +511,7 @@ class FakeWayland:
         self.pressed: list[str] = []
         self.sets: list[object] = []
         self.refuse = refuse
+        self.nobody_asks = False
 
     def install(self, monkeypatch):
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
@@ -519,6 +521,8 @@ class FakeWayland:
         monkeypatch.setattr(wayland, "clipboard_get", lambda every=True: self.clipboard)
         monkeypatch.setattr(wayland, "clipboard_set", self.set)
         monkeypatch.setattr(wayland, "clipboard_restore", self.restore)
+        monkeypatch.setattr(wayland, "unasked", lambda _seconds: self.nobody_asks)
+        monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: False)
         monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
         return self
 
@@ -561,6 +565,69 @@ def test_wayland_paste_without_a_known_target_still_pastes(monkeypatch) -> None:
     assert fake.pressed == ["ctrl+v", "return"]
 
 
+def test_wayland_with_no_app_named_and_such_a_terminal_open_pastes_as_terminals_do(
+    monkeypatch,
+) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    injector.TextInjector().inject("One.\n\nTwo.", target_window_id=None)
+    assert fake.pressed == ["ctrl+shift+v"]
+    assert fake.sets[0] == "One.\n\nTwo."  # it may be a browser: its paragraphs stay
+    # An app with a name is known not to be one.
+    fake = FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit")
+    assert fake.pressed == ["ctrl+v"]
+
+
+def test_wayland_text_no_app_asked_for_stays_on_the_clipboard_and_is_said(monkeypatch) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    fake.nobody_asks = True
+    told: list[bool] = []
+    injector.TextInjector(on_unasked=lambda _at, there: told.append(there)).inject("Hi")
+    assert told == [True]
+    assert fake.clipboard == ("text", "Hi") and fake.marked is False
+    assert not any(isinstance(done, tuple) for done in fake.sets)  # nothing put back over it
+
+
+def test_terminals_without_accessibility_are_found_by_their_processes(tmp_path) -> None:
+    for pid, name in (("12", "bash"), ("13", "gnome-terminal-")):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "comm").write_text(f"{name}\n")
+    assert wayland.unnamed_terminal_runs(tmp_path) is False
+    (tmp_path / "14").mkdir()
+    (tmp_path / "14" / "comm").write_text("kitty\n")
+    assert wayland.unnamed_terminal_runs(tmp_path) is True
+
+
+def test_helper_knows_whether_an_app_asked_since_the_paste_key(monkeypatch) -> None:
+    monkeypatch.setattr(wayland_helper.time, "sleep", lambda _s: None)
+    portal = wayland_helper.Portal.__new__(wayland_helper.Portal)
+    portal.session, portal.clipboard, portal.own = "/session", True, True
+    portal.offer, portal.generation, portal.asked, portal.asked_at_paste = {}, 1, 0, None
+    monkeypatch.setattr(portal, "_again", lambda work: work())
+    monkeypatch.setattr(portal, "_keycode", lambda _name: None)
+    monkeypatch.setattr(portal, "_send", lambda *_args: None)
+    monkeypatch.setattr(portal, "_write", lambda *_args: None)
+
+    def asked():
+        return wayland_helper.handle(portal, SimpleNamespace(), {"op": "asked"})["asked"]
+
+    def transfer():
+        params = SimpleNamespace(unpack=lambda: ("/session", "text/plain", 1))
+        portal._on_transfer(None, None, None, None, None, params, None)
+
+    assert asked() is None  # nothing pasted yet
+    transfer()  # GNOME's own copy of a new clipboard
+    portal.keys("ctrl+v")
+    assert asked() is False
+    portal.keys("return")
+    transfer()
+    assert asked() is True
+    portal.own = False  # another app's copy now: whose text was asked for isn't known
+    assert asked() is None
+
+
 class HintPortal:
     """The desktop portal's clipboard, as the helper sees it."""
 
@@ -568,6 +635,9 @@ class HintPortal:
         self.offer: dict[str, bytes] = {"text/plain;charset=utf-8": b"before"}
         self.own, self.takes_the_mark = False, takes_the_mark
         self.offers: list[dict[str, bytes]] = []
+
+    def paste_asked(self) -> bool:
+        return True
 
     def set_clipboard(self, offer) -> None:
         if not self.takes_the_mark and "x-kde-passwordManagerHint" in offer:

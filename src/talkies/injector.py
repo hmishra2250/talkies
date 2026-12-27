@@ -1820,6 +1820,9 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
             terminal = _wayland_terminal(current)
+            # No app named: it may be a terminal that can't be. Browsers and Electron's apps,
+            # which aren't named either, paste with its keys too.
+            shifted = current is None and wayland.unnamed_terminal_runs()
             self.wait_for_keys()  # pressed again meanwhile
             into = self.capture_place(current) if submit and not moved else None
             if same_target:
@@ -1857,7 +1860,7 @@ class TextInjector:
                 if only_in is not None and _left_the_field():
                     raise NotWhereStarted(place.MOVED)
                 sent = True
-                _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
+                _wayland_press("ctrl+shift+v" if terminal or shifted else "ctrl+v")
                 self._went_there(only_in)
 
             try:
@@ -1878,6 +1881,7 @@ class TextInjector:
                         moved = True
                         current = wayland.active_target()
                         terminal = _wayland_terminal(current)
+                        shifted = current is None and wayland.unnamed_terminal_runs()
                 else:
                     raise InjectionError(FOCUS_CHANGED)
             except NotWhereStarted:
@@ -1898,6 +1902,16 @@ class TextInjector:
                     current, field=only_in or into, strict=only_in is not None, arrived=arrived
                 )
         finally:
+
+            def leave() -> bool:
+                """The text stays for the user to paste: from now on a copy like any other."""
+
+                if not _holds_only(_wayland_saved(), placed) or wayland.last_owned() is False:
+                    return False
+                with contextlib.suppress(wayland.HelperError):
+                    wayland.clipboard_set(text)
+                return True
+
             if restore:
 
                 def put_back() -> None:
@@ -1910,13 +1924,9 @@ class TextInjector:
                     else:
                         LOG.info(COPY_KEPT)
 
-                self._put_back(put_back, sent=sent)
+                self._put_back(put_back, sent=sent, unasked=wayland.unasked, leave=leave)
             elif temporary:
-                # The text stays for the user to paste: from now on a copy like any other.
-                left = _wayland_saved()
-                if _holds_only(left, placed) and wayland.last_owned() is not False:
-                    with contextlib.suppress(wayland.HelperError):
-                        wayland.clipboard_set(placed)
+                leave()
         return pressed
 
     def _copy_selection_wayland(self, unmoved: Callable[[], None]) -> str | None:
