@@ -299,6 +299,16 @@ class ParakeetTranscriber:
         _release_memory()
         LOG.info("Parakeet ready in %.1f s", time.perf_counter() - started)
 
+    @property
+    def streaming_supported(self) -> bool:
+        return use_mlx() and not self._pcmm
+
+    def open_stream(self) -> Any:
+        """A separate cache on the model's existing worker, without changing its attention."""
+        if not self.loaded or not self.streaming_supported:
+            raise RuntimeError("Streaming needs a ready Parakeet model on Apple silicon")
+        return _Stream(self)
+
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
         from faster_whisper.audio import decode_audio
 
@@ -572,3 +582,44 @@ def _word_starts(tokens: list[Any]) -> list[float] | None:
             space = True
     text = "".join(str(token.text) for token in tokens)
     return starts if starts and len(starts) == len(text.split()) else None
+
+
+class _Stream:
+    """Every MLX operation stays on the thread which loaded this model."""
+
+    def __init__(self, engine: ParakeetTranscriber) -> None:
+        self.engine = engine
+        self.context = None
+        self.closed = False
+        try:
+            self.engine._worker.submit(self._open).result(timeout=10)
+        except Exception:
+            self.close()
+            raise
+
+    def _open(self) -> None:
+        self.context = self.engine._model.transcribe_stream(
+            context_size=(256, 32), keep_original_attention=True
+        )
+        self.context.__enter__()
+
+    def _add(self, samples: Any) -> str:
+        import mlx.core as mx
+
+        self.context.add_audio(mx.array(samples))
+        return self.context.result.text.strip()
+
+    def add(self, samples: Any) -> str:
+        if self.closed:
+            raise RuntimeError("The stream has ended")
+        return self.engine._worker.submit(self._add, samples).result(timeout=10)
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.engine._worker.submit(self._close)
+
+    def _close(self) -> None:
+        if self.context is not None:
+            self.context.__exit__(None, None, None)
+            self.context = None

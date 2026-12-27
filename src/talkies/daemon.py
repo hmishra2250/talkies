@@ -3637,14 +3637,21 @@ class TalkiesService:
         def show(text: str) -> None:
             publish({"kind": PARTIAL_KIND, "text": partial_tail(text)})
 
-        active.words = LiveWords(
-            active.path,
-            transcribe,
-            show,
-            # Never loads the model itself: warm_model_in_background does, and a partial
-            # waiting on it would only hold up the final transcription.
-            ready=lambda: bool(transcriber.loaded),
-        )
+        if self.config.behavior.streaming_dictation and getattr(
+            transcriber, "streaming_supported", False
+        ):
+            from .streaming import StreamWords
+
+            active.words = StreamWords(active.path, transcriber, show)
+        else:
+            active.words = LiveWords(
+                active.path,
+                transcribe,
+                show,
+                # Never loads the model itself: warm_model_in_background does, and a partial
+                # waiting on it would only hold up the final transcription.
+                ready=lambda: bool(transcriber.loaded),
+            )
         active.words.start()
 
     @staticmethod
