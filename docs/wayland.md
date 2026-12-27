@@ -131,10 +131,22 @@ The target is recorded as `wayland:<pid>:<name>` (an X window id for Xwayland ap
 When neither finds the app, Talkies pastes into whatever has the focus, as you would by hand.
 foot, kitty, Alacritty and WezTerm never register with AT-SPI. When no app is named and one of
 them is open, Talkies presses Ctrl+Shift+V, which terminals, browsers and Electron apps all paste
-with (in VS Code it opens the preview of a Markdown file instead).
+with. As it can't tell which app it is, while such a terminal is open:
+
+- in VS Code, a Markdown file's preview opens instead, and JetBrains' IDEs probably open their "Paste
+  from History" (not tried). The words stay on the clipboard if nobody
+  takes them;
+- line breaks go into the terminal as they are, where GNOME Terminal gets spaces. A shell with
+  bracketed paste (bash 5.1, zsh, fish) waits for Return; an older one runs the first line;
+- the pill's Undo presses nothing and says "Press Ctrl+Z": in a terminal that suspends the program;
+- Command Mode, transforms and Read aloud still press Ctrl+C for the selection, which in such a
+  terminal interrupts the program. Use them in an app with a name.
 
 An app that pastes asks the portal for the text. When none has within about two seconds of the
-paste key, nothing was pasted: the text stays on the clipboard, and Talkies says so.
+paste key, nothing was pasted: the text stays on the clipboard, and Talkies says so. Return
+("press enter") is only pressed once an app has asked. When something else reads each copy as it is
+made, as a virtual machine's shared clipboard does, that can't be told, and Talkies takes the text
+as pasted.
 If the app was known when the dictation started and can't be named at the end, Talkies treats
 it as another app: it pastes but doesn't press Return, and a command (which replaces a
 selection) leaves its result on the clipboard.

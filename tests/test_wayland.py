@@ -119,7 +119,7 @@ class KeyPortal(wayland_helper.Portal):
 
     def __init__(self) -> None:
         self.session, self.xkb, self.sent = "session", None, []
-        self.asked = 0
+        self.asked = self.asked_at_offer = 0
 
     def _call(self, _iface, method, args):
         self.sent.append((method, *args[1][2:]))
@@ -535,7 +535,7 @@ class FakeWayland:
             raise wayland.HelperError("Remote interaction was not allowed", "refused")
         self.pressed.append(combo)
 
-    def set(self, text, *, temporary=False):
+    def set(self, text, *, temporary=False, probe=False):
         self.sets.append(text)
         self.marked = temporary
         self.clipboard = ("text", text)
@@ -589,6 +589,20 @@ def test_wayland_text_no_app_asked_for_stays_on_the_clipboard_and_is_said(monkey
     assert told == [True]
     assert fake.clipboard == ("text", "Hi") and fake.marked is False
     assert not any(isinstance(done, tuple) for done in fake.sets)  # nothing put back over it
+    # And Return isn't pressed on whatever is in front instead.
+    fake.pressed.clear()
+    assert injector.TextInjector().inject("Hi", submit=True) is False
+    assert fake.pressed == ["ctrl+v"]
+
+
+def test_an_undo_where_a_terminal_may_be_in_front_is_left_to_the_user(monkeypatch) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    injector.TextInjector().undo()
+    assert fake.pressed == ["ctrl+z"]
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    with pytest.raises(injector.UndoByHand, match=r"a terminal.*press Ctrl\+Z yourself"):
+        injector.TextInjector().undo()
+    assert fake.pressed == ["ctrl+z"]
 
 
 def test_terminals_without_accessibility_are_found_by_their_processes(tmp_path) -> None:
@@ -606,6 +620,11 @@ def test_helper_knows_whether_an_app_asked_since_the_paste_key(monkeypatch) -> N
     portal = wayland_helper.Portal.__new__(wayland_helper.Portal)
     portal.session, portal.clipboard, portal.own = "/session", True, True
     portal.offer, portal.generation, portal.asked, portal.asked_at_paste = {}, 1, 0, None
+    portal.asked_at_offer = 0
+    portal.served = threading.Event()
+    portal.served.wait = lambda _seconds: None
+    monkeypatch.setattr(portal, "_call", lambda *_args: None)
+    monkeypatch.setattr(wayland_helper, "_string_list", list)
     monkeypatch.setattr(portal, "_again", lambda work: work())
     monkeypatch.setattr(portal, "_keycode", lambda _name: None)
     monkeypatch.setattr(portal, "_send", lambda *_args: None)
@@ -625,6 +644,16 @@ def test_helper_knows_whether_an_app_asked_since_the_paste_key(monkeypatch) -> N
     portal.keys("return")
     transfer()
     assert asked() is True
+    # A program that reads every copy as it is made may paste what it has, and ask no more.
+    portal.set_clipboard({"text/plain": b"Hi"})
+    transfer()
+    transfer()
+    portal.keys("ctrl+v")
+    assert asked() is None
+    portal.set_clipboard({"text/plain": b"Hi"})
+    transfer()
+    portal.keys("ctrl+v")
+    assert asked() is False
     portal.own = False  # another app's copy now: whose text was asked for isn't known
     assert asked() is None
 
@@ -789,6 +818,13 @@ def test_a_desktop_that_cannot_paste_gets_the_text_on_its_own_clipboard(
     (tmp_path / "wl-copy").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     wayland.clipboard_set("Grüße")
+    assert copied.read_text(encoding="utf-8") == "Grüße"
+    # A selection can't be copied there, and what the user copied isn't given up for trying.
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setattr(wayland, "active_target", lambda: None)
+    monkeypatch.setattr(injector, "_wayland_saved", lambda every=True: ("text", "Grüße"))
+    assert injector.TextInjector().copy_selection() is None
     assert copied.read_text(encoding="utf-8") == "Grüße"
     monkeypatch.setattr(wayland, "helper_loads", lambda python=None: True)
     monkeypatch.setattr(wayland, "desktop_can_paste", lambda: False)

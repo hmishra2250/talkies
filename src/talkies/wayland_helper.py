@@ -316,7 +316,9 @@ class Portal:
         self.owned_types: list[str] = []  # what the clipboard holds now, as the portal said
         self.own = False
         self.asked = 0  # one more each time an app asks for what is offered here
-        self.asked_at_paste: int | None = None  # that count as the last paste key was pressed
+        self.asked_at_offer = 0  # that count as the last text was offered
+        # And as the last paste key was pressed. None when an app had asked before it already.
+        self.asked_at_paste: int | None = None
         self.xkb: XkbLayouts | None = None  # loaded at the first letter pressed
         self.bus.signal_subscribe(
             PORTAL, REQUEST, "Response", None, None, 0, self._on_response, None
@@ -644,7 +646,10 @@ class Portal:
 
         def press() -> None:
             if key_names(combo)[-1] == "v":
-                self.asked_at_paste = self.asked
+                # GNOME asks once itself, at once. A program that does too (a virtual machine's
+                # shared clipboard) may paste what it has, and ask for nothing more.
+                early = self.asked - self.asked_at_offer > 1
+                self.asked_at_paste = None if early else self.asked
             pressed: list[tuple[int, str]] = []
             try:
                 for key, how in presses:
@@ -659,7 +664,8 @@ class Portal:
 
     def paste_asked(self) -> bool | None:
         """Whether an app has asked for the text since the last paste key: one that pastes
-        does. None where that can't be told: the clipboard isn't shared, or isn't this one's."""
+        does. None where that can't be told: the clipboard isn't shared or isn't this one's, or
+        something else read the text before the key."""
 
         if not (self.session and self.clipboard and self.own) or self.asked_at_paste is None:
             return None
@@ -672,6 +678,7 @@ class Portal:
             self.offer = dict(offer)
             self.generation += 1
             self.served.clear()
+            self.asked_at_offer = self.asked
             self._call(
                 CLIPBOARD,
                 "SetSelection",

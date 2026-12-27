@@ -400,15 +400,19 @@ def clipboard_get(every: bool = True) -> Saved:
     return (str(reply["type"]), base64.b64decode(reply["data"]))
 
 
-def clipboard_set(text: str, *, temporary: bool = False) -> None:
+def clipboard_set(text: str, *, temporary: bool = False, probe: bool = False) -> None:
     """Put ``text`` on the clipboard; ``temporary`` when it only passes through, for a paste:
-    marked for clipboard managers to leave out of their history. (xclip can't mark it.)"""
+    marked for clipboard managers to leave out of their history. (xclip can't mark it.)
+    ``probe``: a marker, to see an app's copy by. Where no copy key can be pressed it would only
+    take the place of what the user copied, so HelperError then."""
 
     mark = {"temporary": True} if temporary else {}
     try:
         helper().request("set_clipboard", timeout=START_TIMEOUT, text=text, **mark)
         return
     except HelperError as exc:
+        if probe and exc.kind == "no_portal":
+            raise
         # Sway and its like don't hand Xwayland's clipboard on; wl-copy sets theirs.
         if exc.kind == "no_portal" and shutil.which("wl-copy") and _wl_copy(text):
             return

@@ -121,10 +121,11 @@ class EditRefused(InjectionError):
 class UndoByHand(InjectionError):
     """Which key is Z isn't known, so nothing was pressed: the user can still undo."""
 
-    def __init__(self, shortcut: str) -> None:
+    def __init__(self, shortcut: str, why: str = "") -> None:
         self.shortcut = shortcut
         super().__init__(
-            "Nothing was undone: Talkies couldn’t tell which key is Z in this keyboard layout. "
+            why
+            or "Nothing was undone: Talkies couldn’t tell which key is Z in this keyboard layout. "
             f"Press {shortcut} yourself."
         )
 
@@ -1765,8 +1766,16 @@ class TextInjector:
                 raise UndoByHand("⌘Z")
             return
         if wayland.is_wayland():
-            if _wayland_terminal(wayland.active_target()):
+            target = wayland.active_target()
+            if _wayland_terminal(target):
                 raise InjectionError("Undo is not available in a terminal")
+            if target is None and wayland.unnamed_terminal_runs():
+                # In one of those it would suspend the program that got the words.
+                raise UndoByHand(
+                    "Ctrl+Z",
+                    "Nothing was undone: this may be a terminal, where Ctrl+Z suspends the "
+                    "program. In any other app, press Ctrl+Z yourself.",
+                )
             _wayland_press("ctrl+z")
             return
         if not shutil.which("xdotool"):
@@ -1849,7 +1858,11 @@ class TextInjector:
                     raise InjectionError(f"Could not update the clipboard: {exc}") from exc
                 placed = part
 
-            arrived = self._arrival(current, text, into) if submit and not moved else None
+            arrived = None
+            if submit and not moved:  # Return only once an app has asked for the text
+                arrived = self._arrival(
+                    current, text, into, lambda seconds: not wayland.unasked(seconds)
+                )
 
             def press() -> None:
                 nonlocal sent
@@ -1942,7 +1955,7 @@ class TextInjector:
             return None  # it couldn't be put back: not touched
         marker = f"talkies-selection-{time.monotonic_ns()}"
         try:
-            wayland.clipboard_set(marker)
+            wayland.clipboard_set(marker, probe=True)
         except wayland.HelperError:
             return None
         # What is put back is only ever put back over the marker, or over the text the copy
