@@ -1,0 +1,47 @@
+name: Linux dictation
+
+# Each Monday, and when the parts that paste change: a whole dictation on Linux, from the talk key to
+# the words in a window, on Xorg and on GNOME's Wayland. The tests have no desktop, so they didn't
+# notice when dictations into some terminals went nowhere on Wayland.
+on:
+  schedule:
+    - cron: "47 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/talkies/injector.py
+      - src/talkies/linux_clipboard.py
+      - src/talkies/wayland.py
+      - src/talkies/wayland_helper.py
+      - scripts/hears-and-types.sh
+      - scripts/hears.py
+      - scripts/e2e/allow_remote_interaction.py
+      - .github/workflows/dictation.yml
+
+permissions:
+  contents: read
+
+env:
+  UV_HTTP_RETRIES: "8"
+
+jobs:
+  dictation:
+    name: Heard and typed on ${{ matrix.desktop }}
+    runs-on: ubuntu-24.04
+    # A clean Ubuntu, and one where a system bus and a GNOME Shell may be started.
+    container: ubuntu:24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [x11, wayland]
+    steps:
+      - name: What checking out needs
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: scripts/hears-and-types.sh ${{ matrix.desktop }}
