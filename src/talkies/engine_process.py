@@ -409,7 +409,7 @@ def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
             # inside this private pipe, restoring the four-field result on receipt.
             return [
                 (*segment, segment[3].inner)
-                if isinstance(segment[3], chunks.WordStarts)
+                if len(segment) == 4 and isinstance(segment[3], chunks.WordStarts)
                 else segment
                 for segment in words(samples, careful=request["careful"])
             ]

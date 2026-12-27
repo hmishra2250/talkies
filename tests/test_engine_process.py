@@ -58,6 +58,8 @@ class Told(Engine):  # a Whisper for many languages
 
 class Timed(Engine):
     def transcribe_words(self, samples, *, careful=False):
+        if self.how == "untimed-fallback":
+            return [(0.0, 1.0, "fallback")]
         if self.how in {"inner", "empty-inner"}:
             inner = [0.5, 0.75] if self.how == "inner" else []
             return [(0.0, 1.0, "ABC-123", chunks.WordStarts([0.25], inner)), (1.0, 2.0, "b", None)]
@@ -126,6 +128,12 @@ def test_identifier_evidence_survives_the_child_json_pipe(engine, how) -> None:
     assert isinstance(result[0][3], chunks.WordStarts)
     assert result[0][3].inner == ([0.5, 0.75] if how == "inner" else [])
     assert one.loaded
+
+
+def test_untimed_fallback_keeps_three_fields_on_a_word_request(engine) -> None:
+    one = engine("untimed-fallback")
+    one.load()
+    assert one.transcribe_words(np.ones(8)) == [(0.0, 1.0, "fallback")]
 
 
 def test_plain_word_starts_stay_plain_across_the_child_json_pipe(engine) -> None:
