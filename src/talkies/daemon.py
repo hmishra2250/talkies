@@ -77,6 +77,7 @@ from . import (
     place,
     questions,
     readback,
+    redaction,
     remains,
     retention,
     return_key,
@@ -7396,7 +7397,10 @@ class TalkiesService:
             if busy:
                 raise ValueError("Talkies is still working on it: try again when that's done")
             self._deleting.add(transcript_id)
+        pending_kept = []
         try:
+            for previous in earlier_text.metadata_of(row).get("redaction_chats", []):
+                pending_kept.extend(self._drop_chat(previous))
             with self._privacy_lock:
                 # A send under way stops before its next request, as when it is made private.
                 for cancel in self._sending.pop(transcript_id, set()):
@@ -7410,7 +7414,7 @@ class TalkiesService:
         left = self._after_deleting(deleted)
         # Its chat goes too, as Clear chat deletes it: the thread, and the copy Claude Code or
         # Codex kept (a copy that can't be deleted now is tried again at the next clear).
-        kept = self._drop_meeting_chat(deleted)
+        kept = sorted(set([*pending_kept, *self._drop_meeting_chat(deleted)]))
         LOG.info("Deleted #%s permanently", transcript_id)
         chat = f" {' and '.join(kept)} still has a copy of its chat." if kept else ""
         pages = collections.showing(transcript_id)
@@ -7473,11 +7477,18 @@ class TalkiesService:
             metadata = json.loads(str(row.get("metadata_json") or "{}"))
         except ValueError:
             return []
+        pending = list(metadata.get("redaction_chats") or []) if isinstance(metadata, dict) else []
+        left = []
+        for previous in pending:
+            try:
+                left.extend(self._drop_chat(previous))
+            except (RuntimeError, ValueError, OSError):
+                left.append("Local chat")
         thread_id = metadata.get("chat_thread") if isinstance(metadata, dict) else None
         if not isinstance(thread_id, str) or not thread_id:
-            return []
+            return sorted(set(left))
         try:
-            return self._drop_chat(thread_id)
+            return sorted(set([*left, *self._drop_chat(thread_id)]))
         except (RuntimeError, ValueError, OSError) as exc:
             LOG.warning("Couldn't delete the chat of a deleted meeting: %s", exc)
             thread = self.chats.load(thread_id)
@@ -7486,7 +7497,7 @@ class TalkiesService:
                 for s in (thread.sessions if thread else [])
                 if s.get("provider") in CLI_PROVIDERS
             }
-            return sorted(programs)
+            return sorted(set([*left, *programs]))
 
     def _notes_may_leave(self) -> Callable[[], None]:
         """To be called as a model is chosen for a write-up, an answer or a chat. What it returns
@@ -8563,8 +8574,31 @@ class TalkiesService:
 
         target = self._chat_target(transcript_id, started_at, discarded=True)
         thread_id = self._chat_thread_id(target)
+        pending = (
+            []
+            if isinstance(target, ActiveRecording)
+            else list(earlier_text.metadata_of(target).get("redaction_chats") or [])
+        )
+        left, cleared = [], False
+        for previous in pending:
+            try:
+                providers = self._drop_chat(previous)
+                left.extend(providers)
+                cleared = True
+                if providers:
+                    continue
+                self.store.rework_metadata(
+                    int(target["id"]),
+                    lambda about, previous=previous: {
+                        "redaction_chats": [
+                            one for one in about.get("redaction_chats", []) if one != previous
+                        ]
+                    },
+                )
+            except (RuntimeError, OSError, ValueError):
+                left.append("Local chat")
         if not thread_id:
-            return {"ok": True, "cleared": False}
+            return {"ok": True, "cleared": cleared, **({"kept": sorted(set(left))} if left else {})}
 
         def unlink() -> None:
             if isinstance(target, ActiveRecording):
@@ -8573,7 +8607,7 @@ class TalkiesService:
             else:
                 self.store.update_metadata(int(target["id"]), {}, drop=("chat_thread",))
 
-        kept = self._drop_chat(thread_id, unlink)
+        kept = sorted(set([*left, *self._drop_chat(thread_id, unlink)]))
         return {"ok": True, "cleared": True, **({"kept": kept} if kept else {})}
 
     def _drop_chat(self, thread_id: str, unlink: Callable[[], None] | None = None) -> list[str]:
@@ -9779,6 +9813,8 @@ class TalkiesService:
             return self.send_to(
                 transcript_id, destination_id, parts, fingerprint=fingerprint, paper=paper
             )
+        if command in {"redact_preview", "redact_transcript"}:
+            return redaction.command(self, request)
         if command == "delete_permanently":
             return self.delete_permanently(int(request.get("transcript_id") or 0))
         if command == "again_choices":
@@ -10037,6 +10073,8 @@ class TalkiesService:
             "crm_link",
             "send_to",
             "delete_permanently",
+            "redact_preview",
+            "redact_transcript",
             "calendar_status",
             "calendar_allow",
             "calendar_next",

@@ -1595,6 +1595,63 @@ class TranscriptStore:
             )
         return self.get(transcript_id)
 
+    def redact_text(
+        self,
+        transcript_id: int,
+        phrase: str,
+        *,
+        was: dict[str, Any],
+        revision: str,
+        files: list[str],
+    ) -> dict[str, object]:
+        """Replace all exact occurrences and forget every local source and derived text.
+
+        The whole source row is checked inside the write transaction. Search caches may have
+        been filled meanwhile, so only the user-visible source columns form that comparison.
+        """
+
+        from .redaction import source_key
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            found = connection.execute(
+                "SELECT * FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if found is None or source_key(dict(found)) != source_key(was):
+                raise ValueError("The meeting changed. Preview the removal again")
+            row = dict(found)
+            old = json.loads(str(row.get("metadata_json") or "{}"))
+            audio = [str(path) for path in (row.get("audio_path"), old.get("voices_audio")) if path]
+            protect_redacted_audio(connection, audio)
+            about = {
+                "private": bool(old.get("private")),
+                "redacted": revision,
+                "redaction_cleanup_error": True,
+                "redaction_left": sorted(set([*files, *old.get("redaction_left", [])])),
+            }
+            chats = list(old.get("redaction_chats") or [])
+            if old.get("chat_thread") and old["chat_thread"] not in chats:
+                chats.append(old["chat_thread"])
+            if chats:
+                about["redaction_chats"] = chats
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = NULL, metadata_json = ?,
+                   audio_path = NULL, note_path = NULL, app_name = NULL, edited_at = ?
+                   WHERE id = ?""",
+                (
+                    str(row["text"]).replace(phrase, "[removed]"),
+                    json.dumps(about, sort_keys=True),
+                    datetime.now().astimezone().isoformat(timespec="microseconds"),
+                    transcript_id,
+                ),
+            )
+            connection.execute(
+                "DELETE FROM voice_samples WHERE transcript_id = ?", (transcript_id,)
+            )
+            connection.execute("DELETE FROM own_todos WHERE transcript_id = ?", (transcript_id,))
+        return self.get(transcript_id)
+
     def swap_text(
         self,
         transcript_id: int,

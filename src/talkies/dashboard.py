@@ -1382,6 +1382,20 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         try:
             self._require_local_write()
             parsed = urlparse(self.path)
+            if parsed.path in {"/api/meeting/redact/preview", "/api/meeting/redact"}:
+                payload = self._read_json()
+                response = self.server.context.service_call(
+                    {
+                        **payload,
+                        "command": "redact_preview"
+                        if parsed.path.endswith("/preview")
+                        else "redact_transcript",
+                    }
+                )
+                if response.get("ok") and response.get("redacted"):
+                    response["item"] = self.server.context.get(int(payload.get("id") or 0))
+                self._send_json(response)
+                return
             if parsed.path == "/api/shutdown":
                 self._send_json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -2130,6 +2144,10 @@ def _for_window(metadata: dict[str, object]) -> dict[str, object]:
     """Metadata without what the window never shows (word times, voiceprints, the text a new
     transcription replaced), its lines marked where the recording was paused."""
 
+    pending = bool(metadata.get("redaction_chats"))
+    metadata = {key: value for key, value in metadata.items() if key != "redaction_chats"}
+    if pending:
+        metadata["redaction_chat_pending"] = True
     segments, voices = metadata.get("segments"), metadata.get("voices")
     if not isinstance(segments, list) and not isinstance(voices, dict) and "before" not in metadata:
         return metadata
