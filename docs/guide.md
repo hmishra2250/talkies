@@ -791,6 +791,9 @@ Code said aloud is written as code in the Exact cleanup, and in your own cleanup
 | Say | Get |
 | --- | --- |
 | "camel case user id", "snake case user id" | `userId`, `user_id` (also kebab, pascal and constant case) |
+| "all caps server underscore key" | `SERVER_KEY` |
+| "lib slash v3 underscore one underscore zero dot json" | `lib/v3_1_0.json` |
+| "run with double dash log dash level equals info" | `run with --log-level=info` |
 | "npm test dash dash dry run", "python dash m pytest" | `npm test --dry-run`, `python -m pytest` |
 | "slash src slash index dot ts", "dot env" | `/src/index.ts`, `.env` |
 | "backtick git status backtick" | `` `git status` `` |

@@ -618,3 +618,39 @@ def test_delayed_punctuation_does_not_count_as_heard_speech():
     samples = np.full(6 * RATE, 0.08, dtype=np.float32)
     times = _word_starts([_Token(" Yes", 0), _Token(".", 3), _Token(" no", 5.5)])
     assert chunks.holes(samples, 0, 6, [(0, 6, "Yes. no", times)]) == [(0.3, 5.2)]
+
+
+def test_app_retry_keeps_evidence_inside_spelled_words(monkeypatch):
+    from contextlib import nullcontext
+
+    from talkies import chunks, model_turns
+
+    engine = parakeet.ParakeetTranscriber(TranscriptionConfig(model=parakeet.DEFAULT))
+    engine._model = object()
+    calls = []
+
+    def hear(piece, **_options):
+        calls.append(len(piece))
+        duration = len(piece) / RATE
+        starts = chunks.WordStarts([0.0], [float(t) for t in range(1, int(duration))])
+        return [(0.0, duration, "1234567890", starts)]
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(parakeet, "_release_memory", lambda: None)
+    monkeypatch.setattr(engine, "_recognise", hear)
+    samples = np.full(40 * RATE, 0.07, dtype=np.float32)
+    try:
+        model_turns.InTurns(engine, nullcontext).transcribe_words(samples)
+        assert len(calls) == 2
+    finally:
+        engine.close()
+
+
+def test_split_words_carry_only_their_own_token_evidence():
+    from talkies import chunks
+
+    words = chunks.WordStarts([0, 5, 10], [1, 3, 6, 8, 12])
+    results = [(0, 15, "first second third", words)]
+    parts = chunks.split_at(results, [4, 9])
+    assert [part[3].inner for part in parts] == [[1, 3], [6, 8], [12]]
+    assert chunks.within(results, 4, 9)[0][3].inner == [6, 8]

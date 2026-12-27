@@ -406,7 +406,15 @@ class ParakeetTranscriber:
         for start, end, text, times in heard:
             start, end = chunks.within_audio(start, end, duration)
             if times:
-                times = [min(duration, max(0.0, t)) for t in times]
+                clamped = [min(duration, max(0.0, t)) for t in times]
+                # The desktop app can pass these pieces through InTurns, which
+                # checks for gaps again before joining a long recording.
+                if isinstance(times, chunks.WordStarts):
+                    times = chunks.WordStarts(
+                        clamped, (t for t in times.inner if 0 <= t < duration)
+                    )
+                else:
+                    times = clamped
             results.append((start, end, text, times))
         return results
 

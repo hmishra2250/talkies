@@ -216,7 +216,8 @@ _TRIGGER = re.compile(
 )
 _LITERAL = re.compile(
     r"\bliteral ((?:(?:dot|slash|dash|hyphen|underscore|dunder|back ?tick|colon|equals|pipe"
-    r"|ampersand|(?:open|close) (?:brace|curly|bracket|square|angle)|fat arrow"
+    r"|all caps|double[ -]dash|ampersand|(?:open|close) (?:brace|curly|bracket|square|angle)"
+    r"|fat arrow"
     r"|(?:camel|pascal|snake|kebab|constant)[ -]?case)(?:[ ]|\b))+)",
     re.IGNORECASE,
 )
@@ -388,7 +389,7 @@ def _flags(text: str) -> str:
     for match in _DASHES.finditer(text):
         if match.start() < position:
             continue
-        run = _run(text, match.end(), 5)
+        run = _run(text, match.end(), 9)
         words = [word.group().casefold() for word in run]
         count = _flag_length(words)
         double = match.group().casefold().startswith("double")
@@ -400,6 +401,17 @@ def _flags(text: str) -> str:
         if not count:
             continue
         parts = words[:count]
+        # Resolve known names before applying prose stop words. A spoken
+        # "force dash with dash lease" must never be shortened to "--force".
+        name = [words[0]]
+        for i in range(1, len(words)):
+            if words[i] in {"dash", "hyphen"}:
+                if words[i - 1] in {"dash", "hyphen"}:
+                    break  # another flag
+                continue
+            name.append(words[i])
+            if "-".join(name) in _LONGER_FLAGS:
+                parts, count = name.copy(), i + 1
         # With explicit separators the name continues even for a value-taking
         # flag, e.g. "double dash log dash level equals info".
         while (

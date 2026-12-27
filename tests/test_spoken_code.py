@@ -264,3 +264,19 @@ def test_developer_spelling_in_both_code_paths(said, expected):
 )
 def test_extra_code_cues_leave_ordinary_words_alone(said):
     assert spoken_code(said) == said
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("Write literal all caps api_key here.", "Write all caps api_key here."),
+        ("Use literal double-dash verbose here.", "Use double-dash verbose here."),
+        ("Use literal double dash verbose here.", "Use double dash verbose here."),
+        ("git push dash dash force dash with dash lease", "git push --force-with-lease"),
+        ("git push dash dash force dash with lease", "git push --force-with-lease"),
+        ("git push dash dash force with dash lease", "git push --force-with-lease"),
+        ("Use dash dash set dash upstream dash to origin", "Use --set-upstream-to origin"),
+    ],
+)
+def test_explicit_flag_components_and_literal_escapes(said, expected):
+    assert normalize_text(said, code=True, spoken_commands=False) == expected

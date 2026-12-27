@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -65,9 +65,15 @@ class WordStarts(list[float]):
     Only word starts go into alignment, subtitles and the saved transcript.
     """
 
-    def __init__(self, starts: list[float], inner: list[float]):
+    def __init__(self, starts: Iterable[float], inner: Iterable[float] = ()):
         super().__init__(starts)
-        self.inner = inner
+        self.inner = list(inner)
+
+
+def _kept_times(starts: list[float] | None, kept: list[float], end: float) -> list[float]:
+    if kept and isinstance(starts, WordStarts):
+        return WordStarts(kept, (t for t in starts.inner if kept[0] <= t < end))
+    return kept
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,12 +440,13 @@ def split_at(results: list[Result], times: list[float]) -> list[Result]:
                 bounds.append(k)
         bounds.append(len(texts))
         for number, (a, b) in enumerate(zip(bounds, bounds[1:], strict=False)):
+            stop = end if b == len(texts) else starts[b]
             out.append(
                 (
                     start if number == 0 else starts[a],
-                    end if b == len(texts) else starts[b],
+                    stop,
                     " ".join(texts[a:b]),
-                    list(starts[a:b]),
+                    _kept_times(starts, starts[a:b], stop),
                 )
             )
     return out
@@ -636,12 +643,13 @@ def _rebuild(found: list[Result], heard: list[_Word], first: int, last: int) -> 
             out.append((start, end, text, starts))
             continue
         after = [w for w in heard if w.segment == number and w.index > mine[-1].index]
+        stop = after[0].time if after else end
         out.append(
             (
                 start if mine[0].index == 0 else mine[0].time,
-                after[0].time if after else end,
+                stop,
                 " ".join(word.text for word in mine),
-                [word.time for word in mine],
+                _kept_times(starts, [word.time for word in mine], stop),
             )
         )
     return out
