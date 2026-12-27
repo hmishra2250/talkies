@@ -110,9 +110,11 @@ def hear(
             continue
         begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
         found = _from(begin, recognise(part, careful))
-        gaps = holes(samples, begin, end, found) if timed() else []
+        gaps = holes(samples, begin, end, found, chances=chances) if timed() else []
         for gap in gaps:
-            found += _heard_again(samples, recognise, *gap, chances)
+            extra = _heard_again(samples, recognise, *gap, chances)
+            if extra and not _repeats_code(found, extra):
+                found += extra
         if overlap and not timed():
             return hear(samples, recognise, timed, careful=careful, chances=chances)
         if gaps:
@@ -280,19 +282,63 @@ def loud_windows(samples: Any) -> Any:
     return np.sqrt(power) >= SILENCE_RMS
 
 
+_SPOKEN_DIGIT = {
+    name: str(i)
+    for i, name in enumerate(
+        ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    )
+}
+
+
+def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
+    """A long identifier has only one word start. Retrying the apparent gap
+    inside it can add the very same letters or digits spelled out. Keep a
+    retry with any other words, or a repetition outside the original timing.
+    """
+
+    letters = []
+    for _, _, text, _ in extra:
+        for word in text.split():
+            part = _bare(word)
+            if part in {"dash", "hyphen"}:
+                continue
+            part = _SPOKEN_DIGIT.get(part, part)
+            if len(part) != 1:
+                return False
+            letters.append(part)
+    if len(letters) < 4:
+        return False
+    spelling = "".join(letters)
+    first, last = extra[0][0], extra[-1][1]
+    for _, end, text, starts in results:
+        words = text.split()
+        if not starts or len(starts) != len(words):
+            continue
+        for word, begin, stop in zip(words, starts, [*starts[1:], end], strict=True):
+            if (
+                begin <= first
+                and last <= stop + SAME_WORD_SECONDS
+                and ("-" in word or any(c.isdigit() for c in word))
+                and _bare(word).endswith(spelling)
+            ):
+                return True
+    return False
+
+
 def holes(
-    samples: Any, start: float, end: float, results: list[Result]
+    samples: Any, start: float, end: float, results: list[Result], *, chances: Chances | None = None
 ) -> list[tuple[float, float]]:
     """The stretches of ``samples`` (the whole audio) from ``start`` to ``end`` that a piece's
     ``results`` leave without a word for HOLE_SECONDS or more, though they are about as loud as
-    where it heard words: (from, to) in seconds, the words to take from them when transcribed
-    again. None are found without word times."""
+    where it heard words or the detector confirms quieter speech. The times are those to take
+    from them when transcribed again. None are found without word times."""
 
     import numpy as np
 
     times: list[float] = []
     for _start, _end, text, starts in results:
-        if str(text).split() and not (starts and len(starts) == len(str(text).split())):
+        words = str(text).split()
+        if words and not (starts and len(starts) == len(words)):
             return []
         times += [float(t) for t in starts or []]
     times.sort()
@@ -319,9 +365,18 @@ def holes(
         hi = end if after is None else after
         if hi - lo < HOLE_SECONDS:
             continue
+        # A quieter person may be below half the first speaker's level. Only
+        # add windows above the silence floor that the detector hears as speech.
+        a, b = index(lo), index(hi)
+        present = loud[a:b].copy()
+        quiet = ~present & (rms[a:b] >= SILENCE_RMS)
+        if quiet.any():
+            region = audio[a * window : b * window]
+            centres = np.flatnonzero(quiet) * window + window // 2
+            present[quiet] = _speech_near(region, centres, window // 2, chances) >= 0.7
         runs: list[list[int]] = []
-        for number in range(index(lo), index(hi)):
-            if not loud[number]:
+        for number, heard_here in enumerate(present, start=a):
+            if not heard_here:
                 continue
             if runs and number - runs[-1][1] <= dip:  # a short pause doesn't end it
                 runs[-1][1] = number + 1

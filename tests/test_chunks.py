@@ -540,3 +540,35 @@ def test_text_without_token_times_counts_as_no_word_times(monkeypatch) -> None:
     transcriber._model = Model()
     found = transcriber.transcribe_samples(steady)
     assert transcriber._untimed and len(found) == 2  # one "hello" per piece, pieces only meeting
+
+
+def test_quieter_second_voice_in_a_gap_is_checked_but_background_is_left_alone() -> None:
+    from talkies import chunks
+
+    samples = np.full(12 * RATE, 0.09, dtype=np.float32)
+    samples[int(4.75 * RATE) : 6 * RATE] = 0
+    samples[6 * RATE :] = 0.014
+    words = [(0.0, 4.8, "the louder voice", [0.2, 2.0, 4.2])]
+    assert chunks.holes(samples, 0, 12, words, chances=lambda _: np.ones(256)) == [(5.7, 12)]
+    assert not chunks.holes(samples, 0, 12, words, chances=lambda _: np.zeros(256))
+    assert not chunks.holes(samples, 0, 12, words, chances=lambda _: 1 / 0)
+    samples[6 * RATE :] = 0
+    assert not chunks.holes(samples, 0, 12, words, chances=lambda _: np.ones(256))
+
+
+@pytest.mark.parametrize(
+    ("identifier", "letters"),
+    [
+        ("JX-3578-65", "dash three five seven eight dash six five"),
+        ("P-E-R-R-Y.", "E R R Y."),
+        ("3885728", "8 5 7 2 8"),
+    ],
+)
+def test_recovery_inside_a_spelled_code_only_skips_a_matching_spelling(identifier, letters) -> None:
+    from talkies import chunks
+
+    words = [(0.0, 9.0, f"Code {identifier} today", [0.0, 1.0, 6.0])]
+    assert chunks._repeats_code(words, [(1.5, 5.8, letters, None)])
+    assert not chunks._repeats_code(words, [(1.5, 5.8, letters + " is wrong", None)])
+    assert not chunks._repeats_code(words, [(6.3, 10.0, letters, None)])
+    assert not chunks._repeats_code(words, [(1.5, 5.8, "five six seven nine", None)])
