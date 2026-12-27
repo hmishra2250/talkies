@@ -409,6 +409,9 @@ def clipboard_set(text: str, *, temporary: bool = False) -> None:
         helper().request("set_clipboard", timeout=START_TIMEOUT, text=text, **mark)
         return
     except HelperError as exc:
+        # Sway and its like don't hand Xwayland's clipboard on; wl-copy sets theirs.
+        if exc.kind == "no_portal" and shutil.which("wl-copy") and _wl_copy(text):
+            return
         if not _xclip_ready():
             raise
         LOG.debug("Portal clipboard unavailable (%s); using xclip through Xwayland", exc)
@@ -432,6 +435,20 @@ def unasked(seconds: float) -> bool:
         if time.monotonic() >= until:
             return True
         time.sleep(0.1)
+
+
+def _wl_copy(text: str) -> bool:
+    try:  # it stays behind to hand the text out: no pipe of its own may be waited for
+        return not subprocess.run(
+            ["wl-copy", "--type", "text/plain;charset=utf-8"],
+            input=text.encode(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        ).returncode
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _reply_of(saved: Saved) -> dict[str, Any]:
@@ -484,23 +501,33 @@ def clipboard_restore(saved: Saved, expect: Saved = None) -> None:
         _x11_restore(saved, now)
 
 
+def desktop_can_paste() -> bool:
+    """Whether the desktop has the portal that pastes (GNOME does); True when unknown."""
+
+    return _helper_exit("--portal") != 4
+
+
 def helper_loads(python: str | None = None) -> bool:
     """Whether the system Python can run the helper (python3-gi with Gio)."""
 
+    return _helper_exit("--check", python) == 0
+
+
+def _helper_exit(option: str, python: str | None = None) -> int | None:
     python = python or Helper()._python()
     if not python:
-        return False
+        return None
     try:
         done = subprocess.run(
-            [python, "-I", str(HELPER), "--check"],
+            [python, "-I", str(HELPER), option],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=20,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
+        return None
+    return done.returncode
 
 
 def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]:
@@ -524,6 +551,14 @@ def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]
             "Paste: install python3-gi and gir1.2-atspi-2.0 (sudo apt install python3-gi "
             "gir1.2-atspi-2.0); until then text is only copied."
         )
+    elif not desktop_can_paste():
+        checks["paste: the desktop's RemoteDesktop portal"] = False
+        copy = "" if shutil.which("wl-copy") else " Install wl-clipboard, so that it can be."
+        advice.append(
+            "Paste: this desktop doesn't let apps paste (GNOME does). Text is only copied: "
+            f"paste it yourself.{copy}"
+        )
+        return checks, advice
     # Not a check: a remembered grant can be revoked, and none is needed before the first
     # start. The running Talkies says in its log, and on each paste, if pasting is off.
     if not token_path().exists():

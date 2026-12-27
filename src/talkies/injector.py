@@ -785,6 +785,11 @@ def _wayland_press(combo: str) -> None:
                 f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
                 "to be asked again."
             ) from exc
+        if exc.kind == "no_portal":
+            raise PasteNotAllowed(
+                f"{exc}. The text is on the clipboard: paste it with Ctrl+V, or Ctrl+Shift+V in "
+                "a terminal."
+            ) from exc
         raise InjectionError(f"Could not press {combo}: {exc}") from exc
 
 

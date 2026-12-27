@@ -88,6 +88,8 @@ a window to get the focus. So Talkies uses what GNOME offers on the session bus:
 - **If the user refuses** (Cancel), or stops the session from GNOME: Talkies doesn't ask again
   until it restarts. Each dictation then copies the text and says "The text is on the
   clipboard: paste it with Ctrl+V".
+- **On a desktop without this portal** (Sway, Hyprland), nothing can be pasted: the text is put on
+  the clipboard with `wl-copy` when it is installed, and Talkies and `talkies doctor` say so.
 - **Without the portal's clipboard** (an older portal, or clipboard access turned off),
   Talkies copies with `xclip` through Xwayland. Mutter connects Xwayland's clipboard to
   Wayland's.

@@ -86,6 +86,10 @@ class Unreadable(PortalError):
     """The clipboard holds something, and none of it could be read: it must not be replaced."""
 
 
+class NoPortal(PortalError):
+    """This desktop has no RemoteDesktop portal (Sway, Hyprland): nothing can be pressed."""
+
+
 class NoKey(PortalError):
     """Which key an undo is can't be told, so none was pressed."""
 
@@ -498,7 +502,9 @@ class Portal:
                 break
             except Refused:
                 raise
-            except PortalError:
+            except PortalError as exc:
+                if "DBus.Error.UnknownMethod" in str(exc):
+                    raise NoPortal("This desktop doesn't let apps paste") from exc
                 if attempt:
                     raise
                 time.sleep(1)  # GNOME's half of the portal may still be starting
@@ -921,6 +927,8 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
             return {"ok": True}
     except Refused as exc:
         return {"ok": False, "error": str(exc), "kind": "refused"}
+    except NoPortal as exc:
+        return {"ok": False, "error": str(exc), "kind": "no_portal"}
     except NoKey as exc:
         return {"ok": False, "error": str(exc), "kind": "no_key"}
     except Unreadable as exc:
@@ -930,10 +938,34 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
     return {"ok": False, "error": f"Unknown request: {op}", "kind": "failed"}
 
 
+def has_remote_desktop() -> bool:
+    """Whether this desktop has the portal that pastes; True when that can't be told."""
+
+    from gi.repository import Gio, GLib
+
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            PORTAL,
+            PORTAL_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", (REMOTE_DESKTOP, "version")),
+            None,
+            Gio.DBusCallFlags.NONE,
+            CALL_TIMEOUT_MS,
+            None,
+        )
+    except GLib.Error as exc:
+        missing = ("InvalidArgs", "UnknownInterface", "UnknownMethod", "ServiceUnknown")
+        return not any(f"DBus.Error.{name}" in exc.message for name in missing)
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--token-file")
     parser.add_argument("--check", action="store_true", help="exit 0 when gi and Gio load")
+    parser.add_argument("--portal", action="store_true", help="exit 0 when the desktop can paste")
     args = parser.parse_args(argv)
     try:
         import gi
@@ -944,6 +976,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     if args.check:
         return 0
+    if args.portal:
+        return 0 if has_remote_desktop() else 4
     try:
         portal: Portal | None = Portal(args.token_file)
     except GLib.Error:

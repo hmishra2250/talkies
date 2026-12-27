@@ -1,6 +1,7 @@
 import os
 import struct
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -751,6 +752,51 @@ def test_wayland_clipboard_falls_back_to_xclip_through_xwayland(monkeypatch) -> 
         wayland.clipboard_set("Hi")
 
 
+def test_a_desktop_that_cannot_paste_gets_the_text_on_its_own_clipboard(
+    monkeypatch, tmp_path
+) -> None:
+    portal = wayland_helper.Portal.__new__(wayland_helper.Portal)
+    portal.session = portal.stopped = None
+    portal.lock = threading.Lock()
+    tries = []
+
+    def missing(method, *_args):
+        tries.append(method)
+        raise wayland_helper.PortalError(
+            "GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: No such interface"
+        )
+
+    monkeypatch.setattr(portal, "_request", missing)
+    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace())
+    variant = SimpleNamespace(GLib=SimpleNamespace(Variant=lambda *args: args))
+    monkeypatch.setitem(sys.modules, "gi.repository", variant)
+    portal.counter = 0
+
+    class Helper:
+        def request(self, op, timeout=None, **fields):
+            reply = wayland_helper.handle(portal, SimpleNamespace(), {"op": op, **fields})
+            if not reply["ok"]:
+                raise wayland.HelperError(reply["error"], reply["kind"])
+            return reply
+
+    monkeypatch.setattr(wayland, "helper", lambda: Helper())
+    with pytest.raises(injector.PasteNotAllowed, match="on the clipboard: paste it") as said:
+        injector._wayland_press("ctrl+v")
+    assert "DBus" not in str(said.value)
+    assert tries == ["CreateSession"]  # no second try, which would hold every dictation up
+    copied = tmp_path / "copied"
+    (tmp_path / "wl-copy").write_text(f"#!/bin/sh\ncat >'{copied}'\n")
+    (tmp_path / "wl-copy").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    wayland.clipboard_set("Grüße")
+    assert copied.read_text(encoding="utf-8") == "Grüße"
+    monkeypatch.setattr(wayland, "helper_loads", lambda python=None: True)
+    monkeypatch.setattr(wayland, "desktop_can_paste", lambda: False)
+    checks, advice = wayland.doctor_checks(hold_hotkey=False)
+    assert checks["paste: the desktop's RemoteDesktop portal"] is False
+    assert not any("GNOME asks once" in line for line in advice)
+
+
 # --- the daemon -----------------------------------------------------------------------------
 
 
@@ -783,6 +829,7 @@ def test_doctor_checks_on_wayland(monkeypatch) -> None:
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
     monkeypatch.setattr(wayland, "helper_loads", lambda python=None: True)
+    monkeypatch.setattr(wayland, "desktop_can_paste", lambda: True)
     checks, advice = wayland.doctor_checks()
     assert not any(name.startswith("hold key") for name in checks)  # optional: advice
     assert checks["paste: Wayland helper (python3-gi)"] is True
