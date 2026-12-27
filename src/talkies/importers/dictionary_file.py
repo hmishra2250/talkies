@@ -1,4 +1,4 @@
-"""Talkies' own dictionary as a file, out and in, and any other app's as CSV or JSON.
+"""Talkies' own dictionary as a file, out and in, and other apps’ CSV, JSON and Hex words files.
 
 Written out, a CSV has three columns (``kind``, ``heard``, ``write``) and JSON three lists, and
 either read back gives the same dictionary. Read in, a file may be simpler or someone else's:
@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from . import hex_words
 from .base import App, ImportProblem, Item, Left, Settings, clean, one_line, read_file
 
 MAX_BYTES = 5_000_000
@@ -66,6 +67,10 @@ def write(replacements: dict[str, str], snippets: dict[str, str], kind: str = "c
 
 
 def read(path: Path, left: Left) -> Settings:
+    out = Settings(left)
+    if path.suffix.casefold() == ".hexwords":
+        hex_words.read(read_file(path, hex_words.MAX_BYTES), out)
+        return out
     data = read_file(path, MAX_BYTES)
     try:
         # A spreadsheet's "Unicode text" is UTF-16, and starts with a mark that says so.
@@ -73,13 +78,15 @@ def read(path: Path, left: Left) -> Settings:
         text = data.decode("utf-16" if wide else "utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ImportProblem(f"{path.name} isn’t UTF-8 text") from exc
-    out = Settings(left)
     if path.suffix.casefold() == ".json" or text.lstrip()[:1] in ("{", "["):
         try:
             kept = json.loads(text)
         except (ValueError, RecursionError) as exc:
             raise ImportProblem(f"{path.name} isn’t JSON Talkies can read") from exc
-        _from_json(kept, out)
+        if isinstance(kept, dict) and kept.get("format") == "hex.words":
+            hex_words.read(data, out)
+        else:
+            _from_json(kept, out)
     else:
         try:
             _from_table(text, out)
@@ -97,6 +104,15 @@ def _from_table(text: str, out: Settings) -> None:
         if any(cell.strip() for cell in row)
     ]
     if not lines:
+        return
+    # A Hex vocabulary CSV puts the preferred spelling first. A plain two-column
+    # dictionary has the opposite order. Only switch when both headers identify it.
+    headings = [one_line(cell).casefold() for cell in lines[0][:2]]
+    if headings[0] in ("term (required)", "term") and headings[1:] == ["sounds like"]:
+        hex_words.add_terms(
+            out,
+            ((row[0], row[1].split(",") if len(row) > 1 and row[1] else []) for row in lines[1:]),
+        )
         return
     kind, heard, written = _header(lines[0])
     if written is None and heard is None:

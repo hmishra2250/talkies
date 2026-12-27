@@ -10002,6 +10002,11 @@ class TalkiesService:
             return {"ok": True}
         if command == "modes":
             return self.modes.view()
+        if command == "preview_modes":
+            example = request.get("example")
+            if not isinstance(example, str) or len(example) > 1000:
+                return {"ok": False, "error": "Use a text sample of at most 1,000 characters"}
+            return self.modes.view(example)
         if command == "pick_mode":
             # Outside the lock: picked for the next while the last is still being transcribed.
             try:

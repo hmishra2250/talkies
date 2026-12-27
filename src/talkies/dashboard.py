@@ -1543,6 +1543,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
                 self._send_json(self.server.context.command(request))
                 return
+            if parsed.path == "/api/modes/preview":
+                payload = self._read_json(8000)
+                self._send_json(
+                    self.server.context.command(
+                        {"command": "preview_modes", "example": payload.get("example")}
+                    )
+                )
+                return
             if parsed.path == "/api/modes":
                 self._send_json(self.server.context.change_mode(self._read_json()))
                 return

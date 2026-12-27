@@ -708,6 +708,14 @@ def test_the_page_through_the_dashboard(talkies) -> None:
         assert shown["Exact"]["after"] == "Can we we move the review to Friday, actually Monday?"
         assert shown["Polished"]["model"] == "polish" and shown["Everyday"]["model"] == ""
 
+        preview = _send_json(f"{handle.url}api/modes/preview", "POST", {"example": SAID})
+        assert preview["example"] == SAID
+        assert preview["modes"][0]["after"] == CLEAN
+        assert _read_json(f"{handle.url}api/modes")["example"] == view["example"]
+        with pytest.raises(HTTPError) as oversized:
+            _send_json(f"{handle.url}api/modes/preview", "POST", {"example": "x" * 1001})
+        assert oversized.value.code == 400
+
         added = {"name": "Raw", "fields": {"level": "none", "styles": False}, "adding": True}
         raw = _send_json(f"{handle.url}api/modes", "POST", added)["modes"][-1]
         assert raw["name"] == "Raw" and raw["own"] == {"styles": False}
@@ -1004,3 +1012,60 @@ def test_local_model_name_stays_with_one_mode(talkies, monkeypatch):
     assert _dictate(talkies, dictation_mode="Client")["ok"]
     assert _dictate(talkies, dictation_mode="Office")["ok"]
     assert seen == [(talkies.config.behavior.notes_model_url, m) for m in ["draft:7b", "default"]]
+
+
+def test_custom_mode_sample_cleans_without_saving_or_calling_a_model(talkies, monkeypatch):
+    _no_model_wanted(monkeypatch)
+    before = load_config()
+    picked = talkies.modes.picked
+    view = talkies.handle({"command": "preview_modes", "example": SAID})
+    assert view["example"] == SAID
+    shown = {mode["name"]: mode for mode in view["modes"]}
+    assert shown["Everyday"]["after"] == CLEAN
+    assert shown["Exact"]["after"] == EXACTLY
+    assert shown["Polished"]["model"] == "polish"
+    assert load_config() == before and talkies.modes.picked == picked
+    assert talkies.store.recent() == []
+    for sample in [None, 7, [], "x" * 1001]:
+        refused = talkies.handle({"command": "preview_modes", "example": sample})
+        assert refused["ok"] is False and "1,000" in refused["error"]
+    assert talkies.handle({"command": "preview_modes", "example": ""})["example"] == ""
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_custom_mode_sample_is_explicit_local_and_resettable(tmp_path, talkies):
+    view = talkies.handle({"command": "modes"})
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(view))
+        + """
+H.routes["/api/modes/preview"] = ({ body }) => ({
+  ...view, example: body.example,
+  modes: view.modes.map(m => ({ ...m, after: "<sample result>" })),
+});
+S.modeExample = "a <sample>";
+await click({ action: "mode-try" });
+const tried = nodes.page.innerHTML;
+S.modes = { ...S.modes }; // An undo or edit replaces the saved settings.
+const changed = modesPage();
+const sent = H.sent("/api/modes/preview").map(r => r.body);
+await click({ action: "mode-sample-reset" });
+const reset = nodes.page.innerHTML;
+let finish;
+H.routes["/api/modes/preview"] = () => new Promise(resolve => { finish = resolve; });
+S.modeExample = "old sample";
+const pending = tryModeSample();
+S.modeExample = "new sample";
+finish({ ...view, example: "old sample" });
+await pending;
+return { tried, changed, sent, reset, base: S.modes.example, stale: S.modePreview };
+""",
+    )
+    assert result["sent"] == [{"example": "a <sample>"}]
+    assert "&lt;sample result&gt;" in result["tried"]
+    assert "<sample result>" not in result["tried"]
+    assert "Model rewrites are skipped" in result["tried"]
+    assert "&lt;sample result&gt;" not in result["changed"]
+    assert "&lt;sample result&gt;" not in result["reset"]
+    assert view["example"] == result["base"]
+    assert result["stale"] is None

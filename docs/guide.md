@@ -1106,7 +1106,12 @@ your default.
   restart forgets it.
 
 Each mode's card shows one sentence before and after, cleaned by the same code as your dictations.
-A model's part isn't shown there. To make a mode of your own, copy one and change its name, apps,
+Type up to 1,000 characters in **Try your words** and choose **Try sample** to compare your
+saved modes. **Reset sample** brings back the example. This local preview skips recognition,
+app and website styles, project context and model rewrites. It leaves your clipboard and History
+alone. Leaving Modes clears your sample.
+
+To make a mode of your own, copy one and change its name, apps,
 shortcut, cleanup level, any one switch, its [cue words](#cue-words), or its rewrite: an instruction for the model under [Edit
 text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. Keep it short
 all the same: a model on your computer may miss rules in a long one, and has 4 seconds before your
@@ -1435,6 +1440,19 @@ it. It can be CSV (what is heard, what to write), one word on each line, or JSON
 an entry that begins with `=`, `+`, `-` or `@` has an apostrophe before it, so that a spreadsheet
 doesn't work it out as a formula. What came from files is taken out with
 `talkies import file --undo`.
+
+### Coming from Hex
+
+Export a Hex words file and preview it with `talkies import names.hexwords`. Talkies reads
+version 1 vocabulary and replacements. A Hex vocabulary CSV also works if you keep the
+**Term (required)** and **Sounds like** headings. The term is the spelling you want.
+For example, a term of “Talkies” with “talk keys, talk ease” adds the word “Talkies” and two
+replacements that both write “Talkies”. These replacements apply across apps.
+
+Check the preview before adding `--apply`. Use `--only words` to take just the spellings.
+Talkies keeps existing entries and skips rules that would delete words. The preview lists
+what stays behind. `talkies import file --undo` covers all dictionary files imported so far.
+It keeps entries you have since changed. The original Hex file stays untouched.
 
 ### Coming from Wispr Flow
 

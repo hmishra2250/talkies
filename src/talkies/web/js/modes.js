@@ -32,6 +32,7 @@ async function loadModes() {
   try {
     const view = await getJson("/api/modes");
     S.modes = Array.isArray(view.modes) ? view : null;
+    S.modePreview = null;
   } catch {
     S.modes = null; // an older service has no modes
   }
@@ -48,6 +49,11 @@ function modesPage() {
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
     ${modeDictionaryEditor(view)}
+    <div class="grp mode"><div class="fr wide">
+      <span><b>Try your words</b><span class="s" id="mode-try-note">Compare local cleanup across saved modes. Model rewrites are skipped, along with speech recognition, app and website styles, and project context.</span></span>
+      <textarea class="field" data-input="mode-example" aria-label="Sample words" aria-describedby="mode-try-note" maxlength="1000" rows="2" spellcheck="false" autocorrect="off" autocomplete="off">${esc(S.modeExample ?? view.example)}</textarea>
+      <span class="acts"><button type="button" class="btn" data-action="mode-try">Try sample</button><button type="button" class="btn" data-action="mode-sample-reset">Reset sample</button></span>
+    </div></div>
     <div class="sh"><h2>Your modes</h2></div>
     <div class="cols-2 mode-cards">${view.modes.map((mode) => modeCard(mode, view)).join("")}</div>
     <details class="more-on"><summary>Which mode is used, and other ways to choose one</summary>
@@ -62,6 +68,9 @@ function modeKeysNote() {
 }
 
 function modeCard(mode, view) {
+  // Undo, dictionary changes and mode edits all replace the view. An old sample then expires.
+  const preview = S.modePreview?.base === view ? S.modePreview : null;
+  const after = preview?.results.get(mode.name);
   const open = S.modeOpen === mode.name;
   const next = view.next === mode.name;
   const badges = [mode.name === view.default ? "Default" : "", next ? "Next dictation" : ""].filter(Boolean);
@@ -74,7 +83,7 @@ function modeCard(mode, view) {
         mode.name === view.default && !view.next ? "" : `<button type="button" class="btn" data-action="mode-next" data-name="${esc(next ? "" : mode.name)}">${next ? "Don’t use next" : "Use next"}</button>`
       }<button type="button" class="btn" data-action="mode-open" data-name="${esc(mode.name)}" aria-expanded="${open}">${open ? "Done" : "Change"}</button></span><span class="s">${esc(modeAbout(mode))}</span></div>
     ${mode.trouble ? `<p class="mode-t" role="status">${esc(mode.trouble)}</p>` : ""}
-    <dl class="mode-ex"><div><dt>You say</dt><dd>${esc(view.example)}</dd></div><div><dt>It writes</dt><dd>${esc(mode.after)}${modeModelNote(mode)}</dd></div></dl>
+    <dl class="mode-ex"><div><dt>You say</dt><dd>${esc(after == null ? view.example : preview.example)}</dd></div><div><dt>It writes</dt><dd>${esc(after ?? mode.after)}${modeModelNote(mode)}</dd></div></dl>
     ${open ? modeRows(mode, view) : modeWhere(mode)}
   </section>`;
 }
@@ -271,6 +280,7 @@ async function changeMode(body, done = "", field = "") {
   const before = S.modes;
   try {
     S.modes = await sendJson("/api/modes", "POST", body);
+    S.modePreview = null;
     const made = !before?.modes?.some((mode) => mode.name === (body.previous || body.name));
     const undone = body.fields === null ? `${body.name} is back` : made ? `Removed ${body.name}` : `${body.previous || body.name} is as it was`;
     didModes(before, { said: done || `Changed ${body.name}`, undone, was: body.previous, name: body.name });
@@ -578,4 +588,21 @@ async function removeWordSet() {
     if (error.body) await loadModes();
   }
   updatePage();
+}
+
+// A sample stays in this window and follows the same deterministic cleanup as the cards.
+async function tryModeSample() {
+  const modes = S.modes;
+  const sample = S.modeExample ?? modes.example;
+  try {
+    const view = await sendJson("/api/modes/preview", "POST", { example: sample });
+    if (S.page !== "modes" || S.modes !== modes || (S.modeExample ?? modes.example) !== sample) return;
+    S.modePreview = {
+      base: modes, example: view.example,
+      results: new Map(view.modes.map(m => [m.name, m.after])),
+    };
+    updatePage();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }

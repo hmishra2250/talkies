@@ -496,6 +496,14 @@ async function onClick(event) {
     case "tx-capture":
       await captureTransformKey(target);
       break;
+    case "mode-try":
+      await tryModeSample();
+      break;
+    case "mode-sample-reset":
+      S.modeExample = undefined;
+      S.modePreview = null;
+      updatePage();
+      break;
     case "mode-open":
       openMode(target.dataset.name);
       break;
@@ -792,6 +800,8 @@ function onInput(event) {
     if (S.titleEdit) S.titleEdit.text = event.target.value;
   } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
     S.tpl[kind.slice(4)] = event.target.value;
+  } else if (kind === "mode-example") {
+    S.modeExample = event.target.value;
   } else if (kind === "mode-text") {
     S.modeDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "word-set") {

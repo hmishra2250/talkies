@@ -262,3 +262,33 @@ def test_the_window_asks_the_same_and_never_names_a_folder(
     assert done["settings"]["replacements"][0]["phrase"] == "Brightmere"
     undone = context.import_from({"action": "undo", "app": "aqua"})
     assert undone["settings"]["replacements"] == []
+
+
+def test_hex_words_are_previewed_applied_once_and_undone(
+    home: Path, tmp_path: Path, no_service, capsys
+) -> None:
+    file = profiles.put(
+        tmp_path / "Names.hexwords",
+        {
+            "format": "hex.words",
+            "version": 1,
+            "vocabulary": [{"term": "Talkies", "soundsLike": ["talk keys", "talk ease"]}],
+            "replacements": [{"heard": "dot pie", "write": ".py"}],
+        },
+    )
+    before = file.read_bytes()
+    assert cli.main(["import", str(file)]) == 0
+    assert "talk keys → Talkies" in capsys.readouterr().out
+    assert load_config().replacements == {} and no_service == []
+    expected = {
+        "Talkies": "Talkies",
+        "talk keys": "Talkies",
+        "talk ease": "Talkies",
+        "dot pie": ".py",
+    }
+    for _ in range(2):
+        assert cli.main(["import", str(file), "--apply"]) == 0
+        assert load_config().replacements == expected
+    assert cli.main(["import", "file", "--undo"]) == 0
+    assert load_config().replacements == {}
+    assert file.read_bytes() == before

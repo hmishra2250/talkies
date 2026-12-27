@@ -1004,3 +1004,56 @@ def test_dictations_older_than_talkies_keeps_them_are_not_brought_in(
     found = importers.preview("wispr", config, store, root)
     assert not counts(found).get("dictations")
     assert any("older than Talkies keeps them" in line for line in found["left"])
+
+
+@pytest.mark.parametrize("header", ["Term (required)", "TERM"])
+def test_hex_vocabulary_csv_keeps_terms_and_corrects_their_spellings(
+    tmp_path: Path, header: str
+) -> None:
+    data = (
+        f"\ufeff{header},Sounds like,"
+        "Long form of the term (for acronyms),Definition and context\r\n"
+        'Talkies,"talk keys, talk ease, Talkies, Tawk",,a note\r\n'
+        "Tawk,,,\r\n"
+        '"Quill, Inc.",quill ink,,ignored\r\n'
+        ",no target,,\r\n"
+        "Amélie,,,\r\n"
+    )
+    out = read_file(tmp_path, "vocabulary.csv", data)
+    assert list(out.words) == ["Talkies", "Tawk", "Quill, Inc.", "Amélie"]
+    assert out.replacements == {
+        "talk keys": "Talkies",
+        "talk ease": "Talkies",
+        "quill ink": "Quill, Inc.",
+    }
+    assert not out.snippets
+
+
+def test_a_term_without_a_sounds_like_header_is_still_a_plain_pair(tmp_path: Path) -> None:
+    out = read_file(tmp_path, "pairs.csv", "term,terminal\ntalk keys,Talkies\n")
+    assert out.replacements == {"term": "terminal", "talk keys": "Talkies"}
+
+
+def test_hexwords_extension_never_falls_back_to_plain_text(tmp_path: Path) -> None:
+    with pytest.raises(ImportProblem):
+        read_file(tmp_path, "broken.HEXWORDS", "term,whatever\n")
+
+
+@pytest.mark.parametrize("name", ["names.json", "names.HEXWORDS"])
+def test_hex_file_format_preserves_aliases_in_both_extensions(tmp_path: Path, name: str) -> None:
+    file = {
+        "format": "hex.words",
+        "version": 1,
+        "vocabulary": [{"term": "Amélie", "soundsLike": ["amelie"]}],
+    }
+    out = read_file(tmp_path, name, file)
+    assert list(out.words) == ["Amélie"]
+    assert out.replacements == {"amelie": "Amélie"}
+
+
+def test_oversize_hex_words_file_is_refused_before_reading(tmp_path: Path) -> None:
+    file = tmp_path / "large.hexwords"
+    with file.open("wb") as stream:
+        stream.truncate(8 * 1024 * 1024 + 1)
+    with pytest.raises(ImportProblem, match="over 8 MB"):
+        dictionary_file.read(file, Left())
