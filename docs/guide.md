@@ -1839,9 +1839,9 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   retention and voice memory. Adapt the participant notice to say who will see the notes
   and how you will use them. **Copy participant notice** copies it to your clipboard.
   Share it with everyone yourself and wait for permission before confirming. Cancel to
-  leave recording off. The confirmation records your decision to start, without collecting
-  responses from participants. Starts from the tray, command line and automatic rules can
-  bypass this window. Choosing automatic recording in Settings asks for confirmation when
+  leave recording off. Your confirmation starts the recording. Talkies does not collect replies
+  from attendees. The tray, quick recording prompt, command line and automatic rules can
+  start recording directly. Choosing automatic recording in Settings asks for confirmation when
   you set the rule. Use the offer setting to decide on each call.
 - **Recording.** Choose **Record a Meeting** in the menu bar or on the Meetings page, or run
   `talkies meeting`. Your microphone is the left channel and the other side the right, so the

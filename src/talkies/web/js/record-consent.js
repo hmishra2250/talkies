@@ -27,7 +27,10 @@ function meetingRecordingInfo(settings) {
 }
 
 function defaultRecordingNotice(info) {
-  return `I’d like to record this meeting to prepare a transcript and meeting notes. ${info.source.replace(/^Your microphone/, "My microphone")} ${info.retention}${info.remembers ? " With your permission, Talkies will keep local voiceprints of named speakers to recognise them in later meetings." : ""} Please agree with me who may access the result and how it will be shared. Does everyone agree to recording?`;
+  const source = info.source.replace(/^Your microphone/, "my microphone");
+  const retention = info.retention.replaceAll("you delete", "I delete");
+  const voices = info.remembers ? " May I also save local voiceprints of named speakers so Talkies can recognise them in later meetings?" : "";
+  return `May I record this meeting to prepare a transcript and notes? Talkies will capture ${source} ${retention} Let’s agree on who can access the recording and notes before I start.${voices}`;
 }
 
 function unattendedRecording(key, value) {

@@ -20,8 +20,8 @@ function textRetention(now) {
 function keepPresets(now) {
   return [
     ["everything", now.words ? "Keep audio" : "Everything", "Keep audio with each saved item. Voice memory is a separate choice."],
-    ["audio_days", now.words ? "Keep audio for" : "All text, and audio for", "Delete older audio. Leave the separate voice memory choice unchanged."],
-    ["text_only", "Only the text", "Remove new audio after successful transcription. Leave the separate voice memory choice unchanged."],
+    ["audio_days", now.words ? "Keep audio for" : "All text, and audio for", "Delete recordings older than this."],
+    ["text_only", "Only the text", "Remove new audio after successful transcription."],
   ];
 }
 

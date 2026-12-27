@@ -347,3 +347,39 @@ return { playing: S.playing, loaded: S.playerFor ?? null, text: shownItem().text
 """,
     )
     assert result == {"playing": None, "loaded": None, "text": "The [removed] are approved."}
+
+
+@pytest.mark.parametrize("refresh_fails", [False, True])
+def test_an_error_after_the_write_does_not_leave_old_words_on_screen(
+    tmp_path: Path, refresh_fails: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        REDACT
+        + f"const fails = {str(refresh_fails).lower()};"
+        + """
+openRedact(shownItem());
+typeRedact("screens");
+const field = redactSheet.querySelector('[data-redact-phrase="phrase"]');
+field.value = "screens";
+await previewRedact();
+redacting.sure = true;
+H.routes["/api/meeting/redact"] = () => {
+  H.routes["/api/transcripts/7"] = () => fails
+    ? {ok: false, error: "Connection lost"}
+    : {ok: true, item: safe};
+  return {ok: false, error: "Cleanup failed"};
+};
+await applyRedact();
+return {text: shownItem()?.text, phrase: redacting.phrase, value: field.value,
+  error: redacting.error, requests: H.sent("/api/meeting/redact").length};
+""",
+    )
+    assert result["requests"] == 1
+    assert result["phrase"] == result["value"] == ""
+    assert "Cleanup failed" in result["error"]
+    if refresh_fails:
+        assert not result["text"]
+        assert "refresh" in result["error"]
+    else:
+        assert result["text"] == "The [removed] are approved."

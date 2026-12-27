@@ -28,7 +28,7 @@ function openRedact(item) {
   redacting = { id: item.id, phrase: "", preview: null, busy: "", error: "", sure: false, request: 0, done: null, before: document.activeElement };
   redactSheet.innerHTML = `<div class="sh-top"><h2 id="redact-t">Remove sensitive words</h2><button type="button" class="icon-btn" data-redact="close" aria-label="Close">${svg("x")}</button></div>
     <div class="rd-body"><p class="note">Choose the exact words to replace everywhere in this meeting’s transcript. Capital letters must match. Preview the changes before removing anything.</p>
-      <label class="sh-name rd-field"><span>Words to remove</span><input class="field" data-redact-phrase="phrase" maxlength="2000" autocomplete="off" spellcheck="false"></label>
+      <label class="sh-name rd-field"><span>Words to remove</span><input class="field" data-redact-phrase="phrase" maxlength="1000" autocomplete="off" spellcheck="false"></label>
       <div class="acts"><button type="button" class="btn" data-redact="preview">Preview changes</button></div>
       <div data-part="redact-preview"></div></div>
     <div class="sh-foot" data-part="redact-foot"></div>`;
@@ -172,15 +172,21 @@ async function applyRedact() {
     x.error = error.body ? error.message : `${error.message}. The result is uncertain. Check the meeting and preview again before taking further action.`;
     x.preview = null;
     x.sure = false;
-    if (!error.body) {
-      // The request might have completed before its response was lost. Re-read without
-      // repeating it, and remove cached copies that could otherwise restore old words.
-      try {
-        const { item } = await getJson(`/api/transcripts/${x.id}`, { within: 8000 });
-        forgetRedactedView(item);
-      } catch {
-        x.error += " The meeting could not be refreshed. Reopen Talkies before using its cached text.";
-      }
+    x.phrase = "";
+    redactSheet.querySelector('[data-redact-phrase="phrase"]').value = "";
+    // A cleanup failure can return a structured error after the transcript was
+    // changed. Re-read once without sending a second destructive request.
+    try {
+      const { item } = await getJson(`/api/transcripts/${x.id}`, { within: 8000 });
+      if (item?.id !== x.id) throw new Error("Meeting unavailable");
+      const previous = shownItem();
+      if (previous?.id !== x.id || previous.text !== item.text ||
+          previous.metadata?.redacted !== item.metadata?.redacted) forgetRedactedView(item);
+    } catch {
+      // If we cannot verify the result, do not leave playable audio or old text
+      // behind the dialog. A fresh load restores the actual saved version.
+      forgetRedactedView({ id: x.id, mode: "meeting", status: "saved", text: "", metadata: {} });
+      x.error += " The meeting could not be refreshed. Reopen it to check the result.";
     }
   }
   x.busy = "";

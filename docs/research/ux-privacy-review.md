@@ -53,6 +53,22 @@ PR #17 merged while this follow-up was underway. These changes address the prior
 | Redact a phrase | A saved meeting previews all exact, case-sensitive replacements. Confirmation removes the linked recording and Markdown file in full, plus timed text, generated and manual notes, chat, speaker samples from this meeting and linked to-dos. The remaining text can be searched again. | Reject outdated previews. Check local search, Undo and the next startup. Review shared files, failed cleanup and published pages. Separate spellings, exports, backups, original imports and provider copies require separate action. |
 | Reconcile interrupted History changes | After a lost response, the window checks the affected item's status. It stops on an unknown result and keeps Undo for confirmed reversible changes. | Lose the response after a write, then lose the status check. A missing row cannot prove that every file and chat session was removed. Never repeat permanent deletion automatically. |
 
+### Sound check experiment
+
+On Linux we ran the sound check through two isolated PulseAudio virtual devices and ffmpeg.
+Each case started with silent inputs. We sent a generated tone through one device at a
+time and checked both meters. No physical microphones, speakers or actual calls were involved.
+
+| Input receiving a tone | Microphone peak | Call peak | Seconds to close both capture streams after Stop |
+| --- | ---: | ---: | ---: |
+| Neither | 0 | 0 | 0.124 |
+| Microphone only | 0.970 | 0 | 0.128 |
+| Call only | 0 | 0.906 | 0.131 |
+
+All three cases matched the expected channel. No WAV files appeared. These are readings
+from a single run with synthetic inputs. They establish channel separation in this setup.
+Real hardware, Bluetooth routing, macOS permissions and conferencing apps still need a live test.
+
 ### Remaining usability and privacy work
 
 - Test the complete flow with assistive technology and real permission dialogs on both platforms, including headphones and a silent remote track.

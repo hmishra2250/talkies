@@ -2831,7 +2831,8 @@ html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 1
 
 /* Sensitive transcript removal keeps its preview separate from the irreversible action. */
 .redact .rd-body { overflow: auto; padding: 16px 24px 20px; }
-.redact .rd-field { display: grid; gap: 6px; }
+.redact .rd-field { display: grid; gap: 6px; margin: 12px 0; }
+.redact .rd-field .field { width: 100%; min-width: 0; height: 36px; }
 .redact .rd-text { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--hair); border-radius: 8px; font-size: 13px; line-height: 1.5; }
 .redact ul { padding-left: 20px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .redact .sh-to { align-items: flex-start; }

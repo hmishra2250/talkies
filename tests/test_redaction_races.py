@@ -79,3 +79,17 @@ return H.sent("/api/transcripts/7").find(one => one.method === "PATCH").body;
 """,
     )
     assert result == {"text": "written text", "shown": "original"}
+
+
+def test_old_notes_cannot_autosave_over_a_redaction_even_if_the_field_was_empty(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    key = saved(instance, tmp_path, mode="meeting", seconds=1, metadata={"redacted": "new"})
+    draft = {"command": "write_my_notes", "id": key, "text": "Old secret"}
+    for previous in ({"was": ""}, {"redacted": "older"}, {}):
+        refused = instance.handle({**draft, **previous})
+        assert not refused["ok"] and "removed" in refused["error"]
+    assert "Old secret" not in instance.store.get(key)["metadata_json"]
+    accepted = instance.handle({**draft, "redacted": "new", "text": "New notes"})
+    assert accepted["ok"] and "New notes" in instance.store.get(key)["metadata_json"]
