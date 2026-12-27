@@ -121,10 +121,11 @@ class EditRefused(InjectionError):
 class UndoByHand(InjectionError):
     """Which key is Z isn't known, so nothing was pressed: the user can still undo."""
 
-    def __init__(self, shortcut: str) -> None:
+    def __init__(self, shortcut: str, why: str = "") -> None:
         self.shortcut = shortcut
         super().__init__(
-            "Nothing was undone: Talkies couldn’t tell which key is Z in this keyboard layout. "
+            why
+            or "Nothing was undone: Talkies couldn’t tell which key is Z in this keyboard layout. "
             f"Press {shortcut} yourself."
         )
 
@@ -782,8 +783,13 @@ def _wayland_press(combo: str) -> None:
             raise UndoByHand("Ctrl+Z") from exc
         if exc.kind == "refused":
             raise PasteNotAllowed(
-                f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
-                "to be asked again."
+                f"{exc}. The text is on the clipboard: paste it with Ctrl+V. To be asked again, "
+                "run talkies restart in a terminal."
+            ) from exc
+        if exc.kind == "no_portal":
+            raise PasteNotAllowed(
+                f"{exc}. The text is on the clipboard: paste it with Ctrl+V, or Ctrl+Shift+V in "
+                "a terminal."
             ) from exc
         raise InjectionError(f"Could not press {combo}: {exc}") from exc
 
@@ -1760,8 +1766,16 @@ class TextInjector:
                 raise UndoByHand("⌘Z")
             return
         if wayland.is_wayland():
-            if _wayland_terminal(wayland.active_target()):
+            target = wayland.active_target()
+            if _wayland_terminal(target):
                 raise InjectionError("Undo is not available in a terminal")
+            if target is None and wayland.unnamed_terminal_runs():
+                # In one of those it would suspend the program that got the words.
+                raise UndoByHand(
+                    "Ctrl+Z",
+                    "Nothing was undone: this may be a terminal, where Ctrl+Z suspends the "
+                    "program. In any other app, press Ctrl+Z yourself.",
+                )
             _wayland_press("ctrl+z")
             return
         if not shutil.which("xdotool"):
@@ -1820,6 +1834,9 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
             terminal = _wayland_terminal(current)
+            # No app named: it may be a terminal that can't be. Browsers and Electron's apps,
+            # which aren't named either, paste with its keys too.
+            shifted = current is None and wayland.unnamed_terminal_runs()
             self.wait_for_keys()  # pressed again meanwhile
             into = self.capture_place(current) if submit and not moved else None
             if same_target:
@@ -1841,7 +1858,11 @@ class TextInjector:
                     raise InjectionError(f"Could not update the clipboard: {exc}") from exc
                 placed = part
 
-            arrived = self._arrival(current, text, into) if submit and not moved else None
+            arrived = None
+            if submit and not moved:  # Return only once an app has asked for the text
+                arrived = self._arrival(
+                    current, text, into, lambda seconds: not wayland.unasked(seconds)
+                )
 
             def press() -> None:
                 nonlocal sent
@@ -1857,7 +1878,7 @@ class TextInjector:
                 if only_in is not None and _left_the_field():
                     raise NotWhereStarted(place.MOVED)
                 sent = True
-                _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
+                _wayland_press("ctrl+shift+v" if terminal or shifted else "ctrl+v")
                 self._went_there(only_in)
 
             try:
@@ -1878,6 +1899,7 @@ class TextInjector:
                         moved = True
                         current = wayland.active_target()
                         terminal = _wayland_terminal(current)
+                        shifted = current is None and wayland.unnamed_terminal_runs()
                 else:
                     raise InjectionError(FOCUS_CHANGED)
             except NotWhereStarted:
@@ -1898,6 +1920,16 @@ class TextInjector:
                     current, field=only_in or into, strict=only_in is not None, arrived=arrived
                 )
         finally:
+
+            def leave() -> bool:
+                """The text stays for the user to paste: from now on a copy like any other."""
+
+                if not _holds_only(_wayland_saved(), placed) or wayland.last_owned() is False:
+                    return False
+                with contextlib.suppress(wayland.HelperError):
+                    wayland.clipboard_set(text)
+                return True
+
             if restore:
 
                 def put_back() -> None:
@@ -1910,24 +1942,24 @@ class TextInjector:
                     else:
                         LOG.info(COPY_KEPT)
 
-                self._put_back(put_back, sent=sent)
+                self._put_back(put_back, sent=sent, unasked=wayland.unasked, leave=leave)
             elif temporary:
-                # The text stays for the user to paste: from now on a copy like any other.
-                left = _wayland_saved()
-                if _holds_only(left, placed) and wayland.last_owned() is not False:
-                    with contextlib.suppress(wayland.HelperError):
-                        wayland.clipboard_set(placed)
+                leave()
         return pressed
 
     def _copy_selection_wayland(self, unmoved: Callable[[], None]) -> str | None:
         target = wayland.active_target()
         shortcut = "ctrl+shift+c" if _wayland_terminal(target) else "ctrl+c"
+        if target is None and wayland.unnamed_terminal_runs():
+            # Copies in browsers, editors and GTK's and Qt's apps too, and doesn't interrupt the
+            # program when it is one of those terminals after all.
+            shortcut = "ctrl+insert"
         previous = _wayland_saved()
         if previous == wayland.UNREADABLE:
             return None  # it couldn't be put back: not touched
         marker = f"talkies-selection-{time.monotonic_ns()}"
         try:
-            wayland.clipboard_set(marker)
+            wayland.clipboard_set(marker, probe=True)
         except wayland.HelperError:
             return None
         # What is put back is only ever put back over the marker, or over the text the copy

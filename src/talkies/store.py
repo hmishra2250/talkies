@@ -3010,8 +3010,30 @@ def write_sidecar(
         kept["note_times"] = note_times
     if dictation_mode:
         kept["dictation_mode"] = dictation_mode
-    temporary.write_text(json.dumps(kept), encoding="utf-8")
-    temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
+    try:
+        temporary.write_text(json.dumps(kept), encoding="utf-8")
+        temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
+    except OSError:
+        with contextlib.suppress(OSError):  # nobody would look for these notes, or delete them
+            temporary.unlink()
+        raise
+
+
+def sidecar_made_private(audio: Path) -> None:
+    """For when there is no room to write it anew: said in the one that is there, as long as it
+    was. Where not even that goes it is taken away, notes and all: without one, the recording is
+    recovered as private."""
+
+    path = recording_sidecar(audio)
+    try:
+        with path.open("r+b") as kept:
+            if kept.read().startswith(b'{"private": false,'):
+                kept.seek(0)
+                kept.write(b'{"private": true ,')
+                kept.flush()
+                os.fsync(kept.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
 
 
 def read_sidecar(audio: Path) -> dict[str, Any] | None:

@@ -60,6 +60,7 @@ KEYSYMS = {
     "alt": 0xFFE9,
     "super": 0xFFEB,
     "return": 0xFF0D,
+    "insert": 0xFF63,
     "a": 0x61,
     "c": 0x63,
     "v": 0x76,
@@ -84,6 +85,10 @@ class Refused(PortalError):
 
 class Unreadable(PortalError):
     """The clipboard holds something, and none of it could be read: it must not be replaced."""
+
+
+class NoPortal(PortalError):
+    """This desktop has no RemoteDesktop portal (Sway, Hyprland): nothing can be pressed."""
 
 
 class NoKey(PortalError):
@@ -311,6 +316,10 @@ class Portal:
         self.owner: str | None = None  # the portal's bus name when the session started
         self.owned_types: list[str] = []  # what the clipboard holds now, as the portal said
         self.own = False
+        self.asked = 0  # one more each time an app asks for what is offered here
+        self.asked_at_offer = 0  # that count as the last text was offered
+        # And as the last paste key was pressed. None when an app had asked before it already.
+        self.asked_at_paste: int | None = None
         self.xkb: XkbLayouts | None = None  # loaded at the first letter pressed
         self.bus.signal_subscribe(
             PORTAL, REQUEST, "Response", None, None, 0, self._on_response, None
@@ -350,6 +359,7 @@ class Portal:
         session, kind, serial = params.unpack()
         if session != self.session:
             return
+        self.asked += 1
         data = self.offer.get(kind)
         generation = self.generation
         threading.Thread(
@@ -495,7 +505,9 @@ class Portal:
                 break
             except Refused:
                 raise
-            except PortalError:
+            except PortalError as exc:
+                if "DBus.Error.UnknownMethod" in str(exc):
+                    raise NoPortal("This desktop doesn't let apps paste") from exc
                 if attempt:
                     raise
                 time.sleep(1)  # GNOME's half of the portal may still be starting
@@ -634,6 +646,11 @@ class Portal:
             presses.append((keysym, "Keysym") if code is None else (code, "Keycode"))
 
         def press() -> None:
+            if key_names(combo)[-1] == "v":
+                # GNOME asks once itself, at once. A program that does too (a virtual machine's
+                # shared clipboard) may paste what it has, and ask for nothing more.
+                early = self.asked - self.asked_at_offer > 1
+                self.asked_at_paste = None if early or not self.own else self.asked
             pressed: list[tuple[int, str]] = []
             try:
                 for key, how in presses:
@@ -646,6 +663,15 @@ class Portal:
 
         self._again(press)
 
+    def paste_asked(self) -> bool | None:
+        """Whether an app has asked for the text since the last paste key: one that pastes
+        does. None where that can't be told: the text wasn't offered here, or something else read
+        it before the key. Once something else is copied, nobody asks here any more."""
+
+        if not (self.session and self.clipboard) or self.asked_at_paste is None:
+            return None
+        return self.asked > self.asked_at_paste
+
     def set_clipboard(self, offer: dict[str, bytes]) -> None:
         def offer_it() -> None:
             if not self.clipboard:
@@ -653,6 +679,7 @@ class Portal:
             self.offer = dict(offer)
             self.generation += 1
             self.served.clear()
+            self.asked_at_offer = self.asked
             self._call(
                 CLIPBOARD,
                 "SetSelection",
@@ -851,6 +878,8 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
         if op == "keys":
             portal.keys(str(request["combo"]))
             return {"ok": True}
+        if op == "asked":
+            return {"ok": True, "asked": portal.paste_asked()}
         if op == "set_clipboard":
             if "expect" in request:
                 # Only over what the caller saw there: read again right before writing.
@@ -906,6 +935,8 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
             return {"ok": True}
     except Refused as exc:
         return {"ok": False, "error": str(exc), "kind": "refused"}
+    except NoPortal as exc:
+        return {"ok": False, "error": str(exc), "kind": "no_portal"}
     except NoKey as exc:
         return {"ok": False, "error": str(exc), "kind": "no_key"}
     except Unreadable as exc:
@@ -915,10 +946,34 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
     return {"ok": False, "error": f"Unknown request: {op}", "kind": "failed"}
 
 
+def has_remote_desktop() -> bool:
+    """Whether this desktop has the portal that pastes; True when that can't be told."""
+
+    from gi.repository import Gio, GLib
+
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            PORTAL,
+            PORTAL_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", (REMOTE_DESKTOP, "version")),
+            None,
+            Gio.DBusCallFlags.NONE,
+            CALL_TIMEOUT_MS,
+            None,
+        )
+    except GLib.Error as exc:
+        missing = ("InvalidArgs", "UnknownInterface", "UnknownMethod", "ServiceUnknown")
+        return not any(f"DBus.Error.{name}" in exc.message for name in missing)
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--token-file")
     parser.add_argument("--check", action="store_true", help="exit 0 when gi and Gio load")
+    parser.add_argument("--portal", action="store_true", help="exit 0 when the desktop can paste")
     args = parser.parse_args(argv)
     try:
         import gi
@@ -929,6 +984,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     if args.check:
         return 0
+    if args.portal:
+        return 0 if has_remote_desktop() else 4
     try:
         portal: Portal | None = Portal(args.token_file)
     except GLib.Error:

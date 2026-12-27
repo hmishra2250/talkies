@@ -461,6 +461,7 @@ function recoveryTitle(item) {
     empty_capture: "No audio captured",
     no_output: "No text returned",
     capture_error: "Recording interrupted",
+    folder_gone: "Its folder went away while recording",
     interrupted: "Interrupted before it was written",
   })[item.metadata?.recovery?.reason] || "Not written";
 }
@@ -484,6 +485,8 @@ function recoveryGuidance(item) {
       silent: "The recording is silent. Listen to confirm, and check the selected microphone for future recordings.",
       unknown: "The model returned no text. Listen to what was recorded before you try again.",
     })[recovery.signal] || "The model returned no text. Listen to what was recorded before you try again.";
+  } else if (recovery.reason === "folder_gone") {
+    message = "What was said until then is on the disk that was taken out. Connect it, then try again.";
   } else if (recovery.reason === "capture_error") {
     message = "The recording stopped unexpectedly. Any saved audio may end before you finished speaking.";
   }

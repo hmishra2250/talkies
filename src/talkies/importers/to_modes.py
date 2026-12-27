@@ -143,7 +143,7 @@ def updater(config: Any) -> Callable[..., Any]:
 
     def update(name: str, fields: dict[str, Any] | None, *, adding: bool = False) -> None:
         tables, _mode = modes.changed(config.modes, name, fields, adding=adding)
-        save_modes(tables)
+        save_modes(tables, was=config.modes)
         config.modes = tables
 
     return update

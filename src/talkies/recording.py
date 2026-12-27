@@ -14,6 +14,7 @@ from . import live_speakers
 from .live import LiveTranscript, LiveWords
 from .modes import Chosen
 from .pauses import Pauses
+from .platform import tilde
 from .questions import Question
 from .shortfall import CaptureClock, Growth
 
@@ -22,7 +23,20 @@ from .shortfall import CaptureClock, Growth
 SILENCE_CHECK_SECONDS = 2.5
 MIC_SILENT = "Microphone is silent"
 DISK_FULL = "Disk full"
+FOLDER_GONE = "Folder gone"  # the recordings', on a disk that was pulled out
 MIC_STOPPED = "Mic stopped"  # it ended by itself: a headset that dropped
+
+
+def folder_gone(path: Path) -> tuple[str, str] | None:
+    """What to say, as a title and a text, when the folder a recording is written to isn't there
+    any more, as on a disk that was pulled out: neither the microphone nor the call is at fault."""
+
+    if path.parent.is_dir():
+        return None
+    return "The recording’s folder is gone", (
+        f"Nothing more is recorded: {tilde(path.parent)} isn’t there. Connect its disk, then "
+        "transcribe what was said until then in History."
+    )
 
 
 @dataclass(slots=True, eq=False)  # one is itself, never another with the same fields

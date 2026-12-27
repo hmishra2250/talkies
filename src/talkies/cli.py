@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import shlex
 import shutil
 import socket
 import sqlite3
@@ -171,6 +172,9 @@ CHROMIUM_BROWSERS = (
 )
 
 
+SNAPS = Path("/snap")
+
+
 def _launch(command: list[str]) -> bool:
     try:
         subprocess.Popen(
@@ -205,6 +209,18 @@ def _window_log() -> Path | None:
         return runtime_dir() / "window.log"
     except OSError:
         return None
+
+
+def _snap_folder(browser: str) -> Path | None:
+    """Where a browser that is a snap, as Ubuntu's Firefox is, can read the launch page: of
+    /run/user it is let into its own folder only. ``browser``: its desktop file's name, which
+    starts with the snap's (firefox_firefox.desktop). None for any other browser."""
+
+    name, underscore, _app = browser.partition("_")
+    root = os.environ.get("XDG_RUNTIME_DIR")
+    if not (name and underscore and root and (SNAPS / name).is_dir()):
+        return None
+    return Path(root) / f"snap.{name}"
 
 
 # Run detached, so it outlives `talkies dashboard`: the browser may take a while to start.
@@ -247,15 +263,15 @@ def open_dashboard(url: str, page: str | None = None) -> bool:
     # On Linux every launcher below takes the address as an argument, which another account
     # can read in /proc: the browser opens an owner-only page that carries the key instead.
     token = read_dashboard_token()
+    default = _default_browser()
     if token:
         try:
-            page = write_launch_page(url, token)
+            page = write_launch_page(url, token, _snap_folder(default))
         except OSError:
             logging.getLogger(__name__).warning("Could not write the dashboard's launch page")
         else:
             url = page.as_uri()
             _remove_later(page)
-    default = _default_browser()
     if any(name in default for name in ("chrom", "brave", "edge")):
         for name in CHROMIUM_BROWSERS:
             executable = shutil.which(name)
@@ -474,6 +490,27 @@ def doctor(report: Path | None = None) -> int:
     return code
 
 
+# The Ubuntu and Debian package of each program looked for below.
+LINUX_PACKAGES = {
+    "ffmpeg": "ffmpeg",
+    "pactl": "pulseaudio-utils",
+    "notify-send": "libnotify-bin",
+    "xclip": "xclip",
+    "xdotool": "xdotool",
+    "xprop": "x11-utils",
+    "xinput": "xinput",
+    "xmodmap": "x11-xserver-utils",
+}
+
+
+def _say_what_to_install(checks: dict[str, bool]) -> None:
+    missing = [
+        LINUX_PACKAGES[name] for name, ok in checks.items() if not ok and name in LINUX_PACKAGES
+    ]
+    if missing:
+        print(f"Missing: sudo apt install {' '.join(missing)}, then talkies restart")
+
+
 def _checks() -> int:
     config = load_config()
     if IS_MACOS:
@@ -492,6 +529,7 @@ def _checks() -> int:
         checks.update(more)
         for line in advice:
             print(line)
+        _say_what_to_install(checks)
         return _doctor_report(config, checks)
     print(
         "Session: X11 (hold key with xinput, paste with xclip and xdotool)"
@@ -510,6 +548,7 @@ def _checks() -> int:
         "X11 session": os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
         and bool(os.environ.get("DISPLAY")),
     }
+    _say_what_to_install(checks)
     return _doctor_report(config, checks)
 
 
@@ -812,7 +851,16 @@ def _download_model(model: str) -> int:
         )
         if diarize.runtime_installed():
             wanted.append("voices")
-        return max(_download_model(name) for name in wanted)
+        speech, *others = wanted
+        if code := _download_model(speech):
+            return code
+        for name in others:  # the installers ask only whether there is a model to dictate with
+            if _fetch_model(name):
+                print(
+                    f"Dictation works without it. To try again: talkies download-model {name}",
+                    file=sys.stderr,
+                )
+        return 0
     if model == "voices":
         try:
             paths = diarize.model_files(offline=True)
@@ -1166,7 +1214,7 @@ def import_wispr(args: argparse.Namespace) -> int:
     if args.dry_run:
         print(f"initial_prompt = {json.dumps(prompt, ensure_ascii=False)}")
     else:
-        save_replacements(replacements)
+        save_replacements(replacements, was=config.replacements)
         if write_prompt:
             save_initial_prompt(prompt)
         print("Saved. Run `talkies restart` to apply.")
@@ -1884,6 +1932,16 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             service_path, command = install(args.hotkey)
         except NotNow as exc:
             print(f"talkies: {exc}", file=sys.stderr)
+            return 1
+        except subprocess.CalledProcessError as exc:
+            why = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+            print(f"talkies: {shlex.join(map(str, exc.cmd))} failed: {why}", file=sys.stderr)
+            if "Failed to connect to" in why:  # no user session: su, sudo -u, a container
+                print(
+                    "Talkies runs in your own login. Open a terminal on your desktop, and run "
+                    "this again there, without su or sudo.",
+                    file=sys.stderr,
+                )
             return 1
         if IS_MACOS:
             print(f"Installed Talkies.app: {service_path}")

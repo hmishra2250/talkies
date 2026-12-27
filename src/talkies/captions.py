@@ -43,7 +43,8 @@ def translator(local: writeup.LocalModel, target: str, timeout: float) -> Callab
 
 
 class Captions:
-    """Translate a recent window and retract final lines superseded by speaker revisions."""
+    """Translate a recent window, and keep the final lines before it true: one whose words were
+    changed is taken back, one with another name or time is revised with its translation."""
 
     def __init__(self, translate: Callable[[str], str], *, lines: int = 6):
         self.translate, self.lines = translate, lines
@@ -69,9 +70,12 @@ class Captions:
                 if not text:
                     continue
                 stamp, end = (self._time(row.get(key)) for key in ("start", "end"))
-                side = str(row.get("speaker") or "")
+                said_by = str(row.get("speaker") or "")
+                # Heard on the microphone alone, a line is "you" or "them" once voices are told
+                # apart: the same line as before.
+                side = "mic" if row.get("heard") == "mic" else said_by
                 voice = str(row.get("voice") or "")
-                speaker = speaker_label(row, voices) or side or "Speaker"
+                speaker = speaker_label(row, voices) or said_by or "Speaker"
                 at = (stamp, side)
                 occurrence = occurrences.get(at, 0)
                 occurrences[at] = occurrence + 1
@@ -116,10 +120,17 @@ class Captions:
         next_finals = {}
         for anchor, old in previous.items():
             row = finals.get(anchor)
-            if row is None or (anchor not in visible and row["signature"] != old["signature"]):
+            if row is None or (anchor not in visible and row["source"] != old["source"]):
                 events.append({"event": "remove", "id": old["id"]})
-            else:
+            elif anchor in visible or row["signature"] == old["signature"]:
                 next_finals[anchor] = old
+            else:
+                # The same words with another name or time: a second person was heard, say, and
+                # "Them" is "Speaker 1" now. Its translation stays, without asking the model.
+                entry = self._entry(row, old["id"], old["translation"], old["revision"] + 1)
+                if (row["speaker"], row["at"]) != (old["speaker"], old["at"]):
+                    events.append(self._event(entry))
+                next_finals[anchor] = entry
         events.extend(
             {"event": "remove", "id": key}
             for key in self.seen
@@ -146,23 +157,8 @@ class Captions:
                     if old and old["source"] == row["source"]
                     else self.translate(row["source"])
                 )
-                event = {
-                    "event": "caption",
-                    "id": key,
-                    "revision": old["revision"] + 1 if old else 1,
-                    "at": row["at"],
-                    "speaker": row["speaker"],
-                    "source": row["source"],
-                    "translation": translated,
-                    "provisional": row["provisional"],
-                }
-                entry = {
-                    **event,
-                    "signature": row["signature"],
-                    "side": row["side"],
-                    "end": row["end"],
-                }
-                events.append(event)
+                entry = self._entry(row, key, translated, old["revision"] + 1 if old else 1)
+                events.append(self._event(entry))
             next_seen[key] = entry
             if not row["provisional"]:
                 next_finals[anchor] = entry
@@ -170,6 +166,15 @@ class Captions:
         self._next_id = max(self._next_id, len(snapshot.get("segments") or []))
         self._started = True
         return events
+
+    @staticmethod
+    def _entry(row: dict[str, Any], key: str, translation: str, revision: int) -> dict[str, Any]:
+        return {**row, "id": key, "revision": revision, "translation": translation}
+
+    @staticmethod
+    def _event(entry: dict[str, Any]) -> dict[str, Any]:
+        shown = ("id", "revision", "at", "speaker", "source", "translation", "provisional")
+        return {"event": "caption", **{key: entry[key] for key in shown}}
 
     @staticmethod
     def _time(value: object) -> float:
@@ -223,6 +228,9 @@ def run(args: Any, *, ask: Callable[[dict], dict], config: Any) -> int:
                     display({"event": "end", "session": session}, target, json_lines=True)
                 return 0
             for event in captions.update(snapshot):
+                earlier = event["event"] == "caption" and event["id"] not in captions.seen
+                if earlier and not args.json:
+                    continue  # it has another name: printed once is enough to read along
                 display(
                     {**event, "session": session, "language": target}, target, json_lines=args.json
                 )

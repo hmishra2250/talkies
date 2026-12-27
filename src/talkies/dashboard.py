@@ -239,16 +239,17 @@ def health_proof(token: str, nonce: str, port: int) -> str:
 LAUNCH_PAGE_PREFIX = "dashboard-open-"
 
 
-def write_launch_page(url: str, token: str) -> Path:
+def write_launch_page(url: str, token: str, folder: Path | None = None) -> Path:
     """A page, readable by its owner alone, that sends a browser on to ``url`` with the key in
     the fragment (``#t=``). A browser started with the key in its address has it on its command
     line, which another account can read (``ps``, /proc/<pid>/cmdline); this page's path is all
-    the command line carries. The pages of earlier launches are removed first."""
+    the command line carries. The pages of earlier launches are removed first. ``folder``: where
+    the browser can read it, when that isn't Talkies' own."""
 
     from .config import ensure_user_dirs, runtime_dir
 
     ensure_user_dirs()
-    folder = runtime_dir()
+    folder = folder or runtime_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     for old in folder.glob(f"{LAUNCH_PAGE_PREFIX}*.html"):
         old.unlink(missing_ok=True)

@@ -488,15 +488,15 @@ def _add_settings(new: dict[str, dict[str, str]], config: Any) -> None:
 
     if words := new.get("words", {}) | new.get("replacements", {}):
         values = words | config.replacements
-        save_replacements(values)
+        save_replacements(values, was=config.replacements)
         config.replacements = values
     if new.get("snippets"):
         values = new["snippets"] | config.snippets
-        save_snippets(values)
+        save_snippets(values, was=config.snippets)
         config.snippets = values
     if new.get("styles"):
         values = config.styles | new["styles"]
-        save_styles(values)
+        save_styles(values, was=config.styles)
         config.styles = values
 
 
@@ -625,20 +625,21 @@ def _remove_settings(
 
     if words := _added(entry, "words") | _added(entry, "replacements"):
         values = without(config.replacements, words)
-        save_replacements(values)
+        save_replacements(values, was=config.replacements)
         config.replacements = values
     if snippets := _added(entry, "snippets"):
         values = without(config.snippets, snippets)
-        save_snippets(values)
+        save_snippets(values, was=config.snippets)
         config.snippets = values
     if styles := _added(entry, "styles"):
         values = without(config.styles, styles)
-        save_styles(values)
+        save_styles(values, was=config.styles)
         config.styles = values
     if transforms := _added(entry, "transforms"):
         # Prompts came over as these before there were modes. One with a shortcut is in use.
         values = without(config.named_transforms, transforms, config.transform_keys)
-        save_named_transforms(values, config.transform_keys)
+        keys = config.transform_keys
+        save_named_transforms(values, keys, was=(config.named_transforms, keys))
         config.named_transforms = values
     default = config.behavior.default_mode.casefold()
     for mode in _added_modes(entry).values():

@@ -235,6 +235,53 @@ def test_talkies_dashboard_live_panel_asks_the_menu_bar_app_on_a_mac(monkeypatch
     assert sent == [{"command": "live_panel"}]
 
 
+def test_a_helper_models_failed_download_is_not_the_speech_models(monkeypatch, tmp_path, capsys):
+    """The installers said there was no speech model, while dictation worked."""
+
+    from talkies import cli, diarize, parakeet, speech_model, transcriber
+    from talkies.config import Config
+
+    gone = "small.en"
+
+    def fetch(name, **_):
+        if name == gone:
+            raise OSError("no network")
+        return tmp_path / name
+
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: False)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    monkeypatch.setattr(diarize, "runtime_installed", lambda: False)
+    monkeypatch.setattr(speech_model, "local_path", lambda name: None)
+    monkeypatch.setattr(speech_model, "fetch", fetch)
+    monkeypatch.setattr(cli, "load_config", lambda: Config())
+    assert cli.main(["download-model", "auto"]) == 0
+    said = capsys.readouterr().err
+    assert "no network" in said and "talkies download-model small.en" in said
+    gone = "parakeet-tdt-0.6b-v3"
+    assert cli.main(["download-model", "auto"]) == 1
+    assert "Dictation works" not in capsys.readouterr().err
+
+
+def test_install_without_a_login_of_ones_own_says_so(monkeypatch, capsys) -> None:
+    """Through su or sudo -u, systemd has no session for them: it was a traceback."""
+
+    said = "Failed to connect to bus: No medium found"
+
+    def install(_hotkey):
+        raise subprocess.CalledProcessError(1, ["systemctl", "--user", "daemon-reload"], "", said)
+
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "install", install)
+    assert cli.main(["install"]) == 1
+    told = capsys.readouterr().err
+    assert "systemctl --user daemon-reload failed: Failed to connect to bus" in told
+    assert "without su or sudo" in told
+    said = "Unit talkies.service not found."
+    assert cli.main(["install"]) == 1
+    told = capsys.readouterr().err
+    assert "not found" in told and "without su or sudo" not in told
+
+
 def test_download_model_auto_fetches_the_default_and_its_stand_in(monkeypatch, tmp_path) -> None:
     from talkies import cli, diarize, parakeet, speech_model, transcriber
     from talkies.config import Config, TranscriptionConfig
@@ -359,6 +406,7 @@ def test_a_browser_on_linux_gets_the_key_from_an_owner_only_page_not_its_command
     from talkies import config
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(cli, "SNAPS", tmp_path / "snap")
     config.write_dashboard_token("k" * 43)
     launched: list[list[str]] = []
     monkeypatch.setattr(cli.gnome_window, "show", lambda url, page=None, log=None: False)
@@ -389,6 +437,15 @@ def test_a_browser_on_linux_gets_the_key_from_an_owner_only_page_not_its_command
     assert cli.open_dashboard(URL)
     assert ran[0][0] == "xdg-open" and "k" * 43 not in " ".join(ran[0])
     assert _launch_page(ran[0][1]).exists() and not page.exists()
+
+    # Ubuntu's Firefox is a snap: of /run/user it may read its own folder only (snapd's rules).
+    (tmp_path / "snap/firefox").mkdir(parents=True)
+    monkeypatch.setattr(cli, "_default_browser", lambda: "firefox_firefox.desktop")
+    assert cli.open_dashboard(URL)
+    page = _launch_page(ran[1][1])
+    assert page.parent == tmp_path / "run/snap.firefox"
+    assert stat.S_IMODE(page.stat().st_mode) == 0o600
+    assert stat.S_IMODE(page.parent.stat().st_mode) == 0o700
 
 
 def test_a_launch_page_is_removed_once_the_browser_has_had_time_to_load_it(

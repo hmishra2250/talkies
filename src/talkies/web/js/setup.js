@@ -339,7 +339,7 @@ function viewAccess() {
     const rows = access.map((item) => {
       if (item.key === "keyboards") {
         if (item.state === "allowed") return row("Hearing the talk key", "Talkies reads your keyboards through the input group", allowed);
-        if (item.log_in_again) return row("Hearing the talk key", "You’re in the input group now. Log out and back in, and Talkies can hear the key.", '<span class="v">Log in again</span>', true);
+        if (item.log_in_again) return row("Hearing the talk key", "You’re in the input group now. Log out and back in, and Talkies can hear the key. If you have, and this is still here, restart the computer.", '<span class="v">Log in again</span>', true);
         return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
@@ -587,7 +587,7 @@ function tryFailure(trial) {
   const microphone = { step: "microphone", link: "Test the microphone" };
   if (!trial.phase && !trial.item && keyIsDeaf()) {
     if (S.setup.talk_key?.on === false) return { what: "The talk key is turned off.", how: `Turn it on under Keys in ${pageLabel("settings")}.`, waits: true };
-    return { what: "Talkies can’t hear your keys yet.", how: lacks ? "It has to be allowed first." : mac() ? "Everything is allowed, so it only has to start again." : "Run talkies restart in a terminal.", waits: true, ...(lacks ? permissions : { restart: mac() }) };
+    return { what: "Talkies can’t hear your keys yet.", how: lacks ? (mac() ? "It has to be allowed first." : "It has to be allowed first. Until then, press Ctrl + Super + Space, read the line, and press it again.") : mac() ? "Everything is allowed, so it only has to start again." : "Run talkies restart in a terminal.", waits: true, ...(lacks ? permissions : { restart: mac() }) };
   }
   switch (trial.phase) {
     case "key":

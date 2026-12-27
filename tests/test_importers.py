@@ -687,11 +687,14 @@ def test_the_users_own_entries_win_and_changed_ones_stay(
     ]["words"]
     assert "Ilse Brandt" not in config.replacements
 
+    # Saved by a command in the terminal, which the settings in use don't know of yet.
+    move.save_replacements({**config.replacements, "talkie": "Talkies"}, was=config.replacements)
     out = importers.undo("superwhisper", config, store)
     assert out["kept"] == 2 and out["removed"]["settings"] == 3
     assert load_config().replacements == {
         "OMW": "oh my word",
         "kestrel works": "Kestrel Works Ltd",
+        "talkie": "Talkies",
     }
     assert list(load_config().modes) == ["Haiku"]
 
@@ -718,7 +721,7 @@ def test_an_import_that_fails_can_be_run_again_or_undone(
     config = load_config()
     kinds = ["words", "dictations", "meetings"]
 
-    def fail(*_args) -> None:
+    def fail(*_args, **_was) -> None:
         raise OSError("disk full")
 
     with monkeypatch.context() as patch:

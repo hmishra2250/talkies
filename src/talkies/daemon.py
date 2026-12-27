@@ -231,12 +231,14 @@ from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     DISK_FULL,
+    FOLDER_GONE,
     MIC_SILENT,
     MIC_STOPPED,
     SILENCE_CHECK_SECONDS,
     ActiveRecording,
     LastPaste,
     Typed,
+    folder_gone,
 )
 from .recording_health import inspect_audio
 from .seams import after_pauses, joined
@@ -249,6 +251,7 @@ from .store import (
     is_private,
     meeting_title,
     recording_sidecar,
+    sidecar_made_private,
     write_note,
     write_sidecar,
 )
@@ -3611,6 +3614,12 @@ class TalkiesService:
             if self._tell_disk_full(active):
                 publish(self._recording_state())
             return
+        if gone := folder_gone(active.path):  # nor here
+            if active.warning != FOLDER_GONE:
+                active.warning = FOLDER_GONE
+                notify(*gone, urgency="critical")
+                publish(self._recording_state())
+            return
         warning = None
         # Before it opened, hearing.py says so and looks for another.
         opened = active.hearing is None or active.hearing.opened
@@ -4260,6 +4269,7 @@ class TalkiesService:
         path = active.path
         health = inspect_audio(path)
         empty = active.failure_stage == "empty_capture"
+        gone = folder_gone(path) if active.failure_stage == "folder_gone" else None
         if empty:
             health.update(signal="empty", audio_seconds=0.0)
         duration = (
@@ -4333,6 +4343,11 @@ class TalkiesService:
             notify("The disk is full", error, urgency="critical")
         elif not empty and (full or unsaved is not None):
             error = self._say_kept(message, health["audio_seconds"], full, unsaved, quietly)
+        elif gone:  # its row has where the sound is, for when the disk is back
+            error = message
+            self._say({"kind": "error", "message": FOLDER_GONE, "detail": "Connect its disk"})
+            if active.warning != FOLDER_GONE:  # else it was said as it happened
+                notify(*gone, urgency="critical")
         elif empty:
             path.unlink(missing_ok=True)
             self._say(
@@ -5936,6 +5951,9 @@ class TalkiesService:
                 )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
+            if recording.private:  # and not as the one from before has it
+                with self._sidecar_lock, contextlib.suppress(OSError):
+                    sidecar_made_private(recording.path)
 
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
         sides = {segment.get(key) for segment in segments for key in ("speaker", "heard")}

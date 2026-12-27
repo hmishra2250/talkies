@@ -442,10 +442,11 @@ Talkies idle restarts them. The same goes for the setup itself, when another Tal
 package is first opened.
 
 On Xorg, dictation pastes with xdotool and xclip. On Wayland ("Ubuntu", the default), GNOME asks
-once to allow remote interaction (choose Share), and the hold key needs the user in the `input`
-group: `sudo usermod -aG input $USER`, then log out and back in. The package doesn't change
-anyone's groups. See [wayland.md](wayland.md). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12
-cuBLAS library is installed, and falls back to the CPU without it or when the GPU fails.
+once to allow remote interaction (turn on Allow Remote Interaction, then choose Share), and the hold
+key needs the user in the `input` group: `sudo usermod -aG input $USER`, then log out and back in.
+The package doesn't change anyone's groups. See [wayland.md](wayland.md). Talkies transcribes on the
+CPU. It uses an NVIDIA GPU only when the CUDA 12 cuBLAS library is installed, and falls back to the
+CPU without it or when the GPU fails.
 
 ### Uninstalling
 

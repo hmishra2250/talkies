@@ -17,8 +17,8 @@ import pytest
 from test_linux_pill import layout
 from test_service import _command_model, service
 
-from talkies import audio, capture, wavparts
-from talkies.config import Config
+from talkies import audio, capture, store, wavparts
+from talkies.config import Config, data_dir
 from talkies.daemon import TalkiesService
 from talkies.injector import (
     FOCUS_CHANGED,
@@ -656,6 +656,35 @@ def test_with_no_room_in_history_either_the_sound_comes_back(talkies, full, mode
     assert row["mode"] == mode and row["duration_seconds"] > 0.3
 
 
+@pytest.mark.parametrize("in_place", [True, False])
+def test_made_private_as_the_disk_is_full_it_comes_back_private(
+    talkies, full, monkeypatch, in_place
+) -> None:
+    """What was noted beside the sound before says that it isn't, and can't be written anew."""
+
+    replace, opened = store.Path.replace, store.Path.open
+
+    def no_room(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def make_private() -> None:
+        about = {"started_at": talkies.active.started_at.isoformat()}
+        assert talkies.handle({"command": "meeting_notes", "text": "- the offer", **about})["ok"]
+        full("sound", "History")
+        monkeypatch.setattr(store.Path, "replace", no_room)
+        if not in_place:
+            monkeypatch.setattr(store.Path, "open", no_room)
+        assert talkies.handle({"command": "set_private", "private": True, **about})["ok"]
+        monkeypatch.setattr(store.Path, "open", opened)
+        assert not list(talkies.active.path.parent.glob("*.tmp"))
+
+    record(talkies, "meeting", then=make_private)
+    monkeypatch.setattr(store.Path, "replace", replace)
+    (row,) = TalkiesService(Config()).store.search()
+    assert store.is_private(row)
+    assert json.loads(row["metadata_json"]).get("notes") == ("- the offer" if in_place else None)
+
+
 @pytest.mark.parametrize("fails", ["the save", "the model"])
 def test_a_note_that_history_has_no_room_for_ends_the_pill(talkies, full, fails) -> None:
     if fails == "the model":
@@ -801,6 +830,33 @@ def test_a_disk_with_no_room_at_all(talkies, full, monkeypatch) -> None:
     assert not talkies.handle({"command": "start", "mode": "dictation"})["ok"]
     assert said(talkies) == ("Can’t record", "Disk full")
     assert talkies.notices[-1] == ("The disk is full", "Make room on it, then try again.")
+
+
+@pytest.mark.parametrize("mode", ["dictation", "meeting"])
+def test_a_disk_pulled_out_isnt_the_microphones_fault(talkies, tmp_path, mode) -> None:
+    disk, away = tmp_path / "disk", tmp_path / "away"
+    disk.mkdir()
+    folder = data_dir() / "recordings"
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.symlink_to(disk)
+
+    def pulled_out() -> None:
+        disk.rename(away)
+        talkies.check_recording()
+
+    record(talkies, mode, seconds=0.6, then=pulled_out)
+    assert said(talkies) == ("Folder gone", "Connect its disk")
+    ((title, text),) = talkies.notices  # once
+    assert title == "The recording’s folder is gone" and "Connect its disk" in text
+    (row,) = talkies.store.search()
+    assert kept(talkies, {"transcript_id": row["id"]})["error"] == text
+    talkies.handle({"command": "set_private", "transcript_id": row["id"], "private": True})
+    refused = talkies.handle({"command": "start", "mode": mode})
+    assert "is on a disk that isn’t there. Connect it" in refused["error"]
+    away.rename(disk)  # the same entry has its sound, also after a restart, and stays private
+    (again,) = TalkiesService(Config()).store.search()
+    assert again["id"] == row["id"] and store.is_private(again)
+    assert talkies.retry_transcript(row["id"])["text"] == "one two three"
 
 
 def test_what_ffmpeg_says_of_a_full_disk_is_heard() -> None:

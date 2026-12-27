@@ -63,6 +63,30 @@ def test_a_history_in_use_is_said_so(tmp_path) -> None:
     assert "Another program is using" in platform.in_words(held.value)
 
 
+def cant_open(folder) -> sqlite3.OperationalError:
+    with pytest.raises(sqlite3.OperationalError) as refused:
+        sqlite3.connect(folder / "gone" / "history.sqlite3").execute("CREATE TABLE a (b)")
+    return refused.value
+
+
+def test_a_full_disk_is_said_so_when_sqlite_only_cant_open_a_file(tmp_path, monkeypatch) -> None:
+    """With nothing free at all there is no room for its journal, and it doesn't say why."""
+
+    from talkies.finishing import why_unsaved
+
+    (tmp_path / "state/talkies").mkdir(parents=True)
+    error = cant_open(tmp_path)
+    assert "isn’t allowed to change its history" in platform.in_words(error)  # there is room
+
+    def full(**_how):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(platform.tempfile, "TemporaryFile", full)
+    assert platform.in_words(error) == "The disk is full. Make room on it, then try again."
+    assert why_unsaved(error) == "the disk is full"
+    assert not platform.disk_full(sqlite3.OperationalError("database is locked"))
+
+
 def test_a_damaged_history_is_said_so_in_the_terminal_with_what_to_do(
     tmp_path, monkeypatch, capsys
 ) -> None:

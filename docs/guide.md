@@ -2534,8 +2534,8 @@ errors in them.
 
 ### Install from source
 
-On Ubuntu or Debian, clone the repository and run the installer (or run `./install.sh` in an
-existing checkout):
+On Ubuntu or Debian, clone the repository (`sudo apt install git` if `git` isn't there) and run
+the installer (or run `./install.sh` in an existing checkout):
 
 ```bash
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
@@ -2573,6 +2573,9 @@ Two things need you once:
   sudo usermod -aG input $USER    # then log out and back in
   ```
 
+  If the talk key still isn't heard after that, restart the computer: a login right after logging
+  out can keep the old one's groups.
+
   This lets programs you run read all keyboards. Talkies only reads: it watches for the hold
   key and the keys that go with it, and keeps and logs no other key. With **Talk with a mouse
   button** on, it also asks the mice for their two side buttons, and nothing else of theirs.
@@ -2580,7 +2583,9 @@ Two things need you once:
   Ctrl+Super+Space starts and stops a dictation.
 
 Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
-pastes. Apps that don't register there get Ctrl+V and the "other" style. With a layout that has
+pastes. Apps that don't register there get Ctrl+V and the "other" style. While foot,
+kitty, Alacritty or WezTerm is open, they get Ctrl+Shift+V instead, as those terminals don't register
+either. If no app takes the text, it stays on the clipboard and Talkies says so. With a layout that has
 no Latin letters on (Russian, Greek), the V of Ctrl+V is the key your next layout has it on.
 Wayland support is new: [wayland.md](wayland.md) has the design, what was tested, and a checklist
 for a first Wayland login.

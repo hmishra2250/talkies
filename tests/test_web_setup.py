@@ -481,6 +481,7 @@ return { needed, joined, x11: setupSteps().map(([key]) => key), step: S.step };
     )
     assert "sudo usermod -aG input $USER" in result["needed"] and "Ask now" in result["needed"]
     assert "usermod" not in result["joined"] and "Log out and back in" in result["joined"]
+    assert "restart the computer" in result["joined"]  # that login may not have been a new one
     # GNOME's dialog lets nobody choose Share before its first switch is on. The way through it
     # stays in sight while the dialog is open.
     for shown in (result["needed"], result["joined"]):
@@ -1071,6 +1072,30 @@ return part("step-state");
     )
     assert "can’t hear your keys yet" in result and 'data-step="access"' in result
     assert RETRY not in result  # nothing to try until it is allowed; the page sees that itself
+    assert "Super" not in result
+
+
+def test_on_wayland_the_first_dictation_need_not_wait_for_a_new_login(tmp_path: Path) -> None:
+    """The talk key needs one, GNOME's shortcut doesn't: the rehearsal only said "not yet"."""
+
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access = [{ key: "keyboards", state: "needed", log_in_again: true, command: "" }];
+await open();
+await step("try");
+await H.advance(400);
+const deaf = part("step-state");
+live = { ...live, recording: "dictation" }; // started with the shortcut: no key was seen
+await H.advance(400);
+return { deaf, started: part("step-state") };
+""",
+        search="?skin=gnome",
+    )
+    assert "can’t hear your keys yet" in result["deaf"]
+    assert "Ctrl + Super + Space" in result["deaf"] and RETRY not in result["deaf"]
+    assert "Listening" in result["started"]
 
 
 def test_a_press_too_short_to_record_anything_says_so(tmp_path: Path) -> None:

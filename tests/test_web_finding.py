@@ -84,6 +84,7 @@ NO_PLACE = {
     "Talkies starts even when its settings file or its history is damaged",
     "Tidying a very long text",
     "A clock that is far ahead",
+    "A full disk is called a full disk,",
     "A Talkies moved to another computer or home folder",
     "When people talk over each other, a meeting can miss whole phrases,",
     "On Ubuntu 24.04, tried in a container with a pretend microphone,",
@@ -91,6 +92,7 @@ NO_PLACE = {
     "On Linux, `talkies download-model` fetches a better Parakeet v3",
     "You can go back to 0.2.1",
     "Tried only with invented recordings and in tests",
+    "On Wayland, only GNOME lets Talkies paste",
 }
 # Other names for them: the terminal's, other apps', a heading over rows with short names.
 FAMILIAR = {

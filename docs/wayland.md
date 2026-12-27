@@ -54,6 +54,9 @@ GNOME shortcut Ctrl+Super+Space (`talkies toggle`) still starts and stops a dict
 sudo usermod -aG input $USER    # then log out and back in
 ```
 
+systemd keeps a user's services for ten seconds after logout, so a quicker login gets them back
+with the old groups, and the key stays off. Restarting the computer always takes up the new one.
+
 Joining the group lets every program the user runs read every keyboard. That is the price of
 a hold key on GNOME 46. The GlobalShortcuts portal in GNOME 48 can replace it later.
 
@@ -88,6 +91,8 @@ a window to get the focus. So Talkies uses what GNOME offers on the session bus:
 - **If the user refuses** (Cancel), or stops the session from GNOME: Talkies doesn't ask again
   until it restarts. Each dictation then copies the text and says "The text is on the
   clipboard: paste it with Ctrl+V".
+- **On a desktop without this portal** (Sway, Hyprland), nothing can be pasted: the text is put on
+  the clipboard with `wl-copy` when it is installed, and Talkies and `talkies doctor` say so.
 - **Without the portal's clipboard** (an older portal, or clipboard access turned off),
   Talkies copies with `xclip` through Xwayland. Mutter connects Xwayland's clipboard to
   Wayland's.
@@ -127,6 +132,24 @@ The target is recorded as `wayland:<pid>:<name>` (an X window id for Xwayland ap
 `injector.window_app_name` reads the name back out, and `wayland.target_pid` the pid.
 
 When neither finds the app, Talkies pastes into whatever has the focus, as you would by hand.
+foot, kitty, Alacritty and WezTerm never register with AT-SPI. When no app is named and one of
+them is open, Talkies presses Ctrl+Shift+V, which terminals, browsers and Electron apps all paste
+with. As it can't tell which app it is, while such a terminal is open:
+
+- in VS Code, a Markdown file's preview opens instead, and JetBrains' IDEs probably open their "Paste
+  from History" (not tried). The words stay on the clipboard if nobody
+  takes them;
+- line breaks go into the terminal as they are, where GNOME Terminal gets spaces. A shell with
+  bracketed paste (bash 5.1, zsh, fish) waits for Return; an older one runs the first line;
+- the pill's Undo presses nothing and says "Press Ctrl+Z": in a terminal that suspends the program;
+- Command Mode, transforms and Read aloud copy the selection with Ctrl+Insert, as Ctrl+C would
+  interrupt a terminal's program. In such a terminal it copies nothing, and bash may show `5~`.
+
+An app that pastes asks the portal for the text. When none has within about two seconds of the
+paste key, nothing was pasted: the text stays on the clipboard, and Talkies says so. Return
+("press enter") is only pressed once an app has asked. When something else reads each copy as it is
+made, as a virtual machine's shared clipboard does, that can't be told, and Talkies takes the text
+as pasted.
 If the app was known when the dictation started and can't be named at the end, Talkies treats
 it as another app: it pastes but doesn't press Return, and a command (which replaces a
 selection) leaves its result on the clipboard.
@@ -155,10 +178,23 @@ This module only finds which app is in front. Reading the text on screen for con
 | Reading the keyboards | on the test machine's real keyboards (user in `input`) | all 8 keyboards opened and read, and the listener stopped cleanly. No real key press was sent: `/dev/uinput` is root-only |
 | Hold key state machine on device events | unit tests (fake device files) | start, stop, Ctrl+C ignored, keycode bindings, hot-plug, two keyboards |
 
+In December 2026, whole dictations were tried in a container: GNOME Shell 46 as above, a virtual
+microphone, and Right Ctrl held on a virtual keyboard (`/dev/uinput`). The words arrived once, and
+the clipboard came back, in a GTK 4 window, GNOME Terminal, foot and kitty. With no text field in
+front, the words stayed on the clipboard and Return wasn't pressed. What was copied before Talkies
+started isn't put back after its first paste: the portal only tells of copies made since. On Sway
+1.9, also headless, they were put there with `wl-copy`.
+
+`scripts/hears-and-types.sh` repeats the main part of that in a clean Ubuntu 24.04, with the real
+service and speech model: a dictation into a GTK window and one into a terminal (foot on Wayland,
+xterm on Xorg), and what was copied before is back each time. GitHub is to run it each Monday and
+when the code that pastes changes (`.github/workflows/dictation.yml`). On Wayland it starts
+dictating with `talkies toggle`, not with a key.
+
 **Not yet tested on a real Wayland login:**
 
 - holding a physical key on Wayland;
-- Xwayland apps;
+- Xwayland apps, browsers and VS Code; Alacritty and WezTerm; other keyboard layouts than US;
 - the Tk pill's position (top centre under the top bar), and dragging it;
 - whether GNOME shows a remote-desktop icon in the top bar while the portal session is open.
 

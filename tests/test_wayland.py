@@ -1,6 +1,7 @@
 import os
 import struct
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,6 +46,19 @@ def test_hold_key_advice_names_the_group_command(monkeypatch) -> None:
     assert "sudo usermod -aG input $USER" in wayland.hold_key_advice()
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: True)
     assert "Log out and back in" in wayland.hold_key_advice()
+    # Logged in again within seconds, the services keep the old groups: not the same words for ever.
+    assert "restart the computer" in wayland.hold_key_advice()
+
+
+def test_a_system_python_without_gi_is_told_what_to_install(tmp_path) -> None:
+    """It said "The Wayland helper stopped", in setup and with each dictation that wasn't pasted."""
+
+    for code, said in ((3, "sudo apt install python3-gi"), (1, "The Wayland helper stopped")):
+        script = tmp_path / f"exits_{code}.py"
+        script.write_text(f"import sys\nsys.stdin.readline()\nsys.exit({code})\n")
+        helper = wayland.Helper(python=sys.executable, script=script)
+        with pytest.raises(wayland.HelperError, match=said):
+            helper.request("status")
 
 
 @pytest.mark.parametrize("program", ["xfce4-terminal", "mate-terminal", "qterminal", "lxterminal"])
@@ -118,6 +132,7 @@ class KeyPortal(wayland_helper.Portal):
 
     def __init__(self) -> None:
         self.session, self.xkb, self.sent = "session", None, []
+        self.asked, self.asked_at_offer, self.own = 0, 0, True
 
     def _call(self, _iface, method, args):
         self.sent.append((method, *args[1][2:]))
@@ -510,6 +525,7 @@ class FakeWayland:
         self.pressed: list[str] = []
         self.sets: list[object] = []
         self.refuse = refuse
+        self.nobody_asks = False
 
     def install(self, monkeypatch):
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
@@ -519,6 +535,8 @@ class FakeWayland:
         monkeypatch.setattr(wayland, "clipboard_get", lambda every=True: self.clipboard)
         monkeypatch.setattr(wayland, "clipboard_set", self.set)
         monkeypatch.setattr(wayland, "clipboard_restore", self.restore)
+        monkeypatch.setattr(wayland, "unasked", lambda _seconds: self.nobody_asks)
+        monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: False)
         monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
         return self
 
@@ -530,7 +548,7 @@ class FakeWayland:
             raise wayland.HelperError("Remote interaction was not allowed", "refused")
         self.pressed.append(combo)
 
-    def set(self, text, *, temporary=False):
+    def set(self, text, *, temporary=False, probe=False):
         self.sets.append(text)
         self.marked = temporary
         self.clipboard = ("text", text)
@@ -561,6 +579,100 @@ def test_wayland_paste_without_a_known_target_still_pastes(monkeypatch) -> None:
     assert fake.pressed == ["ctrl+v", "return"]
 
 
+def test_wayland_with_no_app_named_and_such_a_terminal_open_pastes_as_terminals_do(
+    monkeypatch,
+) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    injector.TextInjector().inject("One.\n\nTwo.", target_window_id=None)
+    assert fake.pressed == ["ctrl+shift+v"]
+    assert fake.sets[0] == "One.\n\nTwo."  # it may be a browser: its paragraphs stay
+    # An app with a name is known not to be one.
+    fake = FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit")
+    assert fake.pressed == ["ctrl+v"]
+
+
+def test_wayland_text_no_app_asked_for_stays_on_the_clipboard_and_is_said(monkeypatch) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    fake.nobody_asks = True
+    told: list[bool] = []
+    injector.TextInjector(on_unasked=lambda _at, there: told.append(there)).inject("Hi")
+    assert told == [True]
+    assert fake.clipboard == ("text", "Hi") and fake.marked is False
+    assert not any(isinstance(done, tuple) for done in fake.sets)  # nothing put back over it
+    # And Return isn't pressed on whatever is in front instead.
+    fake.pressed.clear()
+    assert injector.TextInjector().inject("Hi", submit=True) is False
+    assert fake.pressed == ["ctrl+v"]
+
+
+def test_an_undo_where_a_terminal_may_be_in_front_is_left_to_the_user(monkeypatch) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    injector.TextInjector().undo()
+    assert fake.pressed == ["ctrl+z"]
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    with pytest.raises(injector.UndoByHand, match=r"a terminal.*press Ctrl\+Z yourself"):
+        injector.TextInjector().undo()
+    assert fake.pressed == ["ctrl+z"]
+
+
+def test_terminals_without_accessibility_are_found_by_their_processes(tmp_path) -> None:
+    for pid, name in (("12", "bash"), ("13", "gnome-terminal-")):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "comm").write_text(f"{name}\n")
+    assert wayland.unnamed_terminal_runs(tmp_path) is False
+    (tmp_path / "14").mkdir()
+    (tmp_path / "14" / "comm").write_text("kitty\n")
+    assert wayland.unnamed_terminal_runs(tmp_path) is True
+
+
+def test_helper_knows_whether_an_app_asked_since_the_paste_key(monkeypatch) -> None:
+    monkeypatch.setattr(wayland_helper.time, "sleep", lambda _s: None)
+    portal = wayland_helper.Portal.__new__(wayland_helper.Portal)
+    portal.session, portal.clipboard, portal.own = "/session", True, True
+    portal.offer, portal.generation, portal.asked, portal.asked_at_paste = {}, 1, 0, None
+    portal.asked_at_offer = 0
+    portal.served = threading.Event()
+    portal.served.wait = lambda _seconds: None
+    monkeypatch.setattr(portal, "_call", lambda *_args: None)
+    monkeypatch.setattr(wayland_helper, "_string_list", list)
+    monkeypatch.setattr(portal, "_again", lambda work: work())
+    monkeypatch.setattr(portal, "_keycode", lambda _name: None)
+    monkeypatch.setattr(portal, "_send", lambda *_args: None)
+    monkeypatch.setattr(portal, "_write", lambda *_args: None)
+
+    def asked():
+        return wayland_helper.handle(portal, SimpleNamespace(), {"op": "asked"})["asked"]
+
+    def transfer():
+        params = SimpleNamespace(unpack=lambda: ("/session", "text/plain", 1))
+        portal._on_transfer(None, None, None, None, None, params, None)
+
+    assert asked() is None  # nothing pasted yet
+    transfer()  # GNOME's own copy of a new clipboard
+    portal.keys("ctrl+v")
+    assert asked() is False
+    portal.keys("return")
+    transfer()
+    assert asked() is True
+    # A program that reads every copy as it is made may paste what it has, and ask no more.
+    portal.set_clipboard({"text/plain": b"Hi"})
+    transfer()
+    transfer()
+    portal.keys("ctrl+v")
+    assert asked() is None
+    portal.set_clipboard({"text/plain": b"Hi"})
+    transfer()
+    portal.keys("ctrl+v")
+    assert asked() is False
+    portal.own = False  # something else was copied before any app had asked: it pasted that
+    assert asked() is False
+    portal.keys("ctrl+v")  # not this one's text (it is xclip's): nothing is known
+    assert asked() is None
+
+
 class HintPortal:
     """The desktop portal's clipboard, as the helper sees it."""
 
@@ -568,6 +680,9 @@ class HintPortal:
         self.offer: dict[str, bytes] = {"text/plain;charset=utf-8": b"before"}
         self.own, self.takes_the_mark = False, takes_the_mark
         self.offers: list[dict[str, bytes]] = []
+
+    def paste_asked(self) -> bool:
+        return True
 
     def set_clipboard(self, offer) -> None:
         if not self.takes_the_mark and "x-kde-passwordManagerHint" in offer:
@@ -655,6 +770,12 @@ def test_wayland_undo_and_selection(monkeypatch) -> None:
     fake = FakeWayland(["wayland:9:gnome-terminal-server"]).install(monkeypatch)
     with pytest.raises(injector.InjectionError, match="terminal"):
         injector.TextInjector().undo()
+    # No app named, and foot is open: Ctrl+C would interrupt what runs there.
+    fake = FakeWayland([None]).install(monkeypatch)
+    monkeypatch.setattr(wayland, "press", copy)
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    assert injector.TextInjector().copy_selection() == "the selection"
+    assert fake.pressed == ["ctrl+insert"]
 
 
 def test_wayland_clipboard_falls_back_to_xclip_through_xwayland(monkeypatch) -> None:
@@ -679,6 +800,58 @@ def test_wayland_clipboard_falls_back_to_xclip_through_xwayland(monkeypatch) -> 
     monkeypatch.delenv("DISPLAY")
     with pytest.raises(wayland.HelperError):
         wayland.clipboard_set("Hi")
+
+
+def test_a_desktop_that_cannot_paste_gets_the_text_on_its_own_clipboard(
+    monkeypatch, tmp_path
+) -> None:
+    portal = wayland_helper.Portal.__new__(wayland_helper.Portal)
+    portal.session = portal.stopped = None
+    portal.lock = threading.Lock()
+    tries = []
+
+    def missing(method, *_args):
+        tries.append(method)
+        raise wayland_helper.PortalError(
+            "GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: No such interface"
+        )
+
+    monkeypatch.setattr(portal, "_request", missing)
+    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace())
+    variant = SimpleNamespace(GLib=SimpleNamespace(Variant=lambda *args: args))
+    monkeypatch.setitem(sys.modules, "gi.repository", variant)
+    portal.counter = 0
+
+    class Helper:
+        def request(self, op, timeout=None, **fields):
+            reply = wayland_helper.handle(portal, SimpleNamespace(), {"op": op, **fields})
+            if not reply["ok"]:
+                raise wayland.HelperError(reply["error"], reply["kind"])
+            return reply
+
+    monkeypatch.setattr(wayland, "helper", lambda: Helper())
+    with pytest.raises(injector.PasteNotAllowed, match="on the clipboard: paste it") as said:
+        injector._wayland_press("ctrl+v")
+    assert "DBus" not in str(said.value)
+    assert tries == ["CreateSession"]  # no second try, which would hold every dictation up
+    copied = tmp_path / "copied"
+    (tmp_path / "wl-copy").write_text(f"#!/bin/sh\ncat >'{copied}'\n")
+    (tmp_path / "wl-copy").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    wayland.clipboard_set("Grüße")
+    assert copied.read_text(encoding="utf-8") == "Grüße"
+    # A selection can't be copied there, and what the user copied isn't given up for trying.
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setattr(wayland, "active_target", lambda: None)
+    monkeypatch.setattr(injector, "_wayland_saved", lambda every=True: ("text", "Grüße"))
+    assert injector.TextInjector().copy_selection() is None
+    assert copied.read_text(encoding="utf-8") == "Grüße"
+    monkeypatch.setattr(wayland, "helper_loads", lambda python=None: True)
+    monkeypatch.setattr(wayland, "desktop_can_paste", lambda: False)
+    checks, advice = wayland.doctor_checks(hold_hotkey=False)
+    assert checks["paste: the desktop's RemoteDesktop portal"] is False
+    assert not any("GNOME asks once" in line for line in advice)
 
 
 # --- the daemon -----------------------------------------------------------------------------
@@ -713,12 +886,17 @@ def test_doctor_checks_on_wayland(monkeypatch) -> None:
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
     monkeypatch.setattr(wayland, "helper_loads", lambda python=None: True)
+    monkeypatch.setattr(wayland, "desktop_can_paste", lambda: True)
     checks, advice = wayland.doctor_checks()
     assert not any(name.startswith("hold key") for name in checks)  # optional: advice
     assert checks["paste: Wayland helper (python3-gi)"] is True
     assert "paste: allowed in GNOME's dialog" not in checks  # advice, not a failure
     assert any("sudo usermod -aG input $USER" in line for line in advice)
-    assert any("GNOME asks once" in line for line in advice)
+    assert any(
+        "GNOME asks once" in line and "talkies restart asks again" in line for line in advice
+    )
+    # Share can't be chosen before that switch is on.
+    assert any("GNOME asks once" in line and "Turn on Allow Remote" in line for line in advice)
     wayland.token_path().parent.mkdir(parents=True, exist_ok=True)
     wayland.token_path().write_text("token")
     assert not any("GNOME asks once" in line for line in wayland.doctor_checks()[1])
@@ -742,6 +920,23 @@ def test_doctor_says_which_session_and_what_is_missing(monkeypatch, capsys) -> N
     cli.doctor()
     assert "Session: X11" in capsys.readouterr().out
     assert "xdotool" in reports[-1] and "X11 session" in reports[-1]
+
+
+def test_doctor_names_the_packages_of_the_programs_it_misses(monkeypatch, capsys) -> None:
+    """A cross beside "xprop" or "pactl" names no package anybody could install."""
+
+    from talkies import cli
+
+    monkeypatch.setattr(cli, "_doctor_report", lambda config, checks: 0)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.setenv("DISPLAY", ":1")
+    missing = {"xprop", "pactl"}
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None if name in missing else name)
+    cli.doctor()
+    assert "sudo apt install pulseaudio-utils x11-utils" in capsys.readouterr().out
+    missing.clear()
+    cli.doctor()
+    assert "apt install" not in capsys.readouterr().out
 
 
 def test_helper_reads_gnomes_wrapped_mime_types() -> None:

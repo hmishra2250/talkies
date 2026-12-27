@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,10 @@ WAYLAND_TERMINALS = {
     "xfce4-terminal",
     "xterm",
 }
+
+# Those of them that never register with AT-SPI, by their processes' names: with one in front,
+# no app is.
+UNNAMED_TERMINALS = {"alacritty", "foot", "footclient", "kitty", "wezterm-gui"}
 
 
 def session_type(env: dict[str, str] | None = None) -> str:
@@ -117,7 +122,10 @@ def hold_key_advice() -> str:
     """What to do when the keyboards can't be read on Wayland."""
 
     if listed_in_input_group():
-        return "Log out and back in: you were added to the input group since this login."
+        return (
+            "Log out and back in: you were added to the input group since this login. If you have, "
+            "restart the computer: a login right after logging out can keep the old one's groups."
+        )
     return (
         f"Run `{INPUT_GROUP_COMMAND}`, then log out and back in. Until then, use the "
         "toggle shortcut (Ctrl+Super+Space) instead of holding a key."
@@ -126,6 +134,9 @@ def hold_key_advice() -> str:
 
 def token_path() -> Path:
     return state_dir() / "wayland-portal-token"
+
+
+NO_GI = "Pasting needs python3-gi: sudo apt install python3-gi gir1.2-atspi-2.0"
 
 
 class HelperError(RuntimeError):
@@ -232,7 +243,7 @@ class Helper:
                     self._kill()  # stuck: the next request starts a fresh one
             raise HelperError("The Wayland helper did not answer in time")
         if not answer:
-            raise HelperError("The Wayland helper stopped", "unavailable")
+            raise HelperError(_why_it_stopped(process), "unavailable")
         self.timeouts = 0
         reply = answer[0]
         if not reply.get("ok"):
@@ -254,6 +265,14 @@ class Helper:
                 process.wait(timeout=6)
             except (OSError, subprocess.TimeoutExpired):
                 process.kill()
+
+
+def _why_it_stopped(process: subprocess.Popen[str]) -> str:
+    try:
+        code = process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        code = None
+    return NO_GI if code == 3 else "The Wayland helper stopped"  # 3: wayland_helper.main, no gi
 
 
 _helper: Helper | None = None
@@ -333,6 +352,19 @@ def is_terminal(target: str | None) -> bool:
     return name in WAYLAND_TERMINALS
 
 
+def unnamed_terminal_runs(proc: Path = Path("/proc")) -> bool:
+    """Whether the user has a terminal open that AT-SPI can't name: when it names no app in
+    front, that terminal may be it."""
+
+    for comm in proc.glob("[0-9]*/comm"):
+        try:
+            if comm.stat().st_uid == os.getuid() and comm.read_text().strip() in UNNAMED_TERMINALS:
+                return True
+        except OSError:
+            continue  # it ended meanwhile
+    return False
+
+
 # The clipboard: through the portal when GNOME shares it, else xclip through Xwayland.
 
 # As injector.Saved: ("text", text), (a type, its bytes), or ("types", {type: bytes}).
@@ -382,15 +414,22 @@ def clipboard_get(every: bool = True) -> Saved:
     return (str(reply["type"]), base64.b64decode(reply["data"]))
 
 
-def clipboard_set(text: str, *, temporary: bool = False) -> None:
+def clipboard_set(text: str, *, temporary: bool = False, probe: bool = False) -> None:
     """Put ``text`` on the clipboard; ``temporary`` when it only passes through, for a paste:
-    marked for clipboard managers to leave out of their history. (xclip can't mark it.)"""
+    marked for clipboard managers to leave out of their history. (xclip can't mark it.)
+    ``probe``: a marker, to see an app's copy by. Where no copy key can be pressed it would only
+    take the place of what the user copied, so HelperError then."""
 
     mark = {"temporary": True} if temporary else {}
     try:
         helper().request("set_clipboard", timeout=START_TIMEOUT, text=text, **mark)
         return
     except HelperError as exc:
+        if probe and exc.kind == "no_portal":
+            raise
+        # Sway and its like don't hand Xwayland's clipboard on; wl-copy sets theirs.
+        if exc.kind == "no_portal" and shutil.which("wl-copy") and _wl_copy(text):
+            return
         if not _xclip_ready():
             raise
         LOG.debug("Portal clipboard unavailable (%s); using xclip through Xwayland", exc)
@@ -398,6 +437,36 @@ def clipboard_set(text: str, *, temporary: bool = False) -> None:
 
     if _run(["xclip", "-selection", "clipboard", "-in"], input_text=text).returncode != 0:
         raise HelperError("Could not update the clipboard")
+
+
+def unasked(seconds: float) -> bool:
+    """Whether no app asks for the text within ``seconds`` of the paste key: then nothing was
+    pasted. False when that can't be told (as through xclip)."""
+
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            if helper().request("asked").get("asked") is not False:
+                return False
+        except HelperError:
+            return False
+        if time.monotonic() >= until:
+            return True
+        time.sleep(0.1)
+
+
+def _wl_copy(text: str) -> bool:
+    try:  # it stays behind to hand the text out: no pipe of its own may be waited for
+        return not subprocess.run(
+            ["wl-copy", "--type", "text/plain;charset=utf-8"],
+            input=text.encode(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        ).returncode
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _reply_of(saved: Saved) -> dict[str, Any]:
@@ -450,23 +519,33 @@ def clipboard_restore(saved: Saved, expect: Saved = None) -> None:
         _x11_restore(saved, now)
 
 
+def desktop_can_paste() -> bool:
+    """Whether the desktop has the portal that pastes (GNOME does); True when unknown."""
+
+    return _helper_exit("--portal") != 4
+
+
 def helper_loads(python: str | None = None) -> bool:
     """Whether the system Python can run the helper (python3-gi with Gio)."""
 
+    return _helper_exit("--check", python) == 0
+
+
+def _helper_exit(option: str, python: str | None = None) -> int | None:
     python = python or Helper()._python()
     if not python:
-        return False
+        return None
     try:
         done = subprocess.run(
-            [python, "-I", str(HELPER), "--check"],
+            [python, "-I", str(HELPER), option],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=20,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
+        return None
+    return done.returncode
 
 
 def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]:
@@ -490,11 +569,21 @@ def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]
             "Paste: install python3-gi and gir1.2-atspi-2.0 (sudo apt install python3-gi "
             "gir1.2-atspi-2.0); until then text is only copied."
         )
+    elif not desktop_can_paste():
+        checks["paste: the desktop's RemoteDesktop portal"] = False
+        copy = "" if shutil.which("wl-copy") else " Install wl-clipboard, so that it can be."
+        advice.append(
+            "Paste: this desktop doesn't let apps paste (GNOME does). Text is only copied: "
+            f"paste it yourself.{copy}"
+        )
+        return checks, advice
     # Not a check: a remembered grant can be revoked, and none is needed before the first
     # start. The running Talkies says in its log, and on each paste, if pasting is off.
     if not token_path().exists():
         advice.append(
             "Paste: when Talkies starts, GNOME asks once to allow remote interaction. "
-            "Choose Share, with Allow Clipboard Access on; it is remembered after that."
+            "Turn on Allow Remote Interaction, keep Allow Clipboard Access on, then choose "
+            "Share; it is remembered after that. If you missed or refused it, talkies restart "
+            "asks again."
         )
     return checks, advice
