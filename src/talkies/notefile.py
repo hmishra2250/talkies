@@ -59,20 +59,66 @@ def fingerprint(text: object) -> str:
     return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:16]
 
 
-def summary_is_stale(row: dict[str, Any] | None) -> bool:
-    """Whether the row's write-up was made from text that has changed since. A write-up from
-    before Talkies kept track has no fingerprint, and is taken as current."""
+def summary_fingerprint(row: dict[str, Any], metadata: dict[str, Any] | None = None) -> str:
+    """The saved text, attributed turns and notes supplied to the write-up.
+
+    Versioned inside the existing basis field so Undo, retry and older write-ups retain their
+    provenance. Voice embeddings and suggestions do not change what the writer read.
+    """
+
+    from . import fixed_lines, pauses, typed
+    from .live import format_segments
+
+    if metadata is None:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    segments = metadata.get("segments") or []
+    shown = str(row.get("text") or "")
+    if segments and not fixed_lines.text_only(row.get("edited_at"), shown, metadata):
+        shown = format_segments(
+            pauses.marked(segments, metadata.get("pauses")), metadata.get("voices")
+        )
+    notes = typed.for_prompt(str(metadata.get("notes") or ""), metadata.get(typed.KEPT))
+    return "v2:" + fingerprint(json.dumps([row.get("text"), shown, notes], ensure_ascii=False))
+
+
+def summary_is_stale(row: dict[str, Any] | None, metadata: dict[str, Any] | None = None) -> bool:
+    """Whether the write-up's text or attribution has changed. Older text-only fingerprints
+    remain readable. A write-up from before tracking began is taken as current."""
 
     if not row:
         return False
-    try:
-        metadata = json.loads(str(row.get("metadata_json") or "{}"))
-    except ValueError:
-        return False
+    if metadata is None:
+        try:
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        except ValueError:
+            return False
     if not isinstance(metadata, dict) or not metadata.get("summary"):
         return False
     basis = metadata.get("summary_basis")
-    return bool(basis) and basis != fingerprint(row.get("text"))
+    now = (
+        summary_fingerprint(row, metadata)
+        if isinstance(basis, str) and basis.startswith("v2:")
+        else fingerprint(row.get("text"))
+    )
+    return bool(basis) and basis != now
+
+
+def summary_before_change(
+    row: dict[str, Any], metadata: dict[str, Any] | None = None
+) -> dict[str, str]:
+    """Capture the original inputs of a fresh older write-up before a note or speaker changes.
+    An already stale write-up keeps the basis it was actually made from."""
+
+    if metadata is None:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    basis = metadata.get("summary_basis")
+    if (
+        not metadata.get("summary")
+        or (isinstance(basis, str) and basis.startswith("v2:"))
+        or summary_is_stale(row, metadata)
+    ):
+        return {}
+    return {"summary_basis": summary_fingerprint(row, metadata)}
 
 
 def transcript_body(text: str) -> str:

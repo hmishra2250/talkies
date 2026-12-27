@@ -18,6 +18,8 @@ from collections.abc import Iterable, Iterator
 from datetime import datetime
 from typing import Any
 
+from . import notefile
+
 MAX_MEETINGS = 3
 MAX_DECISIONS = 6
 MAX_ACTIONS = 8
@@ -565,7 +567,9 @@ def build(
     decisions: list[dict[str, Any]] = []
     actions: list[dict[str, Any]] = []
     for _score, created, row, metadata, why in scored[:MAX_MEETINGS]:
-        summary = str(metadata.get("summary") or "")
+        summary = (
+            "" if notefile.summary_is_stale(row, metadata) else str(metadata.get("summary") or "")
+        )
         parts = sections(summary) if summary else {"decisions": [], "actions": []}
         meeting_id = int(row.get("id") or 0)
         open_items = [text for text, done in parts["actions"] if not done]

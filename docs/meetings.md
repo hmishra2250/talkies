@@ -164,7 +164,9 @@ call is split: `"auto"` (the default) uses NVIDIA's Nemotron 3 Diarization, run 
 voices` unless the setting is `"classic"`), to find who speaks when, then splits a voice in two
 when the CAM++ voiceprints of its halves differ (each half 30 s or more, similarity under 0.55;
 never merging). `"nemotron"` asks for it; `"classic"` is the pyannote and sherpa-onnx path
-described below. A missing or failing Nemotron falls back to the classic way, on Linux too.
+described below. If Nemotron is missing, Talkies uses the classic method. If an installed
+Nemotron fails during speaker separation, Automatic retries with the classic method. Selecting
+Nemotron explicitly reports the failure so you can retry or choose another method.
 
 Most of what Nemotron misses it scores far below its threshold, so no threshold of its own
 recovers it. The Silero voice detector that ships with faster-whisper hears some of it, so it

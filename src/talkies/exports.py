@@ -135,6 +135,9 @@ def _subtitles(lines: list[dict[str, Any]], voices: dict[str, Any], fmt: str) ->
             elif who and number == 0:
                 text = f"{who}: {text}"
             out.append(Cue(cue.start, cue.end, text))
+    # A short reply can start before a later piece of the previous speaker’s line.
+    # Keep both intervals and retain input order for simultaneous starts.
+    out.sort(key=lambda cue: cue.start)
     return to_vtt(out) if fmt == "vtt" else to_srt(out)
 
 

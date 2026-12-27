@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import writeup
+from .live import speaker_label
 
 
 def language(value: str) -> str:
@@ -42,63 +43,138 @@ def translator(local: writeup.LocalModel, target: str, timeout: float) -> Callab
 
 
 class Captions:
-    """Revisions use stable final-line indexes and separate replaceable draft IDs."""
+    """Translate a recent window and retract final lines superseded by speaker revisions."""
 
     def __init__(self, translate: Callable[[str], str], *, lines: int = 6):
         self.translate, self.lines = translate, lines
         self.seen: dict[str, dict[str, Any]] = {}
+        # Keep identities for emitted history too: diarization can change a line after it
+        # leaves the translation window. The model still sees at most ``lines`` per update.
+        self._finals: dict[tuple[float, str, int], dict[str, Any]] = {}
+        self._next_id = 0
+        self._started = False
 
     def update(self, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-        rows = [(str(i), row, False) for i, row in enumerate(snapshot.get("segments") or [])]
-        rows.extend(
-            (f"draft-{i}", row, True)
-            for i, row in enumerate(snapshot.get("partial_segments") or [])
-        )
-        rows = rows[-self.lines :]
-        current = {key for key, _, _ in rows}
-        events = [
+        voices = snapshot.get("voices") or {}
+        rows = []
+        occurrences: dict[tuple[float, str], int] = {}
+        for provisional, source in (
+            (False, snapshot.get("segments") or []),
+            (True, snapshot.get("partial_segments") or []),
+        ):
+            for index, row in enumerate(source):
+                if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+                    continue
+                text = row["text"].strip()
+                if not text:
+                    continue
+                stamp, end = (self._time(row.get(key)) for key in ("start", "end"))
+                side = str(row.get("speaker") or "")
+                voice = str(row.get("voice") or "")
+                speaker = speaker_label(row, voices) or side or "Speaker"
+                at = (stamp, side)
+                occurrence = occurrences.get(at, 0)
+                occurrences[at] = occurrence + 1
+                rows.append(
+                    {
+                        "anchor": f"draft-{index}" if provisional else (*at, occurrence),
+                        "index": index,
+                        "source": text,
+                        "at": stamp,
+                        "end": end,
+                        "side": side,
+                        "speaker": speaker,
+                        "provisional": provisional,
+                        "signature": (text, speaker, voice, stamp, end, provisional),
+                    }
+                )
+        finals = {row["anchor"]: row for row in rows if not row["provisional"]}
+        recent = rows[-self.lines :]
+        visible = {row["anchor"] for row in recent}
+        previous = dict(self._finals)
+        # A time correction may move the anchor. Reuse the identity only for the same words
+        # and side in an overlapping span, so a later repeated phrase remains a new caption.
+        for anchor, old in list(previous.items()):
+            if anchor in finals:
+                continue
+            candidates = [
+                row
+                for row in recent
+                if not row["provisional"]
+                and row["anchor"] not in previous
+                and row["source"] == old["source"]
+                and row["side"] == old["side"]
+                and (
+                    max(row["at"], old["at"]) < min(row["end"], old["end"])
+                    or abs(row["at"] - old["at"]) <= 0.25
+                )
+            ]
+            if candidates:
+                closest = min(candidates, key=lambda row: abs(row["at"] - old["at"]))
+                previous[closest["anchor"]] = previous.pop(anchor)
+        events = []
+        next_finals = {}
+        for anchor, old in previous.items():
+            row = finals.get(anchor)
+            if row is None or (anchor not in visible and row["signature"] != old["signature"]):
+                events.append({"event": "remove", "id": old["id"]})
+            else:
+                next_finals[anchor] = old
+        events.extend(
             {"event": "remove", "id": key}
             for key in self.seen
-            if key.startswith("draft-") and key not in current
-        ]
+            if key.startswith("draft-") and key not in visible
+        )
         next_seen = {}
-        voices = snapshot.get("voices") or {}
-        for key, row, provisional in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-                continue
-            text = row["text"].strip()
-            if not text:
-                continue
-            speaker = str(row.get("speaker") or "Speaker")
-            voice = voices.get(row.get("voice")) or {}
-            if isinstance(voice, dict) and voice.get("name"):
-                speaker = str(voice["name"])
-            old = self.seen.get(key)
-            signature = (text, speaker, provisional)
-            if old and old["signature"] == signature:
-                next_seen[key] = old
-                continue
-            translated = (
-                old["translation"] if old and old["source"] == text else self.translate(text)
-            )
-            stamp = row.get("start", 0)
-            stamp = float(stamp) if isinstance(stamp, (float, int)) else 0.0
-            if not math.isfinite(stamp) or stamp < 0:
-                stamp = 0.0
-            event = {
-                "event": "caption",
-                "id": key,
-                "revision": old["revision"] + 1 if old else 1,
-                "at": stamp,
-                "speaker": speaker,
-                "source": text,
-                "translation": translated,
-                "provisional": provisional,
-            }
-            next_seen[key] = {**event, "signature": signature}
-            events.append(event)
-        self.seen = next_seen
+        for row in recent:
+            anchor = row["anchor"]
+            old = self.seen.get(anchor) if row["provisional"] else next_finals.get(anchor)
+            if old:
+                key = old["id"]
+            elif row["provisional"]:
+                key = anchor
+            elif not self._started:
+                key = str(row["index"])
+            else:
+                key = str(self._next_id)
+                self._next_id += 1
+            if old and old["signature"] == row["signature"]:
+                entry = old
+            else:
+                translated = (
+                    old["translation"]
+                    if old and old["source"] == row["source"]
+                    else self.translate(row["source"])
+                )
+                event = {
+                    "event": "caption",
+                    "id": key,
+                    "revision": old["revision"] + 1 if old else 1,
+                    "at": row["at"],
+                    "speaker": row["speaker"],
+                    "source": row["source"],
+                    "translation": translated,
+                    "provisional": row["provisional"],
+                }
+                entry = {
+                    **event,
+                    "signature": row["signature"],
+                    "side": row["side"],
+                    "end": row["end"],
+                }
+                events.append(event)
+            next_seen[key] = entry
+            if not row["provisional"]:
+                next_finals[anchor] = entry
+        self.seen, self._finals = next_seen, next_finals
+        self._next_id = max(self._next_id, len(snapshot.get("segments") or []))
+        self._started = True
         return events
+
+    @staticmethod
+    def _time(value: object) -> float:
+        stamp = float(value) if isinstance(value, (float, int)) else 0.0
+        return stamp if math.isfinite(stamp) and stamp >= 0 else 0.0
 
 
 def display(event: dict[str, Any], target: str, *, json_lines: bool) -> None:

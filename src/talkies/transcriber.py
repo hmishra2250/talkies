@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from . import outbound
+from . import chunks, outbound
 from .config import TranscriptionConfig
 from .text import collapse_repeats, is_hallucination
 
@@ -788,9 +788,10 @@ class Transcriber:
                 word_timestamps=False,
             )
             heard, _dropped = keep_heard(list(segments))
+            duration = len(samples) / chunks.SAMPLE_RATE
             return [
-                (float(segment.start), float(segment.end), segment.text.strip())
-                for segment in heard
+                (*chunks.within_audio(float(seg.start), float(seg.end), duration), seg.text.strip())
+                for seg in heard
             ]
 
     def spoken_language(self, samples: Any) -> tuple[str, float] | None:

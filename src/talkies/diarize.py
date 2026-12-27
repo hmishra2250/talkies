@@ -794,7 +794,10 @@ def separate(
                 embedding_model=embedding_model,
                 progress=progress,
             )
-        except Exception as exc:  # noqa: BLE001 - the classic way still tells voices apart
+        except Exception as exc:
+            if method == "nemotron":
+                # An explicit choice must surface a broken inference to the retry path.
+                raise
             LOG.warning("Nemotron failed (%s): telling voices apart the classic way", exc)
     elif method == "nemotron":
         LOG.warning("Nemotron isn't downloaded: telling voices apart the classic way")

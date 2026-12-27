@@ -676,13 +676,22 @@ def _transcribe_files(args: argparse.Namespace) -> int:
         started = time.perf_counter()
         try:
             with own_words.listening_for(vocabulary or ()):
-                segments = transcribe_file(path, transcriber, clean)
+                if args.speakers:
+                    from . import file_speakers
+
+                    lines, voices = file_speakers.transcribe(
+                        path, transcriber, clean, method=behavior.speaker_separation
+                    )
+                    output = file_speakers.render(lines, voices, fmt)
+                    seconds = max((line["end"] for line in lines), default=0.0)
+                else:
+                    segments = transcribe_file(path, transcriber, clean)
+                    output = render(segments, fmt)
+                    seconds = segments[-1][1] if segments else 0.0
         except Exception as exc:  # a file ffmpeg can't read, a model that can't load
             print(f"talkies: {path}: {exc}", file=sys.stderr)
             failed += 1
             continue
-        output = render(segments, fmt)
-        seconds = segments[-1][1] if segments else 0.0
         took = time.perf_counter() - started
         if to_files:
             target = args.output or path.with_suffix(f".{fmt}")
@@ -1495,6 +1504,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="file to write (one input); default: print one file, write FILE.<format> for several",
     )
     transcribe.add_argument("--model", help="a speech model other than the configured one")
+    transcribe.add_argument(
+        "--speakers", action="store_true", help="label speakers using downloaded local models"
+    )
     export = subparsers.add_parser(
         "export-benchmark", help="list the dictations you corrected and their sound, for benchmark"
     )

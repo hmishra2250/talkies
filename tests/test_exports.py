@@ -94,3 +94,19 @@ def test_the_name_is_safe_everywhere() -> None:
     assert exports.file_name(row(), "srt") == "Interview part 1 2.srt"
     assert exports.file_name(row(title="..\\..\\x"), "md") == "x.md"
     assert exports.file_name(row(title="???"), "txt") == "Transcript.txt"
+
+
+@pytest.mark.parametrize("fmt", ["srt", "vtt"])
+def test_split_cues_and_an_interruption_stay_in_playback_order(fmt: str) -> None:
+    lines = [
+        {**LINES[0], "end": 20.0, "text": "We can make it on Monday. " * 6},
+        {**LINES[1], "start": 2.0, "end": 3.0, "text": "Wait."},
+    ]
+    text = exports.export(row(), fmt, lines=lines)
+    intervals = [s.split(" --> ") for s in text.splitlines() if " --> " in s]
+    starts = [start for start, _ in intervals]
+    assert len(starts) > 3
+    assert starts == sorted(starts)
+    assert starts[1] < intervals[0][1]  # A real interruption. Don't truncate either speaker.
+    assert text.count("Wait.") == 1
+    assert text.count("Monday.") == 6
