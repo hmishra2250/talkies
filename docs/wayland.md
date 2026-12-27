@@ -182,8 +182,14 @@ In December 2026, whole dictations were tried in a container: GNOME Shell 46 as 
 microphone, and Right Ctrl held on a virtual keyboard (`/dev/uinput`). The words arrived once, and
 the clipboard came back, in a GTK 4 window, GNOME Terminal, foot and kitty. With no text field in
 front, the words stayed on the clipboard and Return wasn't pressed. What was copied before Talkies
-started isn't put back after its first paste: the portal only tells of copies made since. On Sway 1.9, also headless, they were put there with
-`wl-copy`.
+started isn't put back after its first paste: the portal only tells of copies made since. On Sway
+1.9, also headless, they were put there with `wl-copy`.
+
+`scripts/hears-and-types.sh` repeats the main part of that in a clean Ubuntu 24.04, with the real
+service and speech model: a dictation into a GTK window and one into a terminal (foot on Wayland,
+xterm on Xorg), and what was copied before is back each time. GitHub is to run it each Monday and
+when the code that pastes changes (`.github/workflows/dictation.yml`). On Wayland it starts
+dictating with `talkies toggle`, not with a key.
 
 **Not yet tested on a real Wayland login:**
 
