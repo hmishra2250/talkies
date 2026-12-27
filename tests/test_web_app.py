@@ -2793,3 +2793,29 @@ return text();
 """,
     )
     assert "The record can’t be opened" in result and "disk I/O error" in result
+
+
+def test_never_send_shows_local_search_results_without_asking_the_cloud(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+H.routes["/api/meetings/ask"] = () => ({ ok: true, answer: null, preview: true,
+  model: { model: "Claude", cloud: true }, sources: [source("M1", 11, { lines: [
+    said("L2", "M1", 11, 65, "Daniel", "We release on the third.") ] })] });
+go("meetings");
+await H.advance(0);
+S.settings = { switches: { never_send: true } };
+updateAskMeetings();
+const before = answerText();
+typeQuestion("When will we release?");
+await submitQuestion();
+return { before, after: answerText(), requests: H.sent("/api/meetings/ask").map(r => r.body) };
+""",
+    )
+    assert "Never send anything" in result["before"]
+    assert "sent to Anthropic" not in result["before"]
+    assert "We release on the third." in result["after"]
+    assert "Never send anything" in result["after"]
+    assert result["requests"] == [{"question": "When will we release?", "preview": True}]

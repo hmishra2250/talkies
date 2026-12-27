@@ -504,3 +504,57 @@ return chatHtml();
     assert "local Claude Code or Codex sessions" in html
     assert "can’t recall anything already sent" in html
     assert 'data-action="chat-clear-no"' in html
+
+
+def test_never_send_blocks_pending_cloud_chat_but_keeps_history_and_local_chat(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+S.settings = { switches: { never_send: true } };
+S.chat = { ...CHAT_EMPTY, loaded: true, model: claude, target: { transcript_id: 7 },
+  draft: "What changed?", consent, pendingConsent: { question: "What changed?" },
+  thread: thread(msg("assistant", "Earlier answer")) };
+const blocked = chatHtml();
+await askChat({ question: S.chat.draft, consent: "claude-cli" });
+const kept = S.chat.draft;
+Object.assign(S.chat, { pendingConsent: null, model: { model: "Here", cloud: false } });
+return { blocked, kept, sent: posts("/api/meeting/chat/ask"), local: chatHtml() };
+""",
+    )
+    assert "Never send anything" in result["blocked"]
+    assert 'data-action="chat-consent"' not in result["blocked"]
+    assert 'data-input="chat-q"' not in result["blocked"]
+    assert "Earlier answer" in result["blocked"] and "Clear chat" in result["blocked"]
+    assert result["sent"] == [] and result["kept"] == "What changed?"
+    assert 'data-input="chat-q"' in result["local"]
+
+
+def test_cloud_consent_does_not_block_a_later_local_chat(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+H.routes["/api/live"] = () => live("A");
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null, model: claude });
+go("meetings");
+await H.advance(0);
+typeChat("Question for later");
+S.chat.pendingConsent = { question: S.chat.draft };
+S.settings = { switches: { never_send: true } };
+updateMeetings();
+const blocked = chatText();
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null,
+  model: { model: "Here", cloud: false } });
+await loadChat();
+return { blocked, local: chatText(), draft: chatBox()?.value, pending: S.chat.pendingConsent };
+""",
+    )
+    assert "Never send anything" in result["blocked"]
+    assert 'data-action="chat-consent"' not in result["local"]
+    assert result["pending"] is None
+    assert result["draft"] == "Question for later"
