@@ -593,3 +593,28 @@ def test_retried_code_uses_last_word_start_and_zero_variants(identifier, spellin
     assert not chunks._repeats_code(words, [(6.4, 11, spelling, [t + 5 for t in times])])
     assert not chunks._repeats_code(words, [(1.6, 6.5, spelling + " is incorrect", None)])
     assert not chunks._repeats_code(words, [(1.6, 6.5, "AB-9148F.", times[:1])])
+
+
+def test_subword_starts_cover_long_identifiers_without_hiding_real_skipped_speech():
+    from talkies import chunks
+    from talkies.parakeet import _Token, _word_starts
+
+    # A single spoken identifier occupies six seconds. Word timing still needs
+    # exactly one entry per word for seeking and aligning overlapping pieces.
+    samples = np.full(32 * RATE, 0.08, dtype=np.float32)
+    tokens = [_Token(" AZ", 0), _Token("-", 0.1), _Token("239", 2), _Token("016", 4)]
+    times = _word_starts([*tokens, _Token(" next", 6)])
+    assert times == [0, 6]
+    found = chunks._from(20, [(0, 7, "AZ-239016 next", times)])
+    assert found[0][3] == [20, 26]
+    assert chunks.holes(samples, 20, 27, found) == []
+    assert chunks.holes(samples, 20, 32, found) == [(26.3, 32)]
+
+
+def test_delayed_punctuation_does_not_count_as_heard_speech():
+    from talkies import chunks
+    from talkies.parakeet import _Token, _word_starts
+
+    samples = np.full(6 * RATE, 0.08, dtype=np.float32)
+    times = _word_starts([_Token(" Yes", 0), _Token(".", 3), _Token(" no", 5.5)])
+    assert chunks.holes(samples, 0, 6, [(0, 6, "Yes. no", times)]) == [(0.3, 5.2)]

@@ -216,3 +216,51 @@ def test_a_long_dictation_costs_little() -> None:
         spoken_code(said)
     words = len(said.split())
     assert (time.perf_counter() - clock) / 5 < 0.00025 * words  # 150 words: under 40 ms, anywhere
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("Read all caps service underscore api underscore key now.", "Read SERVICE_API_KEY now."),
+        ("Use all caps App underscore id, then stop.", "Use APP_ID, then stop."),
+        ("Set all caps http_port to zero", "Set HTTP_PORT to zero"),
+        (
+            "Please use version underscore one as the example.",
+            "Please use version_one as the example.",
+        ),
+        ("Run with double dash log dash level equals debug.", "Run with --log-level=debug."),
+        (
+            "Add double dash create dash test dash files only after review.",
+            "Add --create-test-files only after review.",
+        ),
+        ("Run with double-dash verbose", "Run with --verbose"),
+        ("Try dash dash no dash cache and dash dash port 1234", "Try --no-cache and --port 1234"),
+        ("Open lib slash v3 underscore one underscore zero dot json", "Open lib/v3_1_0.json"),
+        (
+            "Read files slash two zero two seven underscore zero one underscore init dot sql",
+            "Read files/2027_01_init.sql",
+        ),
+        ("Open src slash test dash one zero two four, please.", "Open src/test-1024, please."),
+    ],
+)
+def test_developer_spelling_in_both_code_paths(said, expected):
+    for commands in (False, True):
+        assert normalize_text(said, code=True, spoken_commands=commands) == expected
+    assert normalize_text(said, code=False, spoken_commands=False) == said
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "The results underscore one basic point.",
+        "The names are all caps and separated by spaces.",
+        "I heard all caps in the instructions.",
+        "The double-dash punctuation looks odd.",
+        "We saw a double dash near the finish.",
+        "The runners dash two three times a week.",
+        "Check one slash two for me.",
+        "The file is route_one or route_two.",
+    ],
+)
+def test_extra_code_cues_leave_ordinary_words_alone(said):
+    assert spoken_code(said) == said

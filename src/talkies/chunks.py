@@ -23,6 +23,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .spoken_numbers import SPOKEN_DIGITS
+
 LOG = logging.getLogger(__name__)
 
 Chances = Callable[[Any], Any]  # as speech_chances
@@ -55,6 +57,17 @@ HOLE_DIP_SECONDS = 1.0  # quieter moments this short (between words, a breath) a
 
 # A recognizer result: (start, end, text, when each word starts or None), in seconds.
 Result = tuple[float, float, str, "list[float] | None"]
+
+
+class WordStarts(list[float]):
+    """One timestamp per word, plus decoder evidence inside a word for gap detection.
+
+    Only word starts go into alignment, subtitles and the saved transcript.
+    """
+
+    def __init__(self, starts: list[float], inner: list[float]):
+        super().__init__(starts)
+        self.inner = inner
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +172,8 @@ def _from(offset: float, results: list[Any]) -> list[Result]:
     for start, end, text, *more in results:
         if text.strip():
             starts = [offset + time for time in more[0]] if more and more[0] else None
+            if starts and isinstance(more[0], WordStarts):
+                starts = WordStarts(starts, [offset + t for t in more[0].inner])
             moved.append((offset + start, offset + end, text.strip(), starts))
     return moved
 
@@ -282,15 +297,6 @@ def loud_windows(samples: Any) -> Any:
     return np.sqrt(power) >= SILENCE_RMS
 
 
-_SPOKEN_DIGIT = {
-    name: str(i)
-    for i, name in enumerate(
-        ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
-    )
-}
-_SPOKEN_DIGIT["oh"] = "0"
-
-
 def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
     """A long identifier has only one word start. Retrying the apparent gap
     inside it can add the very same letters or digits spelled out. Keep a
@@ -303,7 +309,7 @@ def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
             part = _bare(word)
             if part in {"dash", "hyphen"}:
                 continue
-            part = _SPOKEN_DIGIT.get(part, part)
+            part = SPOKEN_DIGITS.get(part, part)
             if len(part) != 1 and not (
                 part.isdigit() or (any(c.isdigit() for c in part) and "-" in word)
             ):
@@ -347,12 +353,14 @@ def holes(
     import numpy as np
 
     times: list[float] = []
+    inner: list[float] = []
     for _start, _end, text, starts in results:
         words = str(text).split()
         if words and not (starts and len(starts) == len(words)):
             return []
         times += [float(t) for t in starts or []]
-    times.sort()
+        if isinstance(starts, WordStarts):
+            inner.extend(t for t in starts.inner if start <= t < end)
     window = int(SILENCE_WINDOW_SECONDS * SAMPLE_RATE)
     first, last = max(0, int(start * SAMPLE_RATE)), min(len(samples), int(end * SAMPLE_RATE))
     count = (last - first) // window
@@ -369,7 +377,9 @@ def holes(
     loud = rms >= max(SILENCE_RMS, HOLE_LEVEL * speech)
     dip = round(HOLE_DIP_SECONDS / SILENCE_WINDOW_SECONDS)
     found = []
-    edges = [None, *times, None]
+    # A long ID or amount can have several seconds of tokens after its only
+    # word start. Retry only uncovered speech, keeping the word-based level.
+    edges = [None, *sorted(times + inner), None]
     for before, after in zip(edges, edges[1:], strict=False):
         # From half a second after the word before it (that word's own sound) to the next word.
         lo = start if before is None else before + 2 * SILENCE_WINDOW_SECONDS

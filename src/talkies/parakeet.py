@@ -571,17 +571,24 @@ def _word_starts(tokens: list[Any]) -> list[float] | None:
     """
 
     starts = []
+    inner = []
     space = True  # a word starts at the first token, and after a space
     for token in tokens:
         text = str(token.text)
         if (space or text.startswith(" ")) and text.strip():
             starts.append(round(float(token.start), 2))
+        elif any(c.isalnum() for c in text):
+            # Spelling out a single code may take longer than a whole sentence.
+            # A late punctuation mark alone is no evidence of speech.
+            inner.append(float(token.start))
         if text.strip():
             space = text.endswith(" ")
         elif text:
             space = True
     text = "".join(str(token.text) for token in tokens)
-    return starts if starts and len(starts) == len(text.split()) else None
+    if not starts or len(starts) != len(text.split()):
+        return None
+    return chunks.WordStarts(starts, inner) if inner else starts
 
 
 class _Stream:
