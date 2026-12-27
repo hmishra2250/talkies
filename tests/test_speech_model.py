@@ -23,7 +23,12 @@ V2 = parakeet.PREVIOUS
 def _have(monkeypatch, *names: str, runtime: bool = True) -> None:
     """These models are downloaded, no others; Parakeet's runtime installed or not."""
 
+    from talkies import transcriber
+
+    # The service and the transcriber must see the same cache, regardless of the host.
     monkeypatch.setattr(speech_model, "on_disk", lambda name: name in names)
+    monkeypatch.setattr(parakeet, "available", lambda name: name in names)
+    monkeypatch.setattr(transcriber, "whisper_installed", lambda name: name in names)
     monkeypatch.setattr(parakeet, "runtime_installed", lambda: runtime)
 
 
@@ -535,7 +540,9 @@ def test_a_cached_model_warmup_failure_is_reported_and_can_be_retried(
     instance = _first_run(tmp_path, monkeypatch)
     _have(monkeypatch, PARAKEET)
     monkeypatch.setattr(daemon, "notify", lambda *args, **kwargs: None)
-    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: MissingTranscriber())
+    monkeypatch.setattr(
+        daemon, "make_transcriber", lambda config, **_: MissingTranscriber(PARAKEET)
+    )
     instance._use_new_model()
     instance.warm_model()
     status = instance.status()
