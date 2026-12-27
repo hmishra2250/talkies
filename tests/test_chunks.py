@@ -572,3 +572,24 @@ def test_recovery_inside_a_spelled_code_only_skips_a_matching_spelling(identifie
     assert not chunks._repeats_code(words, [(1.5, 5.8, letters + " is wrong", None)])
     assert not chunks._repeats_code(words, [(6.3, 10.0, letters, None)])
     assert not chunks._repeats_code(words, [(1.5, 5.8, "five six seven nine", None)])
+
+
+@pytest.mark.parametrize(
+    ("identifier", "spelling"),
+    [
+        ("ZX-820-Z", "X dash eight two O dash Z."),
+        ("527-550-0184", "two seven dash five five oh dash zero one eight four"),
+        ("ABC-7281D", "BC-7281D."),
+    ],
+)
+def test_retried_code_uses_last_word_start_and_zero_variants(identifier, spelling) -> None:
+    from talkies import chunks
+
+    words = [(0.0, 9.0, f"Code {identifier} today", [0.0, 1.0, 6.0])]
+    times = np.linspace(1.6, 5.7, len(spelling.split())).tolist()
+    # Segment ends include decoder padding. Its last token still starts inside the code.
+    retried = [(1.6, 6.5, spelling, times)]
+    assert chunks._repeats_code(words, retried)
+    assert not chunks._repeats_code(words, [(6.4, 11, spelling, [t + 5 for t in times])])
+    assert not chunks._repeats_code(words, [(1.6, 6.5, spelling + " is incorrect", None)])
+    assert not chunks._repeats_code(words, [(1.6, 6.5, "AB-9148F.", times[:1])])

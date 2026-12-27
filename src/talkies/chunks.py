@@ -288,6 +288,7 @@ _SPOKEN_DIGIT = {
         ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
     )
 }
+_SPOKEN_DIGIT["oh"] = "0"
 
 
 def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
@@ -303,13 +304,23 @@ def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
             if part in {"dash", "hyphen"}:
                 continue
             part = _SPOKEN_DIGIT.get(part, part)
-            if len(part) != 1:
+            if len(part) != 1 and not (
+                part.isdigit() or (any(c.isdigit() for c in part) and "-" in word)
+            ):
                 return False
             letters.append(part)
-    if len(letters) < 4:
+    if len("".join(letters)) < 4:
         return False
-    spelling = "".join(letters)
+    # A spoken O inside a code can be the letter or a zero. Match either only
+    # against a known identifier in the same audio span.
+    spelling = "".join("[o0]" if part == "o" else re.escape(part) for part in letters)
     first, last = extra[0][0], extra[-1][1]
+    words = extra[-1][2].split()
+    starts = extra[-1][3]
+    if starts and len(starts) == len(words):
+        # Decoder padding can put the segment end beyond the next word even
+        # when the last recovered token starts inside the original identifier.
+        last = starts[-1]
     for _, end, text, starts in results:
         words = text.split()
         if not starts or len(starts) != len(words):
@@ -319,7 +330,7 @@ def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
                 begin <= first
                 and last <= stop + SAME_WORD_SECONDS
                 and ("-" in word or any(c.isdigit() for c in word))
-                and _bare(word).endswith(spelling)
+                and re.search(spelling + "$", _bare(word)) is not None
             ):
                 return True
     return False
