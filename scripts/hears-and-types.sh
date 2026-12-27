@@ -43,7 +43,7 @@ else
   packages+=(gnome-shell gnome-session-bin xdg-desktop-portal xdg-desktop-portal-gnome
     xdg-desktop-portal-gtk xwayland mutter-common gsettings-desktop-schemas dconf-cli
     dconf-gsettings-backend gnome-settings-daemon-common pipewire wireplumber adwaita-icon-theme
-    fonts-dejavu-core libgl1-mesa-dri libegl1 libglib2.0-bin foot wl-clipboard)
+    fonts-dejavu-core libgl1-mesa-dri libegl1 libglib2.0-bin foot)
 fi
 sudo=(); [[ "$(id -u)" == 0 ]] || sudo=(sudo)
 "${sudo[@]}" apt-get update -qq
@@ -110,20 +110,25 @@ wayland_desktop() {
   export XDG_CURRENT_DESKTOP=GNOME WAYLAND_DISPLAY=wayland-0 GSETTINGS_BACKEND=dconf
   rm -rf /run/systemd/seats # no logind in a container: GNOME Shell then uses its stand-in
   mkdir -p /run/dbus /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
-  [[ -S /run/dbus/system_bus_socket ]] || begin system-bus dbus-daemon --system --nofork
-  until_ok 10 "the system bus" test -S /run/dbus/system_bus_socket
+  system_bus() {
+    gdbus call --system --timeout 2 -d org.freedesktop.DBus -o / -m org.freedesktop.DBus.GetId
+  }
+  if ! system_bus >/dev/null 2>&1; then
+    begin system-bus dbus-daemon --system --nofork --nopidfile
+    until_ok 10 "the system bus" system_bus
+  fi
   begin pipewire pipewire
   begin wireplumber wireplumber
   gsettings set org.gnome.shell welcome-dialog-last-shown-version 9999
   begin gnome-shell gnome-shell --headless --wayland --virtual-monitor 1280x800
   until_ok 60 "GNOME Shell" test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-  export DISPLAY=:0
+  until_ok 30 "Xwayland" grep -q "public X11 display" "$MINE/gnome-shell.log"
+  DISPLAY="$(sed -n 's/.*public X11 display \(:[0-9]*\).*/\1/p' "$MINE/gnome-shell.log" | head -1)"
+  export DISPLAY
+  XAUTHORITY="$(compgen -G "$XDG_RUNTIME_DIR/.mutter-Xwaylandauth.*")"; export XAUTHORITY
   # What gnome-session does at a login: the session's environment, for what D-Bus starts.
-  dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP \
-    XDG_SESSION_TYPE XDG_RUNTIME_DIR HOME PULSE_SERVER
-  until_ok 30 "GNOME's desktop, without its overview" gdbus call --session -d org.gnome.Shell \
-    -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive \
-    "<false>"
+  dbus-update-activation-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY \
+    XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR HOME PULSE_SERVER
   # GNOME asks "Allow remote interaction?" as Talkies starts. This allows it, as a person would.
   begin dialog /usr/bin/python3 -I scripts/e2e/allow_remote_interaction.py
 }
@@ -166,8 +171,6 @@ if [[ "$DESKTOP" == x11 ]]; then
   terminal=(xterm -title terminal -xrm
     'XTerm.vt100.translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)'
     -e "${keeps[@]}")
-  copy() { xclip -selection clipboard -in >/dev/null 2>&1; }
-  copied() { timeout 5 xclip -selection clipboard -out; }
   in_front() { # the window's title
     until_ok 30 "the $1 window" xdotool search --name "^$1\$"
     timeout 20 xdotool search --name "^$1\$" windowactivate --sync
@@ -175,10 +178,17 @@ if [[ "$DESKTOP" == x11 ]]; then
 else
   field=(env GDK_BACKEND=wayland "${field[@]}")
   terminal=(foot "${keeps[@]}")
-  copy() { wl-copy >/dev/null 2>&1; }
-  copied() { timeout 5 wl-paste --no-newline; }
-  in_front() { sleep 5; } # a new window gets the focus, and nobody can be asked which one has it
+  in_front() {
+    # GNOME shows its overview once it has started. Without that a new window gets the focus;
+    # which one has it, nobody can be asked.
+    until_ok 30 "GNOME's desktop" gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell \
+      -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<false>"
+    sleep 4
+  }
 fi
+# On Wayland too, through Xwayland: wl-copy would need the keyboard, which the window has.
+copy() { timeout 5 xclip -selection clipboard -in >/dev/null 2>&1; }
+copied() { timeout 5 xclip -selection clipboard -out; }
 came_back() { [[ "$(copied)" == "$COPIED" ]]; }
 press() { if [[ "$1" == hold ]]; then xdotool "$2" Control_R; else "$TALKIES" toggle >/dev/null; fi; }
 
