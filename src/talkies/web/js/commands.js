@@ -86,7 +86,7 @@ async function startNote() {
 
 async function startMeeting() {
   go("meetings");
-  await meetingCommand("start", {});
+  await openRecordConsent();
 }
 
 function modeChoices(now, run) {

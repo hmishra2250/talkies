@@ -255,8 +255,8 @@ async function loadSoundApps() {
 }
 
 // Saves a switch or a choice, and what the page has to look at again because of it.
-async function saveOption(key, value) {
-  const response = await sendJson("/api/options", "POST", { key, value });
+async function saveOption(key, value, { within = 0 } = {}) {
+  const response = await sendJson("/api/options", "POST", { key, value }, { within });
   S.settings = response.settings || S.settings;
   delete S.optDraft[key];
   if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
@@ -271,6 +271,7 @@ async function saveOption(key, value) {
 
 async function setValue(key, value) {
   const was = optionNow(key);
+  if (was !== value && unattendedRecording(key, value)) return openRecordConsent({ key, value, was });
   try {
     const { pending } = await saveOption(key, value);
     if (pending) showToast("Saved. It applies once this recording ends");
