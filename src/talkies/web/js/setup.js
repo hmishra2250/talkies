@@ -358,6 +358,7 @@ function viewModel() {
     const ready = model.usable && !pending;
     const action = pending || !ready || service.model_upgrade || failed;
     html = why + (meeting ? "" : setupModelChoices(pending));
+    if (!meeting && !pending) html += cachedModelChoices(S.speech);
     if (ready) html += `<p class="state ok">${svg("check")}Downloaded. ${esc(model.name)} is ready for dictation.</p>`;
     if (meeting) {
       html += '<p class="state">A meeting model is downloading. You can choose another model when it finishes.</p>';

@@ -79,6 +79,19 @@ Coming from another dictation app? The link under the steps opens
 
 How far you got is in `~/.local/state/talkies/setup.json`.
 
+### Reuse a downloaded speech model
+
+In setup’s speech model step, or in Settings under Speech, **Already on this computer**
+shows compatible models whose complete, supported files Talkies found in the shared model
+cache. Choose **Use this model** to select one without downloading it again. The size shown
+is the model files already here. Reusing a model keeps its speech loader offline, including
+after restarting Talkies, and preserves your general download preference. Talkies leaves files in place, so another app can keep using
+them. Only models that support your selected language appear.
+
+Talkies checks the copy again when you choose it. If it has disappeared or is incomplete,
+choose another model or download the recommended one. Loading can still fail if files are
+corrupt; setup reports that failure and offers the existing local retry.
+
 ## Home
 
 Home leads with what is waiting for you. A meeting in your calendar within the hour comes first (if

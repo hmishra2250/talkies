@@ -285,6 +285,8 @@ def make_transcriber(
 
     from . import nano, parakeet, qwen
 
+    if config.local_model and config.model.removeprefix("whisper:") == config.local_model:
+        config = replace(config, offline=True)
     resolved = replace(config, model=resolve_model(config, strict=strict))
     if nano.is_nano(resolved.model):
         engine = nano.NanoTranscriber(resolved)

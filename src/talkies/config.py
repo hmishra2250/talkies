@@ -89,6 +89,8 @@ class TranscriptionConfig:
     # model when the user asks (the window's Download button, the menu bar, or
     # `talkies download-model`); nothing downloads it on its own.
     offline: bool = True
+    # Explicitly reused cached model. Its loader stays offline even if offline is false.
+    local_model: str = ""
     # Keep the model loaded this long after the last use; releasing it restarts the service.
     model_idle_timeout_seconds: int = 1800
     # CPU threads for transcription; 0 picks the fastest for this machine.

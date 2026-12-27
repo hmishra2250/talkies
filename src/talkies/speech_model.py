@@ -9,6 +9,7 @@ bar's Download Speech Model, or ``talkies download-model``. Nothing downloads it
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import threading
 import time
@@ -704,6 +705,84 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             }
         )
     return choices
+
+
+def cached_copy(name: str) -> int | None:
+    """Size of a complete, known snapshot. This only reads the shared hub cache.
+
+    The load itself still checks the model. A cache can disappear after this check.
+    Arbitrary configured paths and unpinned repositories are never advertised here.
+    """
+
+    from huggingface_hub import constants
+    from huggingface_hub.file_download import repo_folder_name
+
+    try:
+        repo, _patterns = source(name)
+        pinned = revision(repo)
+        if not pinned or not on_disk(name):
+            return None
+        folder = local_path(name)
+        if folder is None:
+            return None
+        hub = Path(constants.HF_HUB_CACHE).resolve()
+        root = (hub / repo_folder_name(repo_id=repo, repo_type="model")).resolve()
+        if root.parent != hub:
+            return None
+        folder = folder.resolve()
+        revisions = parakeet.versions(repo) if parakeet.is_parakeet(name) else (pinned,)
+        if folder.parent != root / "snapshots" or folder.name not in revisions:
+            return None
+        if parakeet.is_parakeet(name):
+            files = (
+                ["config.json", "model.safetensors"]
+                if parakeet.use_mlx()
+                else [
+                    "config.json",
+                    "vocab.txt",
+                    "encoder-model.int8.onnx",
+                    "decoder_joint-model.int8.onnx",
+                ]
+            )
+        elif qwen.is_qwen(name):
+            files = qwen.FILES
+        elif nano.is_nano(name):
+            files = nano.FILES
+        else:
+            files = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json"]
+        total = 0
+        for file in files:
+            item = (folder / file).resolve(strict=True)
+            # Recent hub versions share content-addressed blobs between repositories.
+            trusted = item.is_relative_to(root) or item.is_relative_to(hub / "blobs")
+            if not trusted or not item.is_file():
+                return None
+            size = item.stat().st_size
+            if not size:
+                return None
+            total += size
+        config = folder / "config.json"
+        if config.stat().st_size > 2_000_000:
+            return None
+        if not isinstance(json.loads(config.read_text(encoding="utf-8")), dict):
+            return None
+        return total
+    except (OSError, ValueError, KeyError, ImportError, RuntimeError):
+        return None
+
+
+def cached_models(config: TranscriptionConfig) -> list[dict[str, Any]]:
+    """Known complete copies that can serve the chosen language, without a download."""
+
+    found = []
+    for choice in model_choices(config):
+        if choice["value"] == "auto" or not choice["downloaded"] or not choice["speaks"]:
+            continue
+        name = disk_name(choice["value"])
+        size = cached_copy(name)
+        if size:
+            found.append({"value": choice["value"], "label": choice["label"], "bytes": size})
+    return found
 
 
 def disk_name(model: str) -> str:

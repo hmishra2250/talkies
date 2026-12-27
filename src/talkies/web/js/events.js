@@ -452,6 +452,9 @@ async function onClick(event) {
     case "calendar-remove":
       await setCalendar("calendar_ics", ""); // the service deletes its copy too
       break;
+    case "speech-reuse":
+      await reuseSpeechModel(target.dataset.model);
+      break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
       break;

@@ -430,6 +430,7 @@ SPEECH_SETTINGS = (
     "vad_filter",
     "initial_prompt",
     "offline",
+    "local_model",
 )
 
 
@@ -9209,6 +9210,15 @@ class TalkiesService:
             "meeting_reminder",
         }:
             return self._set_calendar(key, value)
+        if key == "reuse_model":
+            available = {
+                item["value"] for item in speech_model.cached_models(self.config.transcription)
+            }
+            if not isinstance(value, str) or value not in available:
+                raise ValueError(
+                    "That local model is no longer available. Choose another model or download it."
+                )
+            return self._set_speech("model", value, local=True)
         if key in {"language", "model"}:
             return self._set_speech(key, value)
         if key == "meeting_model":
@@ -9426,7 +9436,7 @@ class TalkiesService:
             "dictation_text": whole.choices(),
         }
 
-    def _set_speech(self, key: str, value: object) -> dict[str, Any]:
+    def _set_speech(self, key: str, value: object, *, local: bool = False) -> dict[str, Any]:
         """The language or speech model from Settings: checked against what is offered here,
         saved, and in use from the next recording. A language the chosen model doesn't know
         puts the model back to Automatic, which finds one that does, until a language it knows
@@ -9436,6 +9446,8 @@ class TalkiesService:
         if not isinstance(value, str):
             raise ValueError(f"The {key} is a name")
         changes: dict[str, str] = {key: value}
+        if key == "model":
+            changes["local_model"] = speech_model.disk_name(value) if local else ""
         if key == "language":
             now = {name: getattr(config, name) for name in ("model", "meeting_model")}
             chosen = {
@@ -9556,6 +9568,7 @@ class TalkiesService:
             "languages": speech_model.language_choices(config),
             "model": config.model,
             "models": speech_model.model_choices(config),
+            "cached_models": speech_model.cached_models(config),
             "in_use": self._model_name,
             # Settings, Meetings: "" is the same model as dictation.
             "meeting_model": config.meeting_model,
