@@ -231,12 +231,14 @@ from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     DISK_FULL,
+    FOLDER_GONE,
     MIC_SILENT,
     MIC_STOPPED,
     SILENCE_CHECK_SECONDS,
     ActiveRecording,
     LastPaste,
     Typed,
+    folder_gone,
 )
 from .recording_health import inspect_audio
 from .seams import after_pauses, joined
@@ -3612,6 +3614,12 @@ class TalkiesService:
             if self._tell_disk_full(active):
                 publish(self._recording_state())
             return
+        if gone := folder_gone(active.path):  # nor here
+            if active.warning != FOLDER_GONE:
+                active.warning = FOLDER_GONE
+                notify(*gone, urgency="critical")
+                publish(self._recording_state())
+            return
         warning = None
         # Before it opened, hearing.py says so and looks for another.
         opened = active.hearing is None or active.hearing.opened
@@ -4334,6 +4342,10 @@ class TalkiesService:
             notify("The disk is full", error, urgency="critical")
         elif not empty and (full or unsaved is not None):
             error = self._say_kept(message, health["audio_seconds"], full, unsaved, quietly)
+        elif empty and (gone := folder_gone(path)):
+            self._say({"kind": "error", "message": FOLDER_GONE, "detail": "Connect its disk"})
+            if active.warning != FOLDER_GONE:  # else it was said as it happened
+                notify(*gone, urgency="critical")
         elif empty:
             path.unlink(missing_ok=True)
             self._say(

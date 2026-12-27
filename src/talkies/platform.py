@@ -60,6 +60,8 @@ def in_words(exc: BaseException) -> str:
         return f"Talkies isn’t allowed to use {there}. Look at who may read and write there."
     if exc.errno == errno.EROFS:
         return f"{where or 'The disk'} can only be read, not written to."
+    if exc.errno == errno.EEXIST and where and not Path(exc.filename).exists():  # a link to it
+        return f"{tilde(exc.filename)} is on a disk that isn’t there. Connect it, then try again."
     if exc.errno == errno.ENOENT and where:
         return f"Something Talkies needs isn’t in {where} any more."
     return f"The computer said: {exc.strerror}."

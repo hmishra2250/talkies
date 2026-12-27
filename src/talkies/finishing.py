@@ -74,6 +74,7 @@ from .recording import (
     ActiveRecording,
     LastPaste,
     Typed,
+    folder_gone,
 )
 from .store import EMPTY_WAV_BYTES, _wav_seconds, recording_sidecar
 from .text import apply_backtrack, apply_snippets, take_submit_command
@@ -378,6 +379,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                 service._stop_speakers(active)
                 # Keep a diagnostic entry for sustained attempts and typed meeting
                 # notes, without filling History with accidental shortcut taps.
+                gone = folder_gone(active.path)
                 if not run.cancelled and (
                     recorded >= SILENCE_CHECK_SECONDS or active.notes.strip() or active.chat_thread
                 ):
@@ -385,6 +387,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                     return service._save_failed_recording(
                         active,
                         getattr(service.recorder, "refusal", None)
+                        or (gone and gone[1])
                         or "No audio captured. Check the microphone before recording again.",
                         error_type=type(exc).__name__,
                         full=disk_full(exc),
