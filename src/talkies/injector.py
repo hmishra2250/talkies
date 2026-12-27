@@ -783,8 +783,8 @@ def _wayland_press(combo: str) -> None:
             raise UndoByHand("Ctrl+Z") from exc
         if exc.kind == "refused":
             raise PasteNotAllowed(
-                f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
-                "to be asked again."
+                f"{exc}. The text is on the clipboard: paste it with Ctrl+V. To be asked again, "
+                "run talkies restart in a terminal."
             ) from exc
         if exc.kind == "no_portal":
             raise PasteNotAllowed(

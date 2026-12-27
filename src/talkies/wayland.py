@@ -583,6 +583,7 @@ def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]
         advice.append(
             "Paste: when Talkies starts, GNOME asks once to allow remote interaction. "
             "Turn on Allow Remote Interaction, keep Allow Clipboard Access on, then choose "
-            "Share; it is remembered after that."
+            "Share; it is remembered after that. If you missed or refused it, talkies restart "
+            "asks again."
         )
     return checks, advice

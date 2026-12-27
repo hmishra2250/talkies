@@ -23,7 +23,9 @@ models (about 3.4 GB on Apple Silicon; on Linux 1.6 GB, or 2.5 GB with an NVIDIA
      Settings › Privacy & Security. Talkies takes them up within a few seconds, and starts again by
      itself if it has to. If `talkies doctor` shows `✗` for one whose switch is on, it is from before
      an update: turn it off and on again. Don't try to grant these from a script.
-   - **Linux on Wayland:** `sudo usermod -aG input $USER`, then log out and in, for the talk key.
+   - **Linux on Wayland:** as Talkies starts, GNOME asks to allow remote interaction, for pasting:
+     turn on **Allow Remote Interaction**, then choose **Share**. For the talk key,
+     `sudo usermod -aG input $USER`, then log out and in, or restart if that isn't enough.
 5. Run `talkies doctor` again and read its lines to the user. `✗` marks what is missing.
 
 Then let them try it: click into a text field, hold **fn** (Mac) or **Right Ctrl** (Linux), speak,

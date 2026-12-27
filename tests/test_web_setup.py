@@ -1071,6 +1071,25 @@ return part("step-state");
 """,
     )
     assert "can’t hear your keys yet" in result and 'data-step="access"' in result
+    assert "Super" not in result
+
+
+def test_on_wayland_the_first_dictation_need_not_wait_for_a_new_login(tmp_path: Path) -> None:
+    """The talk key needs one, GNOME's shortcut doesn't: the rehearsal only said "not yet"."""
+
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access = [{ key: "keyboards", state: "needed", log_in_again: true, command: "" }];
+await open();
+await step("try");
+await H.advance(400);
+return part("step-state");
+""",
+        search="?skin=gnome",
+    )
+    assert "can’t hear your keys yet" in result and "Ctrl + Super + Space" in result
     assert RETRY not in result  # nothing to try until it is allowed; the page sees that itself
 
 

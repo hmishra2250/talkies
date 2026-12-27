@@ -892,6 +892,9 @@ def test_doctor_checks_on_wayland(monkeypatch) -> None:
     assert checks["paste: Wayland helper (python3-gi)"] is True
     assert "paste: allowed in GNOME's dialog" not in checks  # advice, not a failure
     assert any("sudo usermod -aG input $USER" in line for line in advice)
+    assert any(
+        "GNOME asks once" in line and "talkies restart asks again" in line for line in advice
+    )
     # Share can't be chosen before that switch is on.
     assert any("GNOME asks once" in line and "Turn on Allow Remote" in line for line in advice)
     wayland.token_path().parent.mkdir(parents=True, exist_ok=True)

@@ -587,7 +587,7 @@ function tryFailure(trial) {
   const microphone = { step: "microphone", link: "Test the microphone" };
   if (!trial.phase && !trial.item && keyIsDeaf()) {
     if (S.setup.talk_key?.on === false) return { what: "The talk key is turned off.", how: `Turn it on under Keys in ${pageLabel("settings")}.`, waits: true };
-    return { what: "Talkies can’t hear your keys yet.", how: lacks ? "It has to be allowed first." : mac() ? "Everything is allowed, so it only has to start again." : "Run talkies restart in a terminal.", waits: true, ...(lacks ? permissions : { restart: mac() }) };
+    return { what: "Talkies can’t hear your keys yet.", how: lacks ? (mac() ? "It has to be allowed first." : "It has to be allowed first. Until then, press Ctrl + Super + Space, read the line, and press it again.") : mac() ? "Everything is allowed, so it only has to start again." : "Run talkies restart in a terminal.", waits: true, ...(lacks ? permissions : { restart: mac() }) };
   }
   switch (trial.phase) {
     case "key":
