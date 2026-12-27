@@ -1950,6 +1950,10 @@ class TextInjector:
     def _copy_selection_wayland(self, unmoved: Callable[[], None]) -> str | None:
         target = wayland.active_target()
         shortcut = "ctrl+shift+c" if _wayland_terminal(target) else "ctrl+c"
+        if target is None and wayland.unnamed_terminal_runs():
+            # Copies in browsers, editors and GTK's and Qt's apps too, and doesn't interrupt the
+            # program when it is one of those terminals after all.
+            shortcut = "ctrl+insert"
         previous = _wayland_saved()
         if previous == wayland.UNREADABLE:
             return None  # it couldn't be put back: not touched

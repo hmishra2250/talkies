@@ -139,8 +139,8 @@ with. As it can't tell which app it is, while such a terminal is open:
 - line breaks go into the terminal as they are, where GNOME Terminal gets spaces. A shell with
   bracketed paste (bash 5.1, zsh, fish) waits for Return; an older one runs the first line;
 - the pill's Undo presses nothing and says "Press Ctrl+Z": in a terminal that suspends the program;
-- Command Mode, transforms and Read aloud still press Ctrl+C for the selection, which in such a
-  terminal interrupts the program. Use them in an app with a name.
+- Command Mode, transforms and Read aloud copy the selection with Ctrl+Insert, as Ctrl+C would
+  interrupt a terminal's program. In such a terminal it copies nothing, and bash may show `5~`.
 
 An app that pastes asks the portal for the text. When none has within about two seconds of the
 paste key, nothing was pasted: the text stays on the clipboard, and Talkies says so. Return
@@ -178,7 +178,8 @@ This module only finds which app is in front. Reading the text on screen for con
 In December 2026, whole dictations were tried in a container: GNOME Shell 46 as above, a virtual
 microphone, and Right Ctrl held on a virtual keyboard (`/dev/uinput`). The words arrived once, and
 the clipboard came back, in a GTK 4 window, GNOME Terminal, foot and kitty. With no text field in
-front, the words stayed on the clipboard. On Sway 1.9, also headless, they were put there with
+front, the words stayed on the clipboard and Return wasn't pressed. What was copied before Talkies
+started isn't put back after its first paste: the portal only tells of copies made since. On Sway 1.9, also headless, they were put there with
 `wl-copy`.
 
 **Not yet tested on a real Wayland login:**

@@ -119,7 +119,7 @@ class KeyPortal(wayland_helper.Portal):
 
     def __init__(self) -> None:
         self.session, self.xkb, self.sent = "session", None, []
-        self.asked = self.asked_at_offer = 0
+        self.asked, self.asked_at_offer, self.own = 0, 0, True
 
     def _call(self, _iface, method, args):
         self.sent.append((method, *args[1][2:]))
@@ -654,7 +654,9 @@ def test_helper_knows_whether_an_app_asked_since_the_paste_key(monkeypatch) -> N
     transfer()
     portal.keys("ctrl+v")
     assert asked() is False
-    portal.own = False  # another app's copy now: whose text was asked for isn't known
+    portal.own = False  # something else was copied before any app had asked: it pasted that
+    assert asked() is False
+    portal.keys("ctrl+v")  # not this one's text (it is xclip's): nothing is known
     assert asked() is None
 
 
@@ -755,6 +757,12 @@ def test_wayland_undo_and_selection(monkeypatch) -> None:
     fake = FakeWayland(["wayland:9:gnome-terminal-server"]).install(monkeypatch)
     with pytest.raises(injector.InjectionError, match="terminal"):
         injector.TextInjector().undo()
+    # No app named, and foot is open: Ctrl+C would interrupt what runs there.
+    fake = FakeWayland([None]).install(monkeypatch)
+    monkeypatch.setattr(wayland, "press", copy)
+    monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: True)
+    assert injector.TextInjector().copy_selection() == "the selection"
+    assert fake.pressed == ["ctrl+insert"]
 
 
 def test_wayland_clipboard_falls_back_to_xclip_through_xwayland(monkeypatch) -> None:

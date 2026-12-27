@@ -60,6 +60,7 @@ KEYSYMS = {
     "alt": 0xFFE9,
     "super": 0xFFEB,
     "return": 0xFF0D,
+    "insert": 0xFF63,
     "a": 0x61,
     "c": 0x63,
     "v": 0x76,
@@ -649,7 +650,7 @@ class Portal:
                 # GNOME asks once itself, at once. A program that does too (a virtual machine's
                 # shared clipboard) may paste what it has, and ask for nothing more.
                 early = self.asked - self.asked_at_offer > 1
-                self.asked_at_paste = None if early else self.asked
+                self.asked_at_paste = None if early or not self.own else self.asked
             pressed: list[tuple[int, str]] = []
             try:
                 for key, how in presses:
@@ -664,10 +665,10 @@ class Portal:
 
     def paste_asked(self) -> bool | None:
         """Whether an app has asked for the text since the last paste key: one that pastes
-        does. None where that can't be told: the clipboard isn't shared or isn't this one's, or
-        something else read the text before the key."""
+        does. None where that can't be told: the text wasn't offered here, or something else read
+        it before the key. Once something else is copied, nobody asks here any more."""
 
-        if not (self.session and self.clipboard and self.own) or self.asked_at_paste is None:
+        if not (self.session and self.clipboard) or self.asked_at_paste is None:
             return None
         return self.asked > self.asked_at_paste
 
