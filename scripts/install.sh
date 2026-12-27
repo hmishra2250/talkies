@@ -90,6 +90,9 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
     printf "\nThe packages couldn't be installed. If sudo is missing or refused you, as on a Debian set\n" >&2
     printf 'up with a root password, run this as root (su -), then this script again as yourself:\n' >&2
     printf '  apt-get install %s\n' "${missing_packages[*]}" >&2
+    if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
+      printf '  usermod -aG input %s    # to hold a key to talk; then log out and back in\n' "$(id -un)" >&2
+    fi
     exit 1
   fi
   for package in "${!MINIMUM_VERSIONS[@]}"; do
@@ -137,8 +140,12 @@ if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then  # before Talkies starts: that
 fi
 "$TALKIES_BIN" install --hotkey "${TALKIES_HOTKEY:-<Control><Super>space}"
 if [[ "${XDG_SESSION_TYPE:-}" == wayland ]] && ! id -nG | tr ' ' '\n' | grep -qx input; then
-  printf 'To hold a key (Right Ctrl), let Talkies read the keyboards, then log out and back in:\n'
-  printf '  sudo usermod -aG input $USER\n'
+  if id -nG "$(id -un)" | tr ' ' '\n' | grep -qx input; then  # since this login
+    printf 'To hold a key (Right Ctrl), log out and back in: you are in the input group now.\n'
+  else
+    printf 'To hold a key (Right Ctrl), let Talkies read the keyboards, then log out and back in:\n'
+    printf '  sudo usermod -aG input $USER\n'
+  fi
   printf 'Until then, Ctrl+Super+Space starts and stops.\n'
 fi
 checked=ok
