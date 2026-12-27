@@ -137,3 +137,46 @@ def test_a_file_that_is_there_is_left_unless_it_was_named(
     notes.write_text("old")
     assert cli.main(["transcribe", names[0], "-o", str(notes)]) == 0  # a file they named
     assert notes.read_text() == "Hello\n"
+
+
+@pytest.mark.parametrize("speakers", [False, True])
+@pytest.mark.parametrize("written", [False, True])
+def test_cli_written_files_format_code_and_numbers_without_spoken_commands(
+    tmp_path: Path, monkeypatch, capsys, speakers, written
+) -> None:
+    from talkies import cli, diarize, transcriber
+
+    said = "um, open src slash index dot ts. Use port eighty eighty. New paragraph is just speech."
+
+    class Recognizer:
+        def transcribe_samples(self, _samples):
+            return [(0.0, 6.0, said)]
+
+        def transcribe_words(self, _samples):
+            return [(0.0, 6.0, said, [n * 6 / len(said.split()) for n in range(len(said.split()))])]
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(transcriber, "make_transcriber", lambda *_a, **_k: Recognizer())
+    monkeypatch.setattr(diarize, "available", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        diarize,
+        "run",
+        lambda *_a, **_k: {"turns": [[0.0, 6.0, 7]], "voices": {"7": {}}},
+    )
+    source = tmp_path / "dictation.wav"
+    _wav(source, 6.0)
+    args = ["transcribe", str(source), "--format", "json"]
+    if speakers:
+        args.append("--speakers")
+    if written:
+        args.append("--written")
+    assert cli.main(args) == 0
+    lines = json.loads(capsys.readouterr().out)
+    assert len(lines) == 1
+    assert lines[0]["text"] == (
+        "Open src/index.ts. Use port 8080. New paragraph is just speech."
+        if written
+        else "Open src slash index dot ts. Use port eighty eighty. New paragraph is just speech."
+    )
+    assert (lines[0]["start"], lines[0]["end"]) == (0.0, 6.0)
+    assert ("speaker" in lines[0]) == speakers

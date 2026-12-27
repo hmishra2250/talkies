@@ -1378,6 +1378,7 @@ talkies transcribe interview.m4a                 # text on stdout
 talkies transcribe talk.mp4 -o talk.srt          # SRT subtitles (or .vtt, .json, .txt)
 talkies transcribe *.mp3 -f vtt                  # several: writes each FILE.vtt beside it
 talkies transcribe call.wav --model whisper:small.en
+talkies transcribe instructions.wav --written   # write spoken paths and developer numbers
 ```
 
 With several files, one whose text or subtitles file is there already is left out, and you are told;
@@ -1385,7 +1386,11 @@ With several files, one whose text or subtitles file is there already is left ou
 
 Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
 84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
-Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.
+Fillers, replacements and dictionary spellings apply as in meetings. Add **`--written`** to
+format spoken code and developer numbers locally, for example “src slash index dot ts” becomes
+“src/index.ts” and “port eighty eighty” becomes “port 8080”. It works with `--speakers` and each
+output format. Other spoken commands, such as “new paragraph”, stay as words. Review the result
+before using a path, identifier or number. Without `--written`, this formatting stays off.
 On a 10-core Apple Silicon Mac with Parakeet v2, one 30-minute file took 32 s and at most 2.9 GB;
 in a 3-minute test of 24 sentences every cue fell inside the sentence it belongs to, and each
 sentence's first cue started within 0.2 s of it.
