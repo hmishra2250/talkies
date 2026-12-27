@@ -17,6 +17,21 @@ is signed ad hoc. Expect a macOS warning. This build is for testing reviewed cha
 no Apple notarization or automatic updates. It uses no release credentials and publishes no
 release. Check the test jobs separately before trying it.
 
+## Checking first-run screens
+
+Every PR and release CI run opens the production dashboard in headless Chrome, in a disposable
+profile, with controlled microphone, permission and model states. The **onboarding-…** artifact
+contains screenshots and `summary.json` for both desktop layouts, light and dark, at normal and
+150% size. The check exercises failed-download retry and the rehearsal field and rejects blank
+panes, unreachable primary buttons, horizontal overflow and browser errors.
+
+Run `python scripts/check-onboarding.py build/onboarding --browser /path/to/chrome` with the
+project environment and Node 24. Chrome's built-in debugging interface is used without browser
+packages. Model downloads, device signals and delivered rehearsal words are fixtures. These
+screens do not verify macOS permission dialogs, real microphone recognition or native pasting.
+Keep the packaged Mac opening and speech tests, and verify denial and recovery in a disposable
+Mac account before release.
+
 ## Releasing: what only the owner can do
 
 Once, in this order:

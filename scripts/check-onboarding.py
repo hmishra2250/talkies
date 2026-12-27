@@ -1,0 +1,124 @@
+"""Render production setup pages with controlled device/model fixtures in a clean demo profile.
+
+    python scripts/check-onboarding.py ARTIFACTS [--browser /path/to/chrome]
+
+Requires Node 24 and Chromium. No browser packages, microphone or OS permissions are needed.
+This checks the source dashboard. Packaged-app and genuine permission checks remain separate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import selectors
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--browser", default=os.environ.get("TALKIES_TEST_BROWSER"))
+    args = parser.parse_args()
+    browser = args.browser or next(
+        (
+            found
+            for name in ("google-chrome", "chromium", "chromium-browser")
+            if (found := shutil.which(name))
+        ),
+        None,
+    )
+    if not browser:
+        parser.error("set --browser to a Chromium executable")
+    if not shutil.which("node"):
+        parser.error("Node 24 is required")
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="talkies-onboarding-") as folder:
+        work = Path(folder)
+        profile = work / "browser"
+        profile.mkdir()
+        with (
+            (output / "service.log").open("w") as service_error,
+            (output / "browser.log").open("w") as browser_log,
+        ):
+            service = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-B",
+                    str(ROOT / "scripts/demo/serve.py"),
+                    "--home",
+                    str(work / "demo"),
+                    "--empty",
+                    "--setup",
+                    "--port",
+                    "0",
+                ],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=service_error,
+                text=True,
+            )
+            chrome = None
+            try:
+                assert service.stdout is not None
+                # This server prints one bounded JSON record once its local socket is listening.
+                with selectors.DefaultSelector() as selector:
+                    selector.register(service.stdout, selectors.EVENT_READ)
+                    if not selector.select(timeout=30):
+                        raise RuntimeError("The isolated dashboard did not start within 30 seconds")
+                    url = json.loads(service.stdout.readline())["url"]
+                chrome = subprocess.Popen(
+                    [
+                        browser,
+                        "--headless=new",
+                        "--no-sandbox",
+                        "--disable-gpu",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--remote-debugging-port=0",
+                        f"--user-data-dir={profile}",
+                        "about:blank",
+                    ],
+                    stdout=browser_log,
+                    stderr=browser_log,
+                )
+                deadline = time.monotonic() + 20
+                port_file = profile / "DevToolsActivePort"
+                while not port_file.exists():
+                    if chrome.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("Chromium did not expose its local debugging socket")
+                    time.sleep(0.05)
+                port, path = port_file.read_text().splitlines()[:2]
+                subprocess.run(
+                    [
+                        "node",
+                        str(ROOT / "scripts/e2e/onboarding.cjs"),
+                        f"ws://127.0.0.1:{port}{path}",
+                        url,
+                        str(output),
+                    ],
+                    check=True,
+                    timeout=120,
+                )
+            finally:
+                for process in (chrome, service):
+                    if process is not None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait(timeout=5)
+    print(f"Onboarding check passed. Screenshots and summary in {output}")
+
+
+if __name__ == "__main__":
+    main()
