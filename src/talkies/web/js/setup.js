@@ -67,14 +67,18 @@ function stepDone(key) {
   if (key === "model") return modelState(service).state === "ready";
   if (key === "access") return !S.setup?.talk_key?.needs_restart && !(S.setup?.access || []).some(lacking);
   if (key === "assistants") return assistantsHere().some(isConnected);
+  if (key === "microphone" && (S.setup?.access || []).some((item) => item.key === "microphone" && lacking(item))) return false;
+  if (key === "key" && (keyIsDeaf() || S.setup?.talk_key?.needs_restart)) return false;
   return Boolean(S.setup?.steps.includes(key));
 }
 
 // Left undone, these leave nothing of Talkies' own unready.
 const OPTIONAL = new Set(["assistants", "pace"]);
 
-// Not allowed, or allowed for some apps only (macOS 27.3's Choose Apps).
-const lacking = (item) => ["needed", "limited"].includes(item.state);
+// Permission still needs a decision, or is allowed for some apps only.
+const lacking = (item) => item.state !== "allowed";
+const onlyMicLeft = (access = []) => access.some((item) => item.key === "microphone" && item.state === "unasked")
+  && !access.some((item) => item.key !== "microphone" && lacking(item));
 
 function nextStep(after = "") {
   // The last is only for who opens it; the assistants are passed by when none is known to be here.
@@ -98,10 +102,14 @@ function stepStatus(key) {
   if (key === "access") {
     const access = S.setup?.access || [];
     const left = access.filter(lacking).length;
+    if (onlyMicLeft(access)) return ["Microphone access not requested"];
     if (!left) return [S.setup.starting_again ? "Starting again" : S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : "Allowed"];
     return [`${left} of ${access.length} still needed`];
   }
   if (key === "microphone") {
+    const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
+    if (microphone?.state === "unasked") return ["Allow and test it"];
+    if (microphone && lacking(microphone)) return ["Microphone access needed", "err"];
     const speech = S.speech;
     if (!speech) return ["Choose and test it"];
     if (speech.microphone === "auto" && speech.automatic) return [speech.automatic.label];
@@ -219,6 +227,9 @@ function without() {
 }
 
 function stepOn() {
+  if (S.step === "access" && onlyMicLeft(S.setup.access) && !S.setup.talk_key?.needs_restart) {
+    return '<button type="button" class="btn pri" data-action="setup-next" data-focus="on">Continue to microphone</button>';
+  }
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "assistants" && noAssistants()) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
@@ -336,12 +347,16 @@ function viewAccess() {
     if (S.setup?.starting_again) {
       restart = ""; // by itself, as the line above the page says
     } else if (S.setup?.talk_key?.needs_restart) {
-      restart = `<div class="aside-row"><p>Everything is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
+      restart = `<div class="aside-row"><p>Keyboard access is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
     } else if (access.some((item) => item.state === "needed" && item.key !== "microphone")) {
       restart = `<div class="aside-row"><p>On there, but not ticked here? Turn its switch off and on again: after an update, macOS can leave one on that no longer counts. If that doesn’t help, restart Talkies.</p>${restartButton(false)}</div>`;
     }
     const all = access.length && access.every((item) => item.state === "allowed");
-    const lead = all ? "macOS lets Talkies do all it needs. You can take that back in System Settings at any time." : "macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.";
+    const lead = all
+      ? "These permissions are on. You can change them in System Settings at any time."
+      : onlyMicLeft(access)
+        ? "Keyboard and paste access are on. You can allow microphone access when you test it next."
+        : "Open Settings for each missing permission and switch on Talkies. Microphone access is requested when you test it.";
     paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
@@ -351,13 +366,13 @@ function viewAccess() {
         return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
-      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share";
-      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : '<button type="button" class="btn" data-action="setup-paste" data-focus="paste">Ask now</button>', true);
+      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : esc(item.detail || "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share");
+      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : `<button type="button" class="btn" data-action="setup-paste" data-focus="paste">${item.state === "limited" ? "Ask again" : "Ask now"}</button>`, true);
     });
     paint("step-main", `<p class="p">Wayland keeps apps from hearing keys and typing into each other. Talkies needs you to allow both.</p><div class="plain">${rows.join("")}</div>
       <p class="p dim">Without them, press Ctrl + Super + Space to start and stop, and paste with Ctrl + V.</p>`);
   }
-  if (stepDone("access")) say("Everything Talkies needs is allowed");
+  say(stepDone("access") ? "Everything Talkies needs is allowed" : stepStatus("access")[0]);
 }
 
 function restartButton(primary) {
@@ -404,22 +419,30 @@ async function restartTalkies() {
 function viewMicrophone() {
   const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
   const meter = S.meter || {};
+  const blocked = microphone && lacking(microphone) && microphone.state !== "unasked";
+  const heard = S.micHeard && (!microphone || !lacking(microphone));
   // macOS shows its own question when the microphone is first opened: only after a click.
   const waiting = microphone?.state === "unasked" && !S.micAsked;
   paint("step-lead", `<p class="p">${waiting ? "Talkies needs the microphone to hear you while you hold your key. Here, the line only moves" : "The line moves"} when Talkies hears you. Nothing is recorded, and Talkies listens only while this step is open.</p>`);
   let state = "";
-  if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">macOS asks once</span></div>';
-  else if (microphone?.state === "needed") state = `<div class="aside-row"><p class="err">macOS isn’t letting Talkies use the microphone.</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
+  if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">Choose Allow when macOS asks to use your microphone</span></div>';
+  else if (blocked) state = `<div class="aside-row"><p class="err">${esc(microphone.detail || "macOS isn’t letting Talkies use the microphone.")}</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
   else if (meter.state === "failed") state = `<div class="aside-row"><p class="err">${esc(meter.says || "This microphone won’t open. Check that it’s plugged in, or choose another.")}</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Try again</button></div>`;
   else if (meter.state === "resting") state = '<div class="aside-row"><p>Talkies stopped listening after three minutes.</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Listen again</button></div>';
   else if (meter.state === "busy") state = '<p class="state">Talkies is recording. The line moves again when that’s done.</p>';
+  else if (microphone?.state === "unasked") state = '<p class="state">Waiting for microphone access. Choose Allow in the macOS permission prompt.</p>';
   else if (meter.silent) state = '<p class="state err">Complete silence. This microphone may be muted: check its switch, or choose another.</p>';
-  else if (S.micHeard) state = `<p class="state ok">${svg("check")}Talkies hears you.</p>`;
+  else if (heard) state = `<p class="state ok">${svg("check")}Talkies hears you.</p>`;
   else if (meter.state === "listening") state = '<p class="state">Listening. Say anything.</p>';
   else state = '<p class="state">Opening the microphone…</p>';
   paint("step-state", state);
-  if (S.micHeard) say("Talkies hears you");
+  if (blocked) say("Microphone access is needed");
+  else if (waiting) say("Allow the microphone to test it");
+  else if (meter.state === "failed") say(meter.says || "This microphone won’t open. Try again.");
+  else if (meter.state === "resting") say("The microphone test has stopped");
+  else if (microphone?.state === "unasked") say("Waiting for microphone access");
   else if (meter.silent) say("Complete silence from this microphone");
+  else if (heard && meter.state !== "busy") say("Talkies hears you");
   paint("step-main", microphonePick());
 }
 
@@ -448,11 +471,11 @@ function paintWave(level) {
 function viewKey() {
   const live = S.liveSetup || {};
   const talk = S.setup?.talk_key || {};
-  const deaf = talk.on === false || (S.setup && !talk.works);
+  const deaf = keyIsDeaf();
   paint("step-lead", `<p class="p">Hold it while you talk, and let go when you’re done: your words are written where your cursor is. Here it only lights up, and nothing is recorded.</p>`);
   paint("press", keyCaps(Boolean(live.key_down)));
   let state = "";
-  if (S.keySeen) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
+  if (S.keySeen && !deaf && !talk.needs_restart) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
   else if (talk.on === false) state = `<p class="state">The talk key is turned off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings" data-setting="hold_hotkey">${pageLabel("settings")}</button>.</p>`;
   // Nothing more to do: it starts again by itself, though not during a download (window_home.py).
   else if (talk.needs_restart && S.setup.starting_again) state = fetchingModel() ? '<p class="state">Talkies starts again when the speech model is here. Then it can hear your key.</p>' : "";
@@ -462,10 +485,12 @@ function viewKey() {
   else if (deaf) state = keysStopped();
   else state = `<p class="state">Press ${esc(talkKey())} now.</p>`;
   paint("step-state", state);
-  if (S.keySeen) say(`Talkies hears ${talkKey()}`);
+  if (S.keySeen && !deaf && !talk.needs_restart) say(`Talkies hears ${talkKey()}`);
+  else if (deaf || talk.needs_restart) say("Talkies can’t hear your key yet");
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
   const presets = (S.hotkey?.presets || (Array.isArray(S.hotkey?.available) ? S.hotkey.available : [])).map((p) => (typeof p === "string" ? [p, p] : [p.binding, p.label || p.binding]));
   const first = binding.split("+")[0];
+  const cues = switchRows(S.settings?.switches || {}, null, { only: new Set(["sound_cues", "meeting_prompts"]) });
   const handsFree = mac()
     ? `<span class="keys">${caps([first, "space"])}</span>`
     : `<span class="keys">${caps(binding)}<span class="how">twice</span></span>`;
@@ -476,7 +501,8 @@ function viewKey() {
         presets.length
           ? `<select class="pop" data-input="setup-key" data-focus="key" aria-label="Talk key">${(presets.some(([v]) => v === binding) ? presets : [[binding, describeBinding(binding)], ...presets]).map(([v, l]) => `<option value="${esc(v)}"${v === binding ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
           : ""
-      }<button type="button" class="btn" data-action="setup-detect" data-focus="detect">Press one…</button></span></div></div>`,
+      }<button type="button" class="btn" data-action="setup-detect" data-focus="detect">Press one…</button></span></div>
+      ${cues.join("")}</div>`,
   );
 }
 
@@ -585,7 +611,8 @@ function tryState(trial) {
   return "";
 }
 
-const keyIsDeaf = () => S.setup?.talk_key?.on === false || Boolean(S.setup && !S.setup.talk_key?.works);
+const keyIsDeaf = () => S.setup?.talk_key?.on === false || Boolean(S.setup && !S.setup.talk_key?.works)
+  || (S.setup?.access || []).some((item) => ["input_monitoring", "keyboards"].includes(item.key) && lacking(item));
 const accessLacks = () => setupSteps().some(([key]) => key === "access") && !stepDone("access");
 
 // Nothing landed in the box: what went wrong, what to do, and the step that mends it. The key, the
@@ -739,7 +766,7 @@ function setupWants() {
   if (S.offline || document.hidden || !region("setup")) return null;
   if (S.step === "microphone") {
     const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
-    if (microphone?.state === "needed" || (microphone?.state === "unasked" && !S.micAsked)) return null;
+    if (microphone && lacking(microphone) && (microphone.state !== "unasked" || !S.micAsked)) return null;
     if (S.meter?.state === "resting" || S.meter?.state === "failed") return null;
     return { meter: true };
   }
@@ -829,7 +856,7 @@ function openStep(step, { focus = "title" } = {}) {
   S.step = step;
   S.keep.ask = null;
   S.liveSetup = null;
-  if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false });
+  if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false, micAsked: false });
   if (step === "key") Object.assign(S, { keyBase: null, keySeen: false, capture: "" });
   if (step === "try") S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, text: S.trial?.text || "", item: S.trial?.item || null, did: S.trial?.did || null, phase: S.trial?.item ? "landed" : "", elsewhere: S.trial?.elsewhere || null };
   if (step === "pace") {

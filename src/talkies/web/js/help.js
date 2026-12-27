@@ -51,7 +51,9 @@ function helpChecks() {
       ? { name: `The part that turns speech into text is on ${where()}`, act: "" }
       : { name: "The part that turns speech into text isn’t here yet", how: ["downloading", "loading"].includes(model.state) ? `It is being downloaded: ${model.percent}% so far. Talking works once it is here.` : `It is downloaded once${model.size ? `, ${model.size}` : ""}, and then works without the internet.`, act: stepButton("model", "Open the download", true) }) },
     ...(setupSteps().some(([step]) => step === "access")
-      ? [refused.length
+      ? [onlyMicLeft(S.setup.access)
+        ? { ok: false, name: "Microphone access not requested", how: "Start the microphone test and choose Allow when macOS asks.", act: stepButton("microphone", "Test the microphone", true) }
+        : refused.length
         ? { ok: false, name: `${system} isn’t letting Talkies ${keysRefused ? "hear your key or write for you" : "use the microphone"} yet`, how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
         : { ok: true, name: `${system} lets Talkies listen, and write where your cursor is`, act: "" }]
       : []),

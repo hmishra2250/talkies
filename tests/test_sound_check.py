@@ -10,7 +10,7 @@ from test_first_run import FakeSource, tone, until
 from test_service import service
 
 from talkies import sound_check, window_home
-from talkies.audio import AudioRecorder
+from talkies.audio import SYSTEM_AUDIO_PIPE, AudioRecorder
 
 
 def checks(tmp_path, monkeypatch):
@@ -132,6 +132,103 @@ def test_source_errors_are_visible_on_the_affected_side(tmp_path, monkeypatch):
         )
         assert "No speaker monitor" in reading["call"]["error"]
         assert reading["microphone"]["state"] != "failed"
+    finally:
+        instance.sound_check.stop()
+
+
+@pytest.mark.parametrize("permission", ["denied", "authorized", "unknown", "undetermined"])
+def test_native_tap_permission_is_checked_once_and_attached_to_its_meter(
+    tmp_path, monkeypatch, permission
+):
+    instance, _opened = checks(tmp_path, monkeypatch)
+    source = FakeSource(tone(0.05, 0))
+    probes = []
+    monkeypatch.setattr(sound_check, "IS_MACOS", True)
+    monkeypatch.setattr(AudioRecorder, "_speaker_side", lambda *_: (SYSTEM_AUDIO_PIPE, object()))
+    monkeypatch.setattr(sound_check, "_TapSource", lambda _tap: source)
+    monkeypatch.setattr(sound_check.systap, "permission", lambda: probes.append(True) or permission)
+    token = instance.sound_check.start()["id"]
+    try:
+        reading = until(
+            lambda: (
+                value
+                if (value := instance.sound_check.read(token))["call"].get("permission")
+                else None
+            )
+        )
+        assert reading["call"]["permission"] == permission
+        assert "permission" not in reading["microphone"]
+        for _ in range(3):
+            assert instance.sound_check.read(token)["call"]["permission"] == permission
+        assert probes == [True]
+    finally:
+        instance.sound_check.stop()
+    assert source.closed.wait(2)
+
+
+@pytest.mark.parametrize("is_mac", [False, True])
+def test_monitor_sources_do_not_probe_native_system_audio_permission(tmp_path, monkeypatch, is_mac):
+    instance, _opened = checks(tmp_path, monkeypatch)
+    monkeypatch.setattr(sound_check, "IS_MACOS", is_mac)
+    probes = []
+    monkeypatch.setattr(sound_check.systap, "permission", lambda: probes.append(True) or "denied")
+    token = instance.sound_check.start()["id"]
+    try:
+        until(lambda: instance.sound_check.read(token)["call"]["source"] == "call.monitor")
+        assert "permission" not in instance.sound_check.read(token)["call"]
+        assert probes == []
+    finally:
+        instance.sound_check.stop()
+
+
+def test_a_late_permission_result_does_not_replace_a_new_checks_result(tmp_path, monkeypatch):
+    instance, _opened = checks(tmp_path, monkeypatch)
+    opening, release = threading.Event(), threading.Event()
+    first_source, next_source = FakeSource(), FakeSource()
+    sources = iter((first_source, next_source))
+    probes = []
+
+    def permission():
+        probes.append(True)
+        if len(probes) == 1:
+            opening.set()
+            release.wait(2)
+            return "denied"
+        return "authorized"
+
+    monkeypatch.setattr(sound_check, "IS_MACOS", True)
+    monkeypatch.setattr(AudioRecorder, "_speaker_side", lambda *_: (SYSTEM_AUDIO_PIPE, object()))
+    monkeypatch.setattr(sound_check, "_TapSource", lambda _tap: next(sources))
+    monkeypatch.setattr(sound_check.systap, "permission", permission)
+    instance.sound_check.start()
+    try:
+        assert opening.wait(2)
+        token = instance.sound_check.start()["id"]
+        until(lambda: instance.sound_check.read(token)["call"].get("permission") == "authorized")
+        release.set()
+        assert first_source.closed.wait(2)
+        assert instance.sound_check.read(token)["call"]["permission"] == "authorized"
+    finally:
+        release.set()
+        instance.sound_check.stop()
+    assert next_source.closed.wait(2)
+
+
+def test_a_failed_permission_probe_releases_the_native_tap(tmp_path, monkeypatch):
+    instance, _opened = checks(tmp_path, monkeypatch)
+    source = FakeSource()
+
+    def fail():
+        raise RuntimeError("Permission could not be checked")
+
+    monkeypatch.setattr(sound_check, "IS_MACOS", True)
+    monkeypatch.setattr(AudioRecorder, "_speaker_side", lambda *_: (SYSTEM_AUDIO_PIPE, object()))
+    monkeypatch.setattr(sound_check, "_TapSource", lambda _tap: source)
+    monkeypatch.setattr(sound_check.systap, "permission", fail)
+    token = instance.sound_check.start()["id"]
+    try:
+        until(lambda: instance.sound_check.read(token)["call"]["state"] == "failed")
+        assert source.closed.wait(2)
     finally:
         instance.sound_check.stop()
 

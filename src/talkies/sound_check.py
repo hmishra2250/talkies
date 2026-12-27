@@ -62,6 +62,7 @@ class SoundCheck:
         self._state = "idle"
         self._meters: dict[str, MicMeter] = {}
         self._sources: dict[str, str] = {}
+        self._permissions: dict[str, str] = {}
         self._last: dict[str, Any] = {}
         self._asked = self._began = 0.0
         self._timer: threading.Timer | None = None
@@ -79,13 +80,17 @@ class SoundCheck:
                 "call": config.system_audio_app or "Meeting output (finding the source)",
             }
             sources = self._sources
+            self._permissions = {}
+            permissions = self._permissions
             self._meters = {
                 "microphone": MicMeter(
                     lambda _device: LateSource(lambda: _open_input(microphone, config)),
                     clock=self.clock,
                 ),
                 "call": MicMeter(
-                    lambda _device: LateSource(lambda: self._open_call(config, sources)),
+                    lambda _device: LateSource(
+                        lambda: self._open_call(config, sources, permissions)
+                    ),
                     clock=self.clock,
                 ),
             }
@@ -99,7 +104,9 @@ class SoundCheck:
             self._timer.start()
             return self.read(token)
 
-    def _open_call(self, config: Any, sources: dict[str, str]) -> Source:
+    def _open_call(
+        self, config: Any, sources: dict[str, str], permissions: dict[str, str]
+    ) -> Source:
         # Use a separate recorder only to choose/open the exact speaker source. Its recording
         # entry points are never called and it never gets a file path.
         recorder = AudioRecorder(config)
@@ -109,7 +116,16 @@ class SoundCheck:
             sources["call"] = (
                 f"Only {config.system_audio_app}" if config.system_audio_app else "All system audio"
             )
-            return _TapSource(tap)
+            source = _TapSource(tap)
+            try:
+                # One read-only preflight for this native tap, never per meter poll. A
+                # loopback device or Linux monitor does not use this permission.
+                if IS_MACOS:
+                    permissions["call"] = systap.permission()
+            except Exception:
+                source.close()
+                raise
+            return source
         assert device is not None
         sources["call"] = device
         return _open_input(device, config)
@@ -127,7 +143,15 @@ class SoundCheck:
                 else:
                     self._asked = now
                     self._last = {
-                        name: {**meter.read(name), "source": self._sources[name]}
+                        name: {
+                            **meter.read(name),
+                            "source": self._sources[name],
+                            **(
+                                {"permission": self._permissions[name]}
+                                if name in self._permissions
+                                else {}
+                            ),
+                        }
                         for name, meter in self._meters.items()
                     }
             return {

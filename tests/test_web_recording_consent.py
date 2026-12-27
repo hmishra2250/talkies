@@ -370,3 +370,22 @@ return { draft: S.optDraft.always_record ?? null,
 """,
     )
     assert result == {"draft": None, "saved": "", "sends": 0}
+
+
+def test_changed_spoken_prompts_are_disclosed_before_confirmation(tmp_path):
+    result = run_page(
+        tmp_path,
+        MEETING
+        + RECORD
+        + """
+await startMeeting();
+const before = recordSheet.innerHTML;
+settings.switches.meeting_prompts = true;
+await confirmRecordConsent();
+return { before, after: recordSheet.innerHTML, recorded: recorded() };
+""",
+    )
+    assert "Spoken prompts are on" not in result["before"]
+    assert "Spoken prompts are on" in result["after"]
+    assert "does not notify other participants" in result["after"]
+    assert result["recorded"] == 0

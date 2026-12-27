@@ -70,6 +70,8 @@ out.keys = await look();
 Object.assign(setup.talk_key, { works: true, needs_restart: true });
 out.again = await look();
 setup.talk_key.needs_restart = false;
+access[2].state = "unasked";
+out.unasked = await look();
 access[2].state = "needed";
 out.microphone = await look();
 access[2].state = "allowed";
@@ -108,6 +110,7 @@ return out;
         ],
         "keys": ["Talkies isn’t listening to your keys", "setup-restart"],
         "again": ["Talkies has to start again once", "setup-restart"],
+        "unasked": ["Microphone access not requested", 'data-step="microphone"'],
         "microphone": ["macOS isn’t letting Talkies use the microphone yet", 'data-step="access"'],
         "off": ["The talk key is turned off", 'data-setting="hold_hotkey"'],
         "paste": ["Writing into other apps is turned off", 'data-setting="paste"'],

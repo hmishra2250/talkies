@@ -200,7 +200,7 @@ from .llm import (
 )
 from .llm.cli import find_cli
 from .look_over import LookOver, used
-from .media import Speakers
+from .media import Speakers, can_play
 from .meetings import (
     ASK_FIRST,
     NAMED,
@@ -2137,6 +2137,8 @@ class TalkiesService:
             # Typed modes need the text now. A note or meeting still records: its audio is
             # kept, to transcribe once the model is here.
             return self._ask_for_model()
+        if mode == "meeting" and self.config.behavior.meeting_prompts:
+            self.speakers.meeting_prompt("starting")
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
@@ -6628,8 +6630,6 @@ class TalkiesService:
             active.hearing.stop()
         with contextlib.suppress(RuntimeError):  # no thread to be had: see stop_capture
             self.speakers.restore()
-            if self.config.behavior.sound_cues:
-                self.speakers.play("stop")
         if active.clock is not None:
             active.clock.stop()
         try:
@@ -6644,6 +6644,9 @@ class TalkiesService:
                 else:
                     self._say_nothing_done(exc)
                 raise
+            if self.config.behavior.sound_cues:
+                with contextlib.suppress(RuntimeError):
+                    self.speakers.play("stop")
             endings = self._input_endings()
             told = None if cancelled else notify
             shortfall.check(self, active, _wav_seconds(path), endings, told)
@@ -9146,6 +9149,8 @@ class TalkiesService:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
             raise ValueError("A switch is true or false")
+        if key in {"sound_cues", "meeting_prompts"} and value and not can_play():
+            raise ValueError("No audio player found. Install pw-play, paplay or aplay.")
         section = section_of(key)
         if key == "remember_voices":
             # Serialize the switch with committing a learned profile or a labelled meeting.

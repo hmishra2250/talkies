@@ -231,7 +231,7 @@ class FirstRun:
 
     def _access_rows(self) -> list[dict[str, Any]]:
         """What the desktop has to allow, in the order to do it: {"key", "state"}, where state is
-        "allowed", "needed", or "unasked" (it asks by itself the first time)."""
+        "allowed", "needed", "limited", or "unasked" (it asks by itself the first time)."""
 
         if IS_MACOS:
             from .macos import permission_state
@@ -256,12 +256,26 @@ class FirstRun:
         ]
         if self._service.config.behavior.paste:
             portal = wayland.portal_status()
-            state = "allowed" if portal.get("session") else "needed"
+            state = "needed"
+            if portal.get("session"):
+                state = (
+                    "allowed"
+                    if portal.get("clipboard") or portal.get("clipboard_fallback")
+                    else "limited"
+                )
             rows.append(
                 {
                     "key": "paste",
                     "state": state,
                     "asking": self._asking_portal.locked(),
+                    **(
+                        {
+                            "detail": "The keyboard is shared, but the clipboard is not. "
+                            "Ask again and allow Clipboard Access if your desktop offers it."
+                        }
+                        if state == "limited"
+                        else {}
+                    ),
                     **({"error": str(portal["error"])} if portal.get("error") else {}),
                 }
             )

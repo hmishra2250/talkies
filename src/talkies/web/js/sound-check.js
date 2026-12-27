@@ -8,13 +8,21 @@ function soundCheckRow(key, label) {
   let text = "Waiting for sound";
   if (reading.state === "failed") text = reading.says || reading.error || "This input could not open";
   else if (reading.heard) text = "Sound detected during this check";
+  else if (reading.permission === "denied") text = "System Audio Recording permission was denied when this check opened";
   else if (reading.state === "opening" && checking) text = "Opening input";
   else if (!checking || reading.silent) text = "No sound detected yet";
-  const guidance = key === "microphone"
-    ? "Say a few words. If this stays quiet, check your microphone selection, mute switch and microphone permission."
-    : "Ask someone to speak or play sound in the call app. Check its volume, output device and system audio permission if this stays quiet.";
+  let guidance = key === "microphone"
+    ? "Say a few words. If this stays quiet, check your microphone selection and mute switch."
+    : mac()
+      ? "Ask someone to speak or play sound in the call app. Check its volume and output device. The built-in call input needs System Audio Recording permission. If you use a loopback device, check its output routing."
+      : "Ask someone to speak or play sound in the call app. Check its volume, output device and the PipeWire or PulseAudio monitor source.";
+  if (mac()) {
+    const label = key === "microphone" ? "Microphone" : "System Audio Recording";
+    const pane = key === "microphone" ? "Privacy_Microphone" : "Privacy_AudioCapture";
+    guidance += ` <a class="link" href="x-apple.systempreferences:com.apple.preference.security?${pane}">Open ${label} settings</a>. Allow Talkies if needed, then check again.`;
+  }
   const value = Math.min(1, Math.max(0, Number(reading.level) || 0));
-  return `<div class="fr"><span><b>${label}</b><span class="s">${esc(reading.source || "Finding source")}</span><span class="meter" role="meter" aria-label="${label} level" aria-valuemin="0" aria-valuemax="1" aria-valuenow="${value}"><i style="width:${Math.round(value * 100)}%"></i></span><span class="s${reading.state === "failed" ? " warn" : ""}">${esc(text)}</span>${!reading.heard ? `<span class="s">${guidance}</span>` : ""}</span></div>`;
+  return `<div class="fr"><span><b>${label}</b><span class="s">${esc(reading.source || "Finding source")}</span><span class="meter" role="meter" aria-label="${label} level" aria-valuemin="0" aria-valuemax="1" aria-valuenow="${value}"><i style="width:${Math.round(value * 100)}%"></i></span><span class="s${reading.state === "failed" || reading.permission === "denied" && !reading.heard ? " warn" : ""}">${esc(text)}</span>${!reading.heard ? `<span class="s">${guidance}</span>` : ""}</span></div>`;
 }
 
 function soundCheckPanel() {
@@ -22,6 +30,7 @@ function soundCheckPanel() {
   return `<div class="sh"><h2>Before recording</h2></div><div class="grp pad">
     <div class="panel-h"><span>Check the microphone and call audio separately.</span><button type="button" class="btn" data-action="sound-check-${soundCheck.active ? "stop" : "start"}" data-focus="sound-check">${soundCheck.active ? "Stop checking" : tested ? "Check again" : "Check sound"}</button></div>
     <p class="note">Listens for up to 20 seconds. No audio is saved or sent. Use headphones to check that the call input hears the other side independently. A system output can include other apps.</p>
+    ${mac() ? '<p class="note">macOS may ask for Microphone and System Audio Recording permission the first time you check. Allow Talkies in those prompts, then check again.</p>' : ""}
     ${soundCheck.error ? `<p class="err" role="alert">${esc(soundCheck.error)}</p>` : ""}
     ${soundCheck.result ? soundCheckRow("microphone", "Microphone") + soundCheckRow("call", "Call audio") : ""}
     ${soundCheck.result && !soundCheck.active ? '<p class="note" role="status">Sound check ended. Check again after changing an input or output.</p>' : ""}

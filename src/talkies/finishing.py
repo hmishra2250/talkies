@@ -344,8 +344,6 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         active.hearing.stop()  # or the start sound could follow the stop
     with contextlib.suppress(RuntimeError):  # no thread to be had: the microphone still goes off
         service.speakers.restore()  # the user's audio comes back while Talkies transcribes
-        if service.config.behavior.sound_cues and active.mode != "meeting":
-            service.speakers.play("stop")
     # Speaking time: the recording up to now, before the transcription (and whatever
     # follows it) takes its time.
     recorded = active.pauses.finish(active.started_at)
@@ -363,6 +361,12 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                 raise
             # What was said until then is pasted, as when the microphone goes.
             path, filled = active.path, exc
+        if active.mode == "meeting":
+            if service.config.behavior.meeting_prompts:
+                service.speakers.meeting_prompt("stopped")
+        elif service.config.behavior.sound_cues:
+            with contextlib.suppress(RuntimeError):
+                service.speakers.play("stop")
         captured = _wav_seconds(path)
         size = path.stat().st_size if filled is None or path.exists() else 0
         if size <= EMPTY_WAV_BYTES or captured == 0:

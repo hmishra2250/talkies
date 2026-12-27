@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from test_web_app import MEETING, run_page
 
 CHECK = """
@@ -31,6 +32,7 @@ return { html: region("sound-check").innerHTML,
     assert result["calls"] == 0
     assert "Check sound" in result["html"]
     assert "No audio is saved or sent" in result["html"]
+    assert "macOS may ask for Microphone and System Audio Recording permission" in result["html"]
 
 
 def test_a_check_shows_separate_sources_and_does_not_claim_silence_is_success(tmp_path: Path):
@@ -52,6 +54,61 @@ return { html, finished: region("sound-check").innerHTML,
     assert "output device" in result["html"]
     assert "Sound check ended" in result["finished"]
     assert result["commands"] == ["start", "read", "read", "read"]
+
+
+def test_quiet_mac_inputs_link_to_their_permission_settings_without_diagnosing_a_denial(tmp_path):
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHECK
+        + """
+H.routes["/api/meeting/sound-check"] = () => ({ ok: true, id: "quiet", state: "checking",
+  microphone: { state: "listening", heard: false, silent: true, source: "Headset" },
+  call: { state: "listening", heard: false, silent: true, source: "All system audio" } });
+await click({ action: "sound-check-start" });
+return region("sound-check").innerHTML;
+""",
+    )
+    assert "Privacy_Microphone" in result
+    assert "Privacy_AudioCapture" in result
+    assert "Open Microphone settings" in result
+    assert "Open System Audio Recording settings" in result
+    assert "loopback device" in result
+    assert "permission was denied" not in result
+    assert "No sound detected yet" in result
+
+
+@pytest.mark.parametrize("permission", ["denied", "authorized", "unknown", "undetermined"])
+def test_only_an_explicit_permission_denial_is_reported_as_denied(tmp_path, permission):
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHECK
+        + f"""
+H.routes["/api/meeting/sound-check"] = () => ({{ ok: true, id: "permission", state: "checking",
+  call: {{ state: "listening", permission: "{permission}", heard: false, silent: true }} }});
+await click({{ action: "sound-check-start" }});
+return region("sound-check").innerHTML;
+""",
+    )
+    assert ("permission was denied" in result) == (permission == "denied")
+    assert "then check again" in result
+
+
+def test_linux_recovery_explains_monitor_sources_without_mac_permission_links(tmp_path):
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHECK
+        + """
+root.dataset.skin = "gnome";
+await click({ action: "sound-check-start" });
+return region("sound-check").innerHTML;
+""",
+    )
+    assert "PipeWire or PulseAudio monitor source" in result
+    assert "macOS may ask" not in result
+    assert "x-apple.systempreferences" not in result
 
 
 def test_leaving_the_page_stops_inputs_and_cancels_polling(tmp_path: Path):

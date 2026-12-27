@@ -44,7 +44,10 @@ under General, opens it.
 - **Microphone.** Choose one, and a line moves as you talk. The microphone is open only while this
   step is on screen, three minutes at most, and the sound is measured and dropped: nothing is
   recorded or saved.
-- **Talk key.** Press it and its keycap lights up; nothing is recorded while this step is open.
+- **Talk key.** Press it to light up the keycap. This step records nothing. You can turn on
+  **Start and stop tones** here and hear them during **Try it**. The rising tone means the mic
+  is ready and the falling tone means capture ended. Check the result to see whether your words
+  were pasted or saved. **Spoken meeting prompts** are a separate choice. Both start off.
 - **What to keep.** See [below](#what-talkies-keeps).
 - **Connect your assistants.** Lists which of Claude Code, Claude Desktop, Codex and Cursor are on
   this computer, with what each would then read, and connects one with a press ([more](mcp.md)).
@@ -1834,7 +1837,14 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   Check that **Microphone** and **Call audio** each respond. A system output can pick up
   other apps. A moving meter alone cannot identify the speaker. The check runs locally for
   up to 20 seconds without saving or transcribing audio. Stop it sooner with **Stop checking**.
-  Recheck after changing devices.
+  Recheck after changing devices or granting access. On a Mac, the first check may ask for both
+  Microphone and System Audio Recording. A quiet meter can also mean the app or device is muted.
+- **Spoken meeting prompts.** Turn these on in **Settings › Meetings** or during the **Talk key**
+  step of setup. Talkies plays “Starting recording” just before opening the inputs and
+  “Recording stopped” after closing them. The two short English clips play on this computer,
+  including for automatic meetings. Allow about a second for the first prompt and wait for the
+  recording indicator. People may hear your speakers. These prompts do not get anyone’s
+  permission, tell you if both inputs work or confirm that the transcript was saved.
 - **Before recording.** When starting from the Talkies window, review the audio source,
   retention and voice memory. Adapt the participant notice to say who will see the notes
   and how you will use them. **Copy participant notice** copies it to your clipboard.
@@ -2440,13 +2450,14 @@ the app's signature or its permissions. Without the developer tools, or with
 
 ### Permissions
 
-macOS asks for three permissions, each naming **Talkies**, and a fourth if you use your calendar:
+The permissions macOS asks for depend on the features you use.
 
 | Permission | Why | When it is asked |
 | --- | --- | --- |
 | **Input Monitoring** | hearing the talk key anywhere | when Talkies starts |
 | **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
-| **Microphone** | recording | when you press **Allow the microphone** in setup, or on your first recording |
+| **Microphone** | recording | when you press **Allow the microphone** in setup, check sound or first record |
+| **System Audio Recording** | capturing what the Mac plays in meetings | the first time a sound check or meeting uses the built-in call input |
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |
 
 [Setup](#setting-up) and the menu bar menu list the permissions with a check mark; choose a missing
@@ -2456,10 +2467,9 @@ Talkies then starts again by itself, once it isn't recording or transcribing. Th
 seconds, and its window says so meanwhile. If the key still does nothing, press **Restart Talkies**
 in setup, or run `talkies restart`. A switch that is on while Talkies says the permission is missing
 belongs to the version before an update: turn it off and on again. `talkies doctor` reports what the
-running app has. **System Audio Recording** is asked for the first time a meeting records what your
-speakers play; Talkies checks for it when a meeting starts and says so if it is missing. Without
-**Microphone** a recording doesn't start, and Talkies names the setting to turn on. **Screen
-Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
+running app has. Talkies checks **System Audio Recording** when a meeting starts and says so if it
+is missing. Without **Microphone** a recording doesn't start, and Talkies names the setting to turn
+on. **Screen Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
 [Screen context](#screen-context)).
 
 From macOS 27.3 the Accessibility permission for apps such as Talkies is under **System & App
@@ -2624,6 +2634,8 @@ Two things need you once:
   the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
   with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a
   message saying so, until you choose **Ask now** in [setup](#setting-up) or run `talkies restart`.
+  If only the keyboard was shared and no clipboard fallback is available, choose **Ask again**
+  to request a new session with Clipboard Access.
 - **The talk key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
 

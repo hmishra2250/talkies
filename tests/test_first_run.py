@@ -487,7 +487,9 @@ def test_wayland_says_which_of_its_two_things_is_missing(tmp_path, monkeypatch) 
     monkeypatch.setattr(wayland, "session_type", lambda env=None: wayland.WAYLAND)
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: True)
-    monkeypatch.setattr(wayland, "portal_status", lambda: {"ok": True, "session": True})
+    monkeypatch.setattr(
+        wayland, "portal_status", lambda: {"ok": True, "session": True, "clipboard": True}
+    )
     keyboards, paste = instance.handle({"command": "setup_status"})["access"]
     assert keyboards["state"] == "needed" and keyboards["log_in_again"] is True
     assert keyboards["command"] == wayland.INPUT_GROUP_COMMAND
@@ -497,6 +499,37 @@ def test_wayland_says_which_of_its_two_things_is_missing(tmp_path, monkeypatch) 
     keyboards, paste = instance.handle({"command": "setup_status"})["access"]
     assert keyboards["state"] == "allowed" and keyboards["log_in_again"] is False
     assert paste["state"] == "needed" and paste["error"] == "refused"
+
+
+@pytest.mark.parametrize(
+    ("session", "clipboard", "fallback", "expected"),
+    [
+        (True, False, False, "limited"),
+        (True, False, True, "allowed"),
+        (True, True, False, "allowed"),
+        (False, False, True, "needed"),
+    ],
+)
+def test_wayland_paste_requires_a_keyboard_grant_and_clipboard_route(
+    tmp_path, monkeypatch, session, clipboard, fallback, expected
+) -> None:
+    from talkies import evdev_keys, wayland
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(first_run, "IS_MACOS", False)
+    monkeypatch.setattr(wayland, "is_wayland", lambda: True)
+    monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda: ["/dev/input/e1"])
+    monkeypatch.setattr(
+        wayland,
+        "portal_status",
+        lambda: {"session": session, "clipboard": clipboard, "clipboard_fallback": fallback},
+    )
+    paste = instance.first_run._access_rows()[1]
+    assert paste["state"] == expected
+    if expected == "limited":
+        assert "clipboard is not" in paste["detail"] and "Ask again" in paste["detail"]
+    else:
+        assert "detail" not in paste
 
 
 def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:

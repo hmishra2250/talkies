@@ -1584,6 +1584,7 @@ def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> N
 
 
 def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.media.player", lambda: ["pw-play"])
     instance = service(tmp_path, monkeypatch)
     instance.speakers.restore = lambda: None
     prepared: list[bool] = []
