@@ -320,6 +320,34 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             .appendingPathComponent(name)
     }
 
+    // The menu bar app owns the service and asks before interrupting a recording. It asks
+    // this window to terminate in turn, so only an explicit Quit command comes through here.
+    func quitTalkies() {
+        let runtime = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"]
+            .flatMap { $0.isEmpty ? nil : ($0 as NSString).appendingPathComponent("talkies") }
+            ?? Self.statePath("run")
+        let marker = (runtime as NSString).appendingPathComponent("window-quit")
+        let request = UUID().uuidString
+        let unavailable = Toast(
+            text: "Couldn’t reach the menu bar app. Choose Quit Talkies from its menu, or press ⌘W to close just this window.",
+            error: true)
+        do {
+            try request.write(toFile: marker, atomically: true, encoding: .utf8)
+        } catch {
+            show(unavailable)
+            return
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("dev.talkies.app.requestQuit"), object: request, userInfo: nil,
+            deliverImmediately: true)
+        // The owner removes this request on receipt, even if the user later picks Cancel.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard (try? String(contentsOfFile: marker, encoding: .utf8)) == request else { return }
+            try? FileManager.default.removeItem(atPath: marker)
+            self?.show(unavailable)
+        }
+    }
+
     // The dashboard of this launch of Talkies, at the port the daemon wrote next to its key
     // (config.dashboard_port_path).
     nonisolated static func dashboardBase() -> URL? {
@@ -1421,12 +1449,8 @@ struct TalkiesWindowApp: App {
                     .keyboardShortcut("0", modifiers: .command)
                 Divider()
             }
-            // This is only Talkies' window: Talkies (and a meeting it is recording) carries on in
-            // the menu bar, so ⌘Q closes the window rather than claiming to quit Talkies.
             CommandGroup(replacing: .appTermination) {
-                Button("Close Window") {
-                    (NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible })?.performClose(nil)
-                }
+                Button("Quit Talkies") { bridge.quitTalkies() }
                     .keyboardShortcut("q")
             }
         }

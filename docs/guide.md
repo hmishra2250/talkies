@@ -2562,12 +2562,17 @@ window that floats over the call, where macOS allows it over a full-screen Zoom;
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
 permission status, **Check for Updates…**, **Open at Login**, and **Quit Talkies**, which also stops the background
-service and closes the window. `talkies dashboard` opens the same window from a terminal.
+service started by the app and closes the window. `talkies dashboard` opens the same window from a terminal.
+
+In the Talkies window, **⌘Q** or **Talkies → Quit Talkies** uses the same quit flow as the menu bar.
+**⌘W** or the red close button closes just the window. Talkies stays in the menu bar, the talk
+key keeps working, and any recording continues.
 
 **Quit Talkies** asks first when it would cut something short, such as a recording, words still
-being transcribed or a meeting's notes being written, and says what. The sound of a recording is
-kept either way: after the next start, **Try again** in History transcribes it. A window that holds
-changes you haven't saved doesn't close, and then Talkies stays open too and shows it to you, with
+being transcribed or a meeting's notes being written, and says what. Choose **Cancel** to keep
+working. The sound of a recording is kept either way: after the next start, **Try again** in
+History transcribes it. A window that holds changes you haven't saved doesn't close, and then
+Talkies stays open too and shows it to you, with
 **Quit Anyway** if you don't need them. The
 same goes for the Linux top bar, which asks with GTK (`gir1.2-gtk-4.0` or `gir1.2-gtk-3.0`); without
 it, Talkies quits without asking.
