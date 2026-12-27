@@ -775,7 +775,12 @@ def test_every_api_request_needs_the_dashboard_key(tmp_path: Path) -> None:
     service = FakeService(store)
     handle = start_dashboard(service, port=0, token=TOKEN)
     try:
-        for path in ("api/history", "api/live", f"api/transcripts/{transcript_id}/audio"):
+        for path in (
+            "api/history",
+            "api/live",
+            f"api/transcripts/{transcript_id}/audio",
+            f"api/transcripts/{transcript_id}/state",
+        ):
             code, body, _ = _status(Request(f"{handle.url}{path}"))
             assert (code, body["auth"]) == (403, "missing")
             assert "private words" not in json.dumps(body)
@@ -1349,5 +1354,36 @@ def test_the_window_pauses_a_recording_and_shows_where_it_was_paused(tmp_path: P
         shown = item["metadata"]["segments"]
         assert [line.get("after_pause") for line in shown] == [None, 300.0]
         assert "words" not in shown[0]
+    finally:
+        handle.shutdown()
+
+
+def test_saved_history_state_omits_content_and_keeps_published_warning_after_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from talkies import collections
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    transcript_id = store.save(
+        mode="meeting",
+        text="private transcript",
+        audio_path=tmp_path / "private.wav",
+        note_path=tmp_path / "private.md",
+        metadata={"private": True, "voices": {"person": "private voiceprint"}},
+        status="cancelled",
+    )
+    pages = {"said": "~/project.html still shows it."}
+    monkeypatch.setattr(collections, "showing", lambda item: pages if item == transcript_id else {})
+    handle = start_dashboard(store, port=0, token=TOKEN)
+    try:
+        url = f"{handle.url}api/transcripts/{transcript_id}/state"
+        assert _read_json(url) == {
+            "ok": True,
+            "exists": True,
+            "status": "cancelled",
+            "pages": pages,
+        }
+        assert store.delete_discarded(transcript_id)
+        assert _read_json(url) == {"ok": True, "exists": False, "pages": pages}
     finally:
         handle.shutdown()

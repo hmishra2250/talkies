@@ -463,6 +463,20 @@ class _DashboardContext:
         pages = collections.showing(transcript_id) if out else {}
         return {**_normalise_transcript(row), **({"pages": pages} if pages else {})}
 
+    def history_state(self, transcript_id: int) -> dict[str, object]:
+        """Reconcile an interrupted write without loading its text or speaker data."""
+
+        if not hasattr(self.store, "get"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store get is unavailable")
+        row = self.store.get(transcript_id)
+        pages = collections.showing(transcript_id)
+        return {
+            "ok": True,
+            "exists": row is not None,
+            **({"status": row["status"]} if row is not None else {}),
+            **({"pages": pages} if pages else {}),
+        }
+
     def word_times(self, transcript_id: int) -> list[str | None]:
         """When each word of one recording was said (word_times.py): asked for when it is opened
         to be listened to."""
@@ -1962,6 +1976,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.end_headers()
             else:
                 self._serve_audio(picture)  # a file as it is, of the type its name says
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/state"):
+            key = self._transcript_id(path.removesuffix("/state"))
+            self._send_json(context.history_state(key))
             return
         if path.startswith("/api/transcripts/") and path.endswith("/export"):
             # As a file to save: {"name", "text"}, not the file itself, as a link the browser

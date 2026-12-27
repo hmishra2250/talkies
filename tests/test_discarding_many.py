@@ -342,3 +342,253 @@ return { refused, final: rows.map((one) => one.status) };
     )
     assert result["refused"] == [1, "History is read-only"]
     assert result["final"] == ["pasted", "pasted", "failed", "pasted"]
+
+
+RECONCILE = """
+for (const one of rows) H.routes[`/api/transcripts/${one.id}/state`] = () => {
+  const current = rows.find((item) => item.id === one.id);
+  return { ok: true, exists: Boolean(current), ...(current ? { status: current.status } : {}) };
+};
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("restore", [False, True])
+def test_bulk_status_recovers_a_saved_write_whose_reply_was_lost(
+    tmp_path: Path, restore: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + f"const restore = {str(restore).lower()};"
+        + """
+if (restore) {
+  rows[0].status = rows[1].status = "cancelled";
+  await setHistFilter(DISCARDED);
+}
+const before = rows.slice(0, 2).map((one) => one.status);
+const save = H.routes["/api/transcripts/5/status"];
+let lost = true;
+H.routes["/api/transcripts/5/status"] = (request) => {
+  const reply = save(request);
+  if (lost) { lost = false; throw new Error("The connection closed after the write"); }
+  return reply;
+};
+S.multi = new Set([5, 4]);
+await discardAction(restore ? "bulk-restore" : "bulk-discard");
+const changed = { undo: TAKEN.done.at(-1)?.items, said: nodes.toast.textContent,
+  statuses: rows.slice(0, 2).map((one) => one.status),
+  calls: H.sent("/api/transcripts/5/status").length };
+await takeBack("undo");
+return { before, changed, undone: rows.slice(0, 2).map((one) => one.status) };
+""",
+    )
+    assert result["changed"]["undo"] == [5, 4]
+    assert result["changed"]["calls"] == 1
+    assert ("Restored 2" if restore else "Discarded 2") in result["changed"]["said"]
+    assert result["changed"]["statuses"] == (["saved", "saved"] if restore else ["cancelled"] * 2)
+    assert result["undone"] == result["before"]
+
+
+@needs_node
+def test_uncertain_status_keeps_remaining_selection_and_reports_unknown_outcome(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+H.routes["/api/transcripts/4/status"] = () => { throw new Error("Disconnected"); };
+H.routes["/api/transcripts/4/state"] = () => { throw new Error("Disconnected"); };
+S.multi = new Set([5, 4, 3]);
+await discardAction("bulk-discard");
+return { selected: [...S.multi], undo: TAKEN.done.at(-1)?.items,
+  said: nodes.toast.textContent, calls: H.sent("/api/transcripts/3/status").length };
+""",
+    )
+    assert result["selected"] == [4, 3]
+    assert result["undo"] == [5]
+    assert result["calls"] == 0
+    assert "Discarded 1" in result["said"]
+    assert "couldn’t confirm" in result["said"]
+
+
+@needs_node
+def test_bulk_undo_recovers_a_lost_reply_without_replaying_the_write(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+S.multi = new Set([5, 4]);
+await discardAction("bulk-discard");
+const save = H.routes["/api/transcripts/5/status"];
+H.routes["/api/transcripts/5/status"] = (request) => {
+  save(request);
+  throw new Error("Disconnected after saving");
+};
+await takeBack("undo");
+return { statuses: rows.slice(0, 2).map((one) => one.status),
+  undo: TAKEN.done.length, redo: TAKEN.undone.length,
+  calls: H.sent("/api/transcripts/5/status").length };
+""",
+    )
+    assert result == {"statuses": ["pasted", "pasted"], "undo": 0, "redo": 1, "calls": 2}
+
+
+@needs_node
+def test_delete_lost_reply_checks_history_without_repeating_delete_or_claiming_file_cleanup(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+H.routes["/api/transcripts/5/state"] = () => ({ ok: true,
+  exists: rows.some((item) => item.id === 5),
+  pages: { said: "~/project.html still shows it." } });
+const remove = H.routes["/api/transcripts/5/delete"];
+H.routes["/api/transcripts/5/delete"] = () => {
+  remove();
+  throw new Error("Disconnected after deletion");
+};
+S.drafts.set(5, "Private draft");
+S.wiping = { ids: [5] };
+await wipe();
+return { calls: H.sent("/api/transcripts/5/delete").length,
+  left: rows.map((one) => one.id), draft: S.drafts.has(5), said: nodes.toast.textContent,
+  tone: nodes.toast.dataset.tone, undo: TAKEN.why };
+""",
+    )
+    assert result["calls"] == 1
+    assert result["left"] == [4, 3, 2] and result["draft"] is False
+    assert "Removed 1 from History" in result["said"]
+    assert "files" in result["said"] and "couldn’t confirm" in result["said"]
+    assert "~/project.html still shows it." in result["said"]
+    assert result["tone"] == "error" and result["undo"]
+
+
+@needs_node
+def test_delete_unknown_outcome_stops_batch_and_keeps_unresolved_items_selected(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+rows[0].status = rows[1].status = "cancelled";
+await setHistFilter(DISCARDED);
+H.routes["/api/transcripts/5/delete"] = () => { throw new Error("Disconnected"); };
+H.routes["/api/transcripts/5/state"] = () => { throw new Error("Disconnected"); };
+S.multi = new Set([5, 4]);
+S.wiping = { ids: [5, 4] };
+await wipe();
+return { selected: [...S.multi], calls: H.sent("/api/transcripts/4/delete").length,
+  said: nodes.toast.textContent };
+""",
+    )
+    assert result["selected"] == [5, 4]
+    assert result["calls"] == 0
+    assert "couldn’t confirm" in result["said"]
+    assert "Deleted" not in result["said"]
+
+
+@needs_node
+def test_status_recovery_preserves_warning_when_server_errors_after_saving(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+H.routes["/api/transcripts/5/status"] = ({ body }) => {
+  rows[0].status = body.status;
+  return { ok: false, error: "The held dictation could not be released" };
+};
+H.routes["/api/transcripts/5/state"] = () => ({ ok: true, exists: true,
+  status: rows[0].status, pages: { said: "~/published.html still shows it." } });
+S.multi = new Set([5, 4]);
+await discardAction("bulk-discard");
+return { changed: TAKEN.done.at(-1)?.items, said: nodes.toast.textContent,
+  calls: H.sent("/api/transcripts/5/status").length };
+""",
+    )
+    assert result["changed"] == [5] and result["calls"] == 1
+    assert "~/published.html still shows it." in result["said"]
+    assert "The held dictation could not be released" in result["said"]
+
+
+@needs_node
+def test_a_stalled_status_reply_is_checked_after_its_deadline(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+H.routes["/api/transcripts/5/status"] = ({ body }) => {
+  rows[0].status = body.status;
+  return new Promise(() => {});
+};
+S.multi = new Set([5, 4]);
+let settled = false;
+const pending = discardAction("bulk-discard").then(() => { settled = true; });
+await H.advance(7000);
+const before = { settled, calls: H.sent("/api/transcripts/4/status").length };
+await H.advance(2000);
+if (!settled) return { before, settled };
+await pending;
+return { before, settled, changed: TAKEN.done.at(-1)?.items,
+  calls: H.sent("/api/transcripts/5/status").length };
+""",
+    )
+    assert result == {
+        "before": {"settled": False, "calls": 0},
+        "settled": True,
+        "changed": [5, 4],
+        "calls": 1,
+    }
+
+
+@needs_node
+def test_unavailable_delete_state_never_counts_as_missing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+rows[0].status = rows[1].status = "cancelled";
+await setHistFilter(DISCARDED);
+H.routes["/api/transcripts/5/delete"] = () => { throw new Error("Disconnected"); };
+H.routes["/api/transcripts/5/state"] = () => ({ ok: true });
+S.wiping = { ids: [5, 4] };
+await wipe();
+return { said: nodes.toast.textContent, calls: H.sent("/api/transcripts/4/delete").length,
+  undo: TAKEN.why };
+""",
+    )
+    assert result["calls"] == 0 and not result["undo"]
+    assert "couldn’t confirm" in result["said"]
+    assert "Removed" not in result["said"] and "Deleted" not in result["said"]
+
+
+@needs_node
+def test_lost_discard_reply_during_delete_stops_before_any_delete_request(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + RECONCILE
+        + """
+H.routes["/api/transcripts/5/status"] = () => { throw new Error("Disconnected"); };
+H.routes["/api/transcripts/5/state"] = () => ({ ok: true, exists: false });
+S.wiping = { ids: [5, 4] };
+await wipe();
+return { said: nodes.toast.textContent, calls: H.requests.filter((one) =>
+  one.path.endsWith("/delete") && one.method === "POST").length };
+""",
+    )
+    assert result["calls"] == 0
+    assert "couldn’t confirm the change" in result["said"]
+    assert "Removed" not in result["said"] and "Deleted" not in result["said"]

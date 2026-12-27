@@ -115,7 +115,8 @@ def test_what_is_kept_back_or_thrown_away_names_the_pages_that_still_show_it(
         + """
 const pages = { said: "~/Clients/<acme>.html still shows it.", do: "Delete the file." };
 const row = change(3, { pages });
-H.routes["/api/transcripts/3/status"] = () => ({ ok: true, item: row });
+H.routes["/api/transcripts/3/status"] = ({ body }) =>
+  ({ ok: true, item: change(3, { ...body, pages }) });
 H.routes["/api/transcripts/3/delete"] = () => ({ ok: true, message: "Deleted", pages });
 H.routes["/api/meeting/private"] = ({ body }) => ({ ok: true, ...(body.private ? { pages } : {}) });
 const seen = [];
