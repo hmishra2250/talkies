@@ -7518,6 +7518,8 @@ class TalkiesService:
         meeting_ids: Collection[int],
         may_leave: Callable[[], None],
         refusal: str = "",
+        *,
+        revisions: dict[int, Any] | None = None,
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
         """The gate a cloud CLI passes just before the prompt is written to it (run_cli): the
         meetings are checked under the privacy lock (not private, not discarded), and the run's
@@ -7534,6 +7536,12 @@ class TalkiesService:
                     current = self.store.get(meeting_id)
                     if current is None:
                         raise ValueError("The meeting was deleted")
+                    if meeting_id in self._deleting or (
+                        revisions is not None
+                        and earlier_text.metadata_of(current).get("redacted")
+                        != revisions[meeting_id]
+                    ):
+                        raise ValueError(refusal or "The meeting is being deleted or redacted")
                     if is_private(current):
                         raise ValueError(refusal or PRIVATE_REFUSAL)
                     if current.get("status") == "cancelled":
@@ -8112,22 +8120,23 @@ class TalkiesService:
                 f"meetings, or choose Claude Code or Codex in {settings_page()}"
             ),
             timeout=ASK_TIMEOUT,
-            gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
+            gate=lambda rows, refusal: self._ask_gate(rows, may_leave, refusal),
             meaning=near,
             within=str(where.get("folder") or ""),
         )
         return {**answer, **where}
 
     def _ask_gate(
-        self, meeting_ids: list[int], may_leave: Callable[[], None], refusal: str
+        self, rows: list[dict[str, Any]], may_leave: Callable[[], None], refusal: str
     ) -> outbound.About:
         """_send_gate, with what is sent and of which meetings for the record of what left."""
 
-        rows = [self.store.get(meeting_id) for meeting_id in meeting_ids]
+        # Bind the check to the actual excerpts, even if removal happens before the CLI starts.
+        revisions = {int(row["id"]): earlier_text.metadata_of(row).get("redacted") for row in rows}
         return outbound.about(
-            self._send_gate(meeting_ids, may_leave, refusal),
+            self._send_gate(revisions.keys(), may_leave, refusal, revisions=revisions),
             "ask",
-            items=[outbound.item(row) for row in rows if row is not None],
+            items=[outbound.item(row) for row in rows],
         )
 
     # Chat about a meeting (chat.py) -------------------------------------------------------------
@@ -8523,9 +8532,21 @@ class TalkiesService:
                 # Asked while it was recorded, the meeting may be in History by now.
                 saved = target.transcript_id if meeting_id is None else meeting_id
                 if saved is not None:
+                    if saved in self._deleting:
+                        raise ValueError("The meeting is being deleted or redacted")
                     current = self.store.get(saved)
                     if current is None or current.get("status") == "cancelled":
                         raise ValueError("The meeting was discarded meanwhile")
+                    source_revision = (
+                        earlier_text.metadata_of(target).get("redacted")
+                        if isinstance(target, dict)
+                        else None
+                    )
+                    if source_revision != earlier_text.metadata_of(current).get("redacted"):
+                        raise ValueError(
+                            "Words were removed from this meeting. "
+                            "Ask again from its current transcript"
+                        )
                     if is_private(current):
                         raise ValueError(PRIVATE_REFUSAL)
                 if meeting_id is None:
@@ -8568,7 +8589,11 @@ class TalkiesService:
         return {"ok": True, "stopped": True}
 
     def chat_clear(
-        self, *, transcript_id: int | None = None, started_at: str | None = None
+        self,
+        *,
+        transcript_id: int | None = None,
+        started_at: str | None = None,
+        previous_only: bool = False,
     ) -> dict[str, Any]:
         """Delete a meeting's chat: its messages, and the session the CLI kept of it."""
 
@@ -8597,7 +8622,7 @@ class TalkiesService:
                 )
             except (RuntimeError, OSError, ValueError):
                 left.append("Local chat")
-        if not thread_id:
+        if previous_only or not thread_id:
             return {"ok": True, "cleared": cleared, **({"kept": sorted(set(left))} if left else {})}
 
         def unlink() -> None:
@@ -9730,6 +9755,11 @@ class TalkiesService:
             )
             # Only the panel's own: a question asked in the window doesn't change what it pastes.
             return self.panel.keep_answer(answer) if request.get("panel") else answer
+        if command == "redact_retry_chat":
+            number = request.get("transcript_id")
+            if type(number) is not int or number <= 0:
+                raise ValueError("Choose a saved meeting")
+            return self.chat_clear(transcript_id=number, previous_only=True)
         if command in {"chat_thread", "chat_turn", "chat_cancel", "chat_clear", "chat_copy"}:
             which = {
                 "transcript_id": int(request["transcript_id"])
@@ -10075,6 +10105,7 @@ class TalkiesService:
             "delete_permanently",
             "redact_preview",
             "redact_transcript",
+            "redact_retry_chat",
             "calendar_status",
             "calendar_allow",
             "calendar_next",

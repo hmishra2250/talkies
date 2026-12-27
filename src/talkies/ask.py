@@ -404,14 +404,14 @@ def ask_meetings(
     preview: bool,
     missing: str,
     timeout: float,
-    gate: Callable[[list[int], str], Any],
+    gate: Callable[[list[dict[str, Any]], str], Any],
     meaning: Callable[[str], Finder | None] | None = None,
     within: str = "",
 ) -> dict[str, Any]:
     """Answer ``question`` from past meetings, or with ``preview`` stop before the model: the
     lines found, and who would be sent them. Without a ``provider`` a preview still has the
     lines (finding them needs no model) and says what is ``missing``; an answer is refused.
-    ``gate(meeting ids, refusal)`` makes the check a cloud provider passes as it is handed the
+    ``gate(source rows, refusal)`` makes the check a cloud provider passes as it is handed the
     prompt. ``within``: the folder that ``store`` has only the meetings of, by name."""
 
     question = " ".join(str(question or "").split())
@@ -461,14 +461,19 @@ def ask_meetings(
         return {**answer, "answer": None, "preview": True}
     # Made private, deleted or corrected since it was searched: nothing is sent.
     ids = list(meetings.values())
-    if [row["text"] for row in store.askable(ids)] != [found.rows[one]["text"] for one in ids]:
-        raise ValueError(CHANGED)
+    sources = [found.rows[one] for one in ids]
+
+    def check_sources() -> None:
+        if [row["text"] for row in store.askable(ids)] != [row["text"] for row in sources]:
+            raise ValueError(CHANGED)
+
+    check_sources()
     prompt = request.prompt()
     if provider.cloud:
         # Checked again, and kept, as the CLI is handed the prompt.
         try:
             reply = provider.complete(
-                SYSTEM_PROMPT, prompt, timeout=timeout, gate=gate(ids, CHANGED)
+                SYSTEM_PROMPT, prompt, timeout=timeout, gate=gate(sources, CHANGED)
             )
         except ProviderError:
             if len(store.askable(ids)) != len(ids):
@@ -476,6 +481,8 @@ def ask_meetings(
             raise
     else:
         reply = provider.complete(SYSTEM_PROMPT, prompt, timeout=timeout)
+    # A local answer can finish after removal too. Its citations quote the original lines.
+    check_sources()
     checked = cite(reply, request)
     citations = []
     for ref in checked.cited:

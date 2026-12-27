@@ -273,6 +273,36 @@ return { preview: previewHtml(), foot: footer(), sent: H.sent("/api/meeting/reda
     assert result["sent"] == 0
 
 
+def test_reopening_a_meeting_reports_interrupted_cleanup_and_retries_only_its_old_chat(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        REDACT
+        + """
+const item = { ...safe, metadata: { redacted: "rev", redaction_cleanup_error: true,
+  redaction_left: ["/shared/<old>.wav"], redaction_chat_pending: true } };
+serve(item);
+await loadMeeting();
+updateMeeting();
+const before = html("mt-said");
+H.routes["/api/meeting/redact/retry-chat"] = () => ({ok: true, kept:["Claude"]});
+await press({action:"redact-retry-chat"});
+const waiting = html("mt-said");
+H.routes["/api/meeting/redact/retry-chat"] = () => ({ok: true, cleared:true});
+await press({action:"redact-retry-chat"});
+return {before, waiting, after:html("mt-said"),
+  sent:H.sent("/api/meeting/redact/retry-chat").map((r) => r.body),
+  clear:H.sent("/api/meeting/chat/clear").length};
+""",
+    )
+    assert "interrupted" in result["before"] and "shared" in result["before"]
+    assert "redact-retry-chat" in result["before"] and "redact-retry-chat" in result["waiting"]
+    assert "redact-retry-chat" not in result["after"]
+    assert "&lt;old&gt;.wav" in result["after"] and "<old>" not in result["after"]
+    assert result["sent"] == [{"transcript_id": 7}] * 2 and result["clear"] == 0
+
+
 def test_cancel_preserves_work_elsewhere_and_sends_no_mutation(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

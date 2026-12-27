@@ -294,6 +294,27 @@ def test_failed_chat_cleanup_is_durable_and_clear_chat_retries_old_and_new(tmp_p
     assert not about.get("redaction_chats") and not about.get("chat_thread")
 
 
+def test_redaction_retry_endpoint_protects_a_new_chat(tmp_path, monkeypatch):
+    from talkies.chat import Thread
+
+    instance = service(tmp_path, monkeypatch)
+    old, new = Thread.new(), Thread.new()
+    instance.chats.save(old)
+    instance.chats.save(new)
+    item, _, _ = meeting(instance, tmp_path, redaction_chats=[old.id], chat_thread=new.id)
+    server = start_dashboard(instance, port=0, token="test-key-0123456789abcdefghijklmnopqrstuv")
+    try:
+        url = f"{server.url}api/meeting/redact/retry-chat"
+        assert _send_json(url, "POST", {"transcript_id": item})["cleared"]
+        assert not _send_json(url, "POST", {"transcript_id": item})["cleared"]
+        assert instance.chats.load(old.id) is None
+        assert instance.chats.load(new.id) is not None
+        about = json.loads(instance.store.get(item)["metadata_json"])
+        assert about["chat_thread"] == new.id and not about["redaction_chats"]
+    finally:
+        server.shutdown()
+
+
 def test_permanent_delete_preserves_retryable_row_until_pending_chat_can_clear(
     tmp_path, monkeypatch
 ):

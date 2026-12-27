@@ -323,6 +323,26 @@ def test_a_meeting_made_private_as_the_cli_starts_is_not_sent(tmp_path: Path, mo
     assert refused["ok"] is False and provider.calls == []
 
 
+@pytest.mark.parametrize("cloud", [True, False])
+def test_redaction_as_the_model_starts_prevents_stale_sends_and_answers(
+    tmp_path: Path, monkeypatch, cloud: bool
+) -> None:
+    from test_redaction import apply, preview
+
+    provider = FakeProvider(cloud=cloud)
+    instance = _asking(tmp_path, monkeypatch, provider)
+    meeting = _meeting(instance, "The launch date is 3 March.")
+    shown = preview(instance, meeting, "3 March")
+    provider.on_start = lambda: apply(instance, meeting, shown, "3 March")
+    refused = instance.handle({"command": "ask_meetings", "question": "launch date"})
+    assert refused["ok"] is False and refused["error"] == ask.CHANGED
+    if cloud:
+        assert not provider.calls
+    provider.on_start = None
+    assert instance.ask_meetings("launch date")["ok"]
+    assert "3 March" not in provider.calls[-1][1]
+
+
 def test_no_match_says_so_without_asking_the_model(tmp_path: Path, monkeypatch) -> None:
     provider = FakeProvider()
     instance = _asking(tmp_path, monkeypatch, provider)

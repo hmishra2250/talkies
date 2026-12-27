@@ -11,6 +11,36 @@ from test_web_app import CORRECTING, run_page
 from talkies.dashboard import DashboardError, _DashboardContext
 
 
+def test_queued_chat_cannot_send_during_or_after_sensitive_words_are_removed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from test_redaction import apply, meeting, preview
+
+    instance = service(tmp_path, monkeypatch)
+    thread = "a" * 32
+    key, _, _ = meeting(instance, tmp_path, private=False, chat_thread=thread)
+    target = instance.store.get(key)
+    gate = instance._chat_gate(target, thread, lambda: None)
+
+    def clear_after_commit(_thread):
+        assert json.loads(instance.store.get(key)["metadata_json"])["redacted"]
+        with pytest.raises(ValueError, match="being deleted or redacted"):
+            gate(lambda: None)
+        assert key not in instance._sending
+        return []
+
+    monkeypatch.setattr(instance, "_drop_chat", clear_after_commit)
+    assert apply(instance, key, preview(instance, key))["redacted"]
+    with pytest.raises(ValueError, match="Words were removed"):
+        gate(lambda: None)
+    assert key not in instance._sending
+    # A deliberate question based on the remaining transcript is still allowed.
+    current_gate = instance._chat_gate(instance.store.get(key), thread, lambda: None)
+    release = current_gate(lambda: None)
+    release()
+    assert key not in instance._sending
+
+
 def test_a_late_comparison_cannot_restore_the_recording_to_the_cache(
     tmp_path: Path, monkeypatch
 ) -> None:

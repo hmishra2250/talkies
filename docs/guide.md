@@ -1947,7 +1947,9 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
     samples from this meeting, the title, summaries, typed notes, linked to-dos and local
     meeting chat. The remaining transcript can be searched and written up again.
   - Check the result for shared files, deletion errors, assistant sessions and published
-    pages that remain. A reading page can contain several meetings. Refresh it without
+    pages that remain. Reopen the meeting to review files flagged during cleanup.
+    **Try removing the old chat again** leaves any new chat intact. A reading page can contain
+    several meetings. Refresh it without
     this one or remove the page yourself. Check exported files, the originals of imported
     recordings, backups and copies already shared with other apps or providers separately.
     Distinct spellings and paraphrases in the remaining text need a separate review.

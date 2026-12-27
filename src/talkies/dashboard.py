@@ -120,6 +120,7 @@ MEETING_COMMANDS = {
     "/api/meeting/chat/ask": "chat_turn",
     "/api/meeting/chat/cancel": "chat_cancel",
     "/api/meeting/chat/clear": "chat_clear",
+    "/api/meeting/redact/retry-chat": "redact_retry_chat",
     "/api/meeting/chat/copy": "chat_copy",
     # The Voice notes page's Record a voice note and Stop and save.
     "/api/note/start": "record_note",

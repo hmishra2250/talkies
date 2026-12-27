@@ -253,7 +253,7 @@ function meetingFacts(item) {
 function meetingSaid(item) {
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
   const send = S.send?.id === item.id ? sendPanel(item) : "";
-  return `${discarded}${fileNote(item)}${callParts(item)}${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${send}`;
+  return `${discarded}${redactionNotice(item)}${fileNote(item)}${callParts(item)}${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${send}`;
 }
 
 /* ---------- Notes ---------- */
@@ -536,6 +536,7 @@ function closeFind() {
 // True when the action was one of this page's.
 async function meetingAction(action, target, event) {
   if (action === "redact-open") openRedact(shownItem());
+  else if (action === "redact-retry-chat") await retryRedactedChat(shownItem(), target);
   else if (action.startsWith("line-")) lineAction(action);
   else if (action === "replace-keep") keepNotes();
   else if (action === "mine-anyway") await saveMine(shownItem().id, { anyway: true });

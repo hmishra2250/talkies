@@ -11,6 +11,37 @@ function canRedact(item) {
   return item?.mode === "meeting" && item.status === "saved" && Boolean(item.text);
 }
 
+function redactionNotice(item) {
+  const about = item.metadata || {};
+  const files = about.redaction_left || [];
+  if (!files.length && !about.redaction_cleanup_error && !about.redaction_chat_pending) return "";
+  const interrupted = about.redaction_cleanup_error ? " Cleanup was interrupted. Some files may already be gone." : "";
+  const review = files.length ? `<details><summary>Review files that may contain earlier words (${fmt(files.length)})</summary><p class="note">Check whether another meeting uses a shared file before deleting it.</p><ul>${files.map((path) => `<li>${esc(path)}</li>`).join("")}</ul></details>` : "";
+  const chat = about.redaction_chat_pending ? '<p class="note">An earlier chat or assistant session may still contain these words. Retrying leaves any new chat intact.</p><button type="button" class="btn" data-action="redact-retry-chat">Try removing the old chat again</button>' : "";
+  return `<div class="side-note" style="overflow-wrap:anywhere"><p class="note"><b>Check remaining copies after removing words.</b>${interrupted}</p>${review}${chat}</div>`;
+}
+
+async function retryRedactedChat(item, button) {
+  if (!item?.metadata?.redaction_chat_pending || button.disabled) return;
+  button.disabled = true;
+  try {
+    const result = await sendJson("/api/meeting/redact/retry-chat", "POST", { transcript_id: item.id }, { within: 30000 });
+    const current = shownItem();
+    if (current?.id !== item.id || current.metadata?.redacted !== item.metadata.redacted) return;
+    if (result.kept?.length) {
+      showToast(`The old chat may still be available in ${result.kept.join(" and ")}. Try again later.`, "error");
+      return;
+    }
+    replaceEverywhere({ ...current, metadata: { ...current.metadata, redaction_chat_pending: false } });
+    updateMeeting();
+    showToast("Old chat cleanup complete");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function redactWorkWaits(id) {
   const mine = S.mine.get(id);
   return S.busy.has(id) || S.writing.includes(id) || S.drafts.has(id)
@@ -56,7 +87,7 @@ function redactFoot() {
   const x = redacting;
   const error = x.error ? `<p class="note err" role="alert">${esc(x.error)}</p>` : "";
   if (x.done) {
-    const left = x.done.left?.length ? `<p class="note err">Some local files could not be removed. Remove these copies yourself.</p><ul>${x.done.left.map((path) => `<li>${esc(path)}</li>`).join("")}</ul>` : "";
+    const left = x.done.left?.length ? `<p class="note err">Some files remain. Check whether another meeting uses them before deleting anything.</p><ul>${x.done.left.map((path) => `<li>${esc(path)}</li>`).join("")}</ul>` : "";
     const kept = x.done.kept?.length ? `<p class="note">Local assistant sessions still present for ${x.done.kept.map(esc).join(", ")}. Remove them in the assistant.</p>` : "";
     const pages = x.done.pages?.said ? `<p class="note">${esc(x.done.pages.said)}</p>` : "";
     return `${error}<p class="note" role="status"><b>${esc(x.done.message || "The words were removed from this meeting.")}</b></p>${left}${kept}${pages}<p class="note">Check exported, published and provider copies separately.</p><div class="acts"><button type="button" class="btn pri" data-redact="close">Done</button></div>`;
