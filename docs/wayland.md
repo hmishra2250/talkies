@@ -165,12 +165,14 @@ This module only finds which app is in front. Reading the text on screen for con
 
 In December 2026, whole dictations were tried in a container: GNOME Shell 46 as above, a virtual
 microphone, and Right Ctrl held on a virtual keyboard (`/dev/uinput`). The words arrived once, and
-the clipboard came back, in a GTK 4 window, GNOME Terminal, foot and kitty.
+the clipboard came back, in a GTK 4 window, GNOME Terminal, foot and kitty. With no text field in
+front, the words stayed on the clipboard. On Sway 1.9, also headless, they were put there with
+`wl-copy`.
 
 **Not yet tested on a real Wayland login:**
 
 - holding a physical key on Wayland;
-- Xwayland apps;
+- Xwayland apps, browsers and VS Code; Alacritty and WezTerm; other keyboard layouts than US;
 - the Tk pill's position (top centre under the top bar), and dragging it;
 - whether GNOME shows a remote-desktop icon in the top bar while the portal session is open.
 

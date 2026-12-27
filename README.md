@@ -231,8 +231,8 @@ to connect the AI assistants on this computer.
 Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
 the default), GNOME asks once to allow remote interaction so Talkies can paste, and the talk key
 needs you in the `input` group: `sudo usermod -aG input $USER`, then log out and back in (until
-then, Ctrl+Super+Space starts and stops). Wayland support is new: pasting was tested in a headless
-GNOME 46 session, the talk key and the pill not yet on a real Wayland login. Details:
+then, Ctrl+Super+Space starts and stops). Wayland support is new: whole dictations were tested in
+a headless GNOME 46 session, not yet on a real Wayland login. Details:
 [Linux guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
@@ -660,8 +660,9 @@ Known limits:
 
 - **Mobile is not supported. Wayland is GNOME only, and new:** the talk key reads the keyboards'
   device files (the `input` group), and pasting goes through GNOME's remote desktop portal,
-  which asks once. Other Wayland desktops (KDE, wlroots) are untested. GNOME shortcuts have no
-  key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
+  which asks once. On Sway, which has none, the words are put on the clipboard for you to paste
+  (install `wl-clipboard`). KDE and Hyprland are untested. GNOME shortcuts have no key-up, so they
+  act as toggles. See [docs/wayland.md](docs/wayland.md).
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
   "You" and "Them" come from the louder channel while live; the labels people on the call get
   during it are replaced by a more careful pass after it. A reply of a word or two over someone
