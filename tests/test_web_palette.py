@@ -527,7 +527,7 @@ def test_copy_a_snippet_without_speaking_or_storing_the_phrase(tmp_path: Path) -
         """
 go("home");
 await H.advance(0);
-H.routes["/api/clipboard"] = () => ({ok:true});
+H.routes["/api/panel/snippets/copy"] = () => ({ok:true});
 S.settings = {replacements: [], snippets: [], switches: {}};
 const command = COMMANDS.find(c => c.id === "copy-snippet");
 const empty = command.when();
@@ -544,13 +544,13 @@ const matches = names();
 const choiceIds = ids();
 key("Enter");
 await H.advance(0);
-return {empty, first, matches, choiceIds, calls:H.sent("/api/clipboard").map(r=>r.body),
+return {empty, first, matches, choiceIds, calls:H.sent("/api/panel/snippets/copy").map(r=>r.body),
   kept:JSON.stringify(palKept()), page:S.page, open:PALETTE.isOpen()};
 """,
     )
     assert got["empty"] is False and got["first"] == "copy-snippet"
     assert got["matches"] == ["finish review"]
-    assert got["calls"] == [{"text": "    All good.\n    <private>"}]
+    assert got["calls"] == [{"trigger": "finish review"}]
     assert got["page"] == "home" and not got["open"]
     for word in ("finish", "private"):
         assert word not in got["kept"] and word not in str(got["choiceIds"])

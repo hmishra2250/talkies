@@ -344,6 +344,7 @@ KEPT_ON_RETRY = (
     "notes",
     "note_times",  # when each of their lines was typed (typed.py)
     "inputs_ended",  # how it was recorded, which a new transcription doesn't change
+    "cut_short",
     "audio_missing",
     "call_ended",  # and how its call ended, and the call it may be the rest of (callwatch.py)
     "follows",
@@ -8868,15 +8869,10 @@ class TalkiesService:
                 raise ValueError("Transcript is unavailable or empty")
             text = str(item["text"])
         self._copy(item, text)
-        if what == "text" and item and item["status"] == "failed" and item["mode"] == "dictation":
-            metadata = json.loads(item["metadata_json"] or "{}")
-            delivery = metadata.get("delivery")
-            if isinstance(delivery, dict) and delivery.get("state") == "failed" and text.strip():
-                finishing.note_on_row(
-                    self.store.copied_delivery,
-                    transcript_id,
-                    datetime.now().astimezone().isoformat(),
-                )
+        if what == "text" and item and earlier_text.delivery_failed(item):
+            finishing.note_on_row(
+                self.store.copied_delivery, transcript_id, datetime.now().astimezone().isoformat()
+            )
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
     def _copy(self, item: dict[str, Any] | None, text: str) -> None:

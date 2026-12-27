@@ -560,3 +560,33 @@ return S.page;
 """,
     )
     assert result == "history"
+
+
+def test_putting_away_a_missed_paste_only_hides_that_reminder(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+recall = { ...recall, to_copy: { id: 8, app_name: "Mail", created_at: "2026-12-27T20:00:00Z" } };
+await open();
+const top = () => part("home-top");
+const first = top();
+const dismiss = (id) => homeAction("home-hide-copy", {dataset:{id}});
+await dismiss("7");
+const stale = top();
+const writes = () => H.requests.filter(r=>r.method==="POST").length;
+const before = writes();
+await dismiss("8");
+updateHome();
+const after = top();
+const storedKey = keptChoice("paste-dismissed", "");
+S.recall.to_copy = { ...S.recall.to_copy, id:9, created_at:"2026-12-28T10:30:00Z" };
+updateHome();
+return { first, stale, after, kept:storedKey, replacement:top(), writes:writes()-before };
+""",
+    )
+    assert 'data-action="home-hide-copy"' in result["first"]
+    assert result["stale"] == result["first"]
+    assert "Review and copy" not in result["after"]
+    assert "Review and copy" in result["replacement"] and 'data-id="9"' in result["replacement"]
+    assert "Mail" not in result["kept"] and result["writes"] == 0

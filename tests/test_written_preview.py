@@ -38,11 +38,12 @@ def test_local_preview_and_copy_never_replace_or_paste(tmp_path: Path) -> None:
         assert preview["shown"] == before["shown"]
         assert _read_json(base)["item"]["text"] == original
         assert not service.requests
-        _send_json(f"{handle.url}api/clipboard", "POST", {"text": preview["text"], "paste": True})
-        assert service.requests == [{"command": "copy_update", "text": preview["text"]}]
-        injector = Mock()
-        assert window_home.run(SimpleNamespace(injector=injector), service.requests[0])["ok"]
-        injector.inject.assert_called_once_with(preview["text"], paste=False)
+        chosen = {"transcript_id": key, "shown": preview["shown"], "written": True}
+        _send_json(f"{handle.url}api/check/copy", "POST", {**chosen, "paste": True})
+        assert service.requests == [{"command": "copy_checked", **chosen}]
+        real = checked_service(store)
+        assert window_home.run(real, service.requests[0])["ok"]
+        real._copy.assert_called_once_with(store.get(key), preview["text"])
     finally:
         handle.shutdown()
 
@@ -109,16 +110,6 @@ def test_check_copy_rereads_privacy_and_requires_same_transcript(tmp_path: Path)
     assert not window_home.run(service, {**request, "written": True})["ok"]
     assert not window_home.run(service, {**request, "detail": "jules@example.org"})["ok"]
     service._copy.assert_not_called()
-
-
-def test_copy_snippet_keeps_indentation() -> None:
-    injector = Mock()
-    service = SimpleNamespace(injector=injector)
-    name, _ = window_home.WRITES["/api/clipboard"]
-    text = "    if ready:\n        return value\n"
-    assert window_home.run(service, {"command": name, "text": text})["ok"]
-    assert not window_home.run(service, {"command": name, "text": "  "})["ok"]
-    injector.inject.assert_called_once_with(text, paste=False)
 
 
 def test_privacy_change_or_removal_during_preview_is_respected(

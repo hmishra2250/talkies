@@ -424,7 +424,8 @@ def test_failed_paste_retry_has_normal_window_undo(tmp_path, monkeypatch):
     context.take_back(result["undo"])
     restored = instance.store.get(key)
     assert restored["text"] == before["text"] and restored["edited_at"] == before["edited_at"]
-    assert restored["status"] == "failed"
+    # Window Undo restores text. It keeps the retry's saved status and claims no paste.
+    assert restored["status"] == "saved"
 
 
 def test_failed_paste_retry_confirmation_rejects_text_changed_since_prompt(tmp_path, monkeypatch):
@@ -450,3 +451,54 @@ def test_failed_paste_retry_confirmation_rejects_text_changed_since_prompt(tmp_p
     )
     assert not done["ok"] and done["error"] == earlier_text.CHANGED
     assert instance.store.get(key)["text"] == "A later correction"
+
+
+@pytest.mark.parametrize("marker,can_retry", [({}, False), ({"words_missing": 2.0}, True)])
+def test_failed_paste_palette_allows_correction_and_only_needed_retry(tmp_path, marker, can_retry):
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const item = meeting(7, { mode: "dictation", status: "failed", text: "Saved words",
+  audio_path: "/kept.wav", metadata: { ...MARKER, delivery: { state: "failed" } } });
+S.page = "history"; S.hist.items = [item]; S.sel = item.id;
+return Object.fromEntries(["copy", "edit", "retry"].map(id =>
+  [id, Boolean(COMMANDS.find(command => command.id === id).when())]));
+""".replace("MARKER", json.dumps(marker)),
+    )
+    assert result == {"copy": True, "edit": True, "retry": can_retry}
+
+
+@pytest.mark.parametrize("failed_paste", [False, True])
+def test_retry_keeps_capture_cut_short_fact(tmp_path, monkeypatch, failed_paste):
+    from test_retry_turns import saved as recorded
+
+    instance = service(tmp_path, monkeypatch)
+    key = recorded(
+        instance,
+        tmp_path,
+        seconds=2,
+        text="The saved words",
+        raw_text="the saved words",
+        metadata={"cut_short": True},
+    )
+    if failed_paste:
+        instance.store.set_delivery(key, "failed")
+    instance.transcriber.transcribe = lambda _path: ("A new transcription", {"model": "new"})
+    done = instance.handle({"command": "retry_transcript", "transcript_id": key})
+    assert done["ok"], done
+    assert json.loads(instance.store.get(key)["metadata_json"])["cut_short"] is True
+
+
+def test_cut_short_warning_stays_visible_after_successful_retry(tmp_path):
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const item = meeting(7, { mode: "dictation", status: "saved", text: "The recovered part",
+  audio_path: "/kept.wav", metadata: { cut_short: true, retried: true } });
+return { detail: detailCard(item) };
+""",
+    )
+    assert "recording stopped before it finished" in result["detail"]
+    assert "some words may be missing" in result["detail"]

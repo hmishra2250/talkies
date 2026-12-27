@@ -477,7 +477,7 @@ async function copySnippet(trigger) {
   const snippet = snippetNamed(trigger);
   if (!snippet) return;
   try {
-    await sendJson("/api/clipboard", "POST", { text: snippet.expansion });
+    await sendJson("/api/panel/snippets/copy", "POST", { trigger: snippet.trigger });
     showToast(`Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   } catch (error) {
     showToast(error.message, "error");

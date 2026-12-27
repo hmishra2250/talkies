@@ -112,15 +112,15 @@ def test_a_snippet_can_be_copied_without_changing_it(tmp_path: Path):
         tmp_path,
         START
         + """
-H.routes["/api/clipboard"] = ({ body }) => ({ ok: true, chars: body.text.length });
+H.routes["/api/panel/snippets/copy"] = () => ({ ok: true, copied: true });
 await wordAction("snip-copy", { dataset: { trigger: "sign off" } });
-return { sent, copied: H.requests.filter((one) => one.path === "/api/clipboard")
+return { sent, copied: H.requests.filter((one) => one.path === "/api/panel/snippets/copy")
   .map((one) => one.body),
   rows: region("snips").innerHTML, message: nodes.toast.textContent };
 """,
     )
     assert result["sent"] == []
-    assert result["copied"] == [{"text": "Best,\nSam"}]
+    assert result["copied"] == [{"trigger": "sign off"}]
     assert 'data-action="snip-copy"' in result["rows"]
     assert "Copied" in result["message"]
 

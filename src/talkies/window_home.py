@@ -60,6 +60,7 @@ READS = {
     # The panel over any app (panel.py), and what it finds: ?query=launch.
     "/api/panel": "panel_view",
     "/api/panel/find": "panel_find",
+    "/api/panel/snippets": "panel_snippets",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -75,7 +76,6 @@ WRITES = {
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # The update of a day, as the user left it: {"text"}.
     "/api/day/copy": ("copy_update", ("text",)),
-    "/api/clipboard": ("copy_update", ("text",)),
     "/api/check/copy": ("copy_checked", ("transcript_id", "shown", "detail", "written")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
     # was done, for a tick put back (⌘Z). One added by hand (own_todos.py) by its number: {"own"}.
@@ -93,6 +93,7 @@ WRITES = {
     "/api/panel": ("panel", ()),
     "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
     "/api/panel/join": ("panel_join", ("start",)),
+    "/api/panel/snippets/copy": ("panel_copy_snippet", ("trigger",)),
     # What the banner says of a damaged settings file or history was read: {"short"}, its name.
     "/api/troubles/seen": ("trouble_seen", ("short",)),
 }
@@ -421,8 +422,8 @@ def _home_year(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _copy_update(service: Any, request: dict[str, Any]) -> dict[str, Any]:
-    text = str(request.get("text") or "")
-    if not text.strip():
+    text = str(request.get("text") or "").strip()
+    if not text:
         raise ValueError("There is nothing to copy")
     service.injector.inject(text, paste=False)
     return {"ok": True, "chars": len(text)}

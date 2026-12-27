@@ -64,7 +64,7 @@ def test_failed_delivery_is_separate_from_uncertain_failures_and_copy_is_honest(
     save(store, 0, mode="meeting", status="failed")
     shown = store.insights(days=7, now=NOW)
     assert shown["failed"] == 4
-    assert shown["delivery_failed"] == 2
+    assert shown["delivery_failed"] == 3  # Includes the partial transcript with a failed paste.
     assert shown["delivery_copied"] == 1
     assert shown["active_days"] == 0
     assert shown["latest_day"] is None

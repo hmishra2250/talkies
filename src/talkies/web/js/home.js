@@ -140,7 +140,7 @@ const SPELLED = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "E
 function leading() {
   const { state, mode } = S.service || {};
   if (state === "recording" && ["meeting", "note", "dictation"].includes(mode)) return "recording";
-  if (S.recall?.to_copy) return "delivery";
+  if (S.recall?.to_copy && pasteReminder(S.recall.to_copy) !== (dismissedPaste ??= keptChoice("paste-dismissed", ""))) return "delivery";
   if (S.recall?.next) return "next";
   const work = openTodos();
   if (work.yours > 0 || work.today > 0 || work.late > 0 || S.recall?.to_retry?.count) return "waiting";
@@ -161,11 +161,25 @@ function homeTop() {
   return "";
 }
 
+// Dismissing the reminder never copies, changes History or counts as a successful paste.
+const pasteReminder = (item) => `${item.id} ${item.created_at}`;
+let dismissedPaste;
+
+function hidePasteReminder(id) {
+  const item = S.recall?.to_copy;
+  if (item?.id !== id || leading() !== "delivery") return;
+  dismissedPaste = pasteReminder(item);
+  keepChoice("paste-dismissed", dismissedPaste);
+  updateHome();
+  focusPage();
+  showToast("Reminder hidden. Your dictation is still in History.");
+}
+
 // Only the destination and id are shown here. The words stay in their own History item.
 function savedToCopy() {
   const item = S.recall.to_copy;
   const into = item.app_name ? ` into ${esc(item.app_name)}` : "";
-  return `<h2 class="big">Your words are saved</h2><p class="lead">Talkies couldn’t confirm a paste${into}. Review the saved text in History, then copy what you need.</p><div class="acts home-acts"><button type="button" class="btn pri" data-action="open-item" data-id="${Number(item.id)}">Review and copy</button></div>`;
+  return `<h2 class="big">Your words are saved</h2><p class="lead">Talkies couldn’t confirm a paste${into}. Review the saved text in History, then copy what you need.</p><div class="acts home-acts"><button type="button" class="btn pri" data-action="open-item" data-id="${Number(item.id)}">Review and copy</button><button type="button" class="link" data-action="home-hide-copy" data-id="${Number(item.id)}">Hide reminder</button></div>`;
 }
 
 function talkSmall() {
@@ -477,6 +491,7 @@ document.addEventListener("keydown", homeKey);
 
 async function homeAction(action, target) {
   if (action === "home-copy") await copySaid(Number(target.dataset.id));
+  else if (action === "home-hide-copy") hidePasteReminder(Number(target.dataset.id));
   else if (action === "home-next") await startNext(target);
   else if (action === "home-retry") await retryLost(Number(target.dataset.id));
   else if (action === "home-refresh") await retryHome();

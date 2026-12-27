@@ -539,8 +539,7 @@ function detailCard(item) {
   }
   if (deliveryFailed(item)) {
     const partial = deliveryPartial(item);
-    const cut = item.metadata?.cut_short ? '<p class="why">The recording stopped before it finished, so some words may be missing.</p>' : "";
-    return card(`<p class="why">The saved words weren’t confirmed in the other app. Copy them, then paste where you want.</p>${partial ? '<p class="why">This transcript may be incomplete.</p>' : ""}${recoveryGuidance(item)}${missingNote(item)}${inputsEnded(item)}${audioMissing(item)}${cut}${recoveryDetails(item)}<div class="txt">${esc(item.text)}</div>${replaceCard(item, "retry")}${discarded}${player(item)}${partial ? otherModelRow(item, busy) : ""}`);
+    return card(`<p class="why">The saved words weren’t confirmed in the other app. Copy them, then paste where you want.</p>${partial ? '<p class="why">This transcript may be incomplete.</p>' : ""}${recoveryGuidance(item)}${missingNote(item)}${inputsEnded(item)}${audioMissing(item)}${recoveryDetails(item)}<div class="txt">${esc(item.text)}</div>${replaceCard(item, "retry")}${discarded}${player(item)}${partial ? otherModelRow(item, busy) : ""}`);
   }
   if (failed) {
     return card(`<div class="txt">${esc(recoveryTitle(item))}.</div>
@@ -650,7 +649,8 @@ function inputsEnded(item) {
 // the user edits its text. Transcribe again is below, with the recording (againRow).
 function missingNote(item) {
   const seconds = item.metadata?.words_missing;
-  if (item.mode !== "dictation" || item.edited || !(seconds > 0)) return "";
+  if (item.mode !== "dictation" || item.edited) return "";
+  if (!(seconds > 0)) return item.metadata?.cut_short ? '<p class="why">The recording stopped before it finished, so some words may be missing.</p>' : "";
   const about = seconds < 1.5 ? "About a second" : `About ${Math.round(seconds)} seconds`;
   const held = item.metadata.send_held ? " That is why Return was not pressed after “press enter”." : "";
   const why = `${about} of speech gave no words, so some may be missing.${held}`;

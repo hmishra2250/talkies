@@ -23,6 +23,8 @@ const LINES = [
   "Um, can we, like, move lunch to one? Actually no, let’s say one thirty.",
   "Um, let’s meet on Tuesday, no, Wednesday at four.",
   "Are we still on for tonight, question mark",
+  "Please review this function for bugs and add a test for the empty input.",
+  "Thanks for meeting today. Please send the revised draft by Friday.",
 ];
 
 const NO_TRIAL = { phase: "", latest: null, here: true, item: null, did: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0, before: "", presses: null, since: 0 };
@@ -126,7 +128,7 @@ function stepStatus(key) {
   }
   if (key === "assistants") return [assistantsStatus()];
   if (key === "pace") return [stepDone("pace") ? `You type ${typingNow()} words a minute` : "Optional, 40 seconds"];
-  return [stepDone("elsewhere") ? "Working in your apps" : stepDone("try") ? "Now try another app" : "Your first dictation"];
+  return [stepDone("elsewhere") ? "Tried another app" : stepDone("try") ? "Now try another app" : "Your first dictation"];
 }
 
 /* ---------- drawing ---------- */
@@ -628,10 +630,19 @@ function viewTry() {
   const lit = Boolean(S.liveSetup?.key_down) || trial.phase === "listening";
   const landed = trial.phase === "landed" && trial.item;
   paint("step-title", landed ? "What Talkies wrote" : STEP_TITLES.try);
-  if (landed) paint("step-lead", '<p class="p" id="try-line">In any app, your words land like this, where your cursor is.</p>');
-  else paint("step-lead", `<p class="p" id="try-line">Hold <span class="keys${lit ? " lit" : ""}">${talkKeyCaps()}</span> and read the line below, then let go.<span class="sr-only"> The line: ${esc(trialLine())}</span></p>`);
+  if (landed) paint("step-lead", '<p class="p" id="try-line">Read through the text. Look closely at names and numbers.</p>');
+  else paint("step-lead", `<p class="p" id="try-line">Hold <span class="keys${lit ? " lit" : ""}">${talkKeyCaps()}</span> and read the line below, then let go.<span class="sr-only"> The line: ${esc(trialLine())}</span></p>${trialExamples()}`);
   paint("step-state", tryState(trial));
-  paint("step-main", stepDone("try") ? tryElsewhere(trial) : "");
+  paint("step-main", stepDone("try") || trial.elsewhere ? tryElsewhere(trial) : "");
+}
+
+function canChooseTrial() {
+  return speaksEnglish() && !stepDone("try") && !S.trial.phase && !S.trial.item && !S.trial.elsewhere && !S.trial.text && !nodes.page.querySelector('[data-input="setup-try"]')?.value;
+}
+
+function trialExamples() {
+  if (!canChooseTrial()) return "";
+  return `<div class="acts" role="group" aria-label="Optional practice examples">${[[0, "Message"], [3, "Code prompt"], [4, "Follow-up"]].map(([line, name]) => `<button type="button" class="chip" data-action="setup-example" data-line="${line}" data-focus="example-${line}" aria-pressed="${S.trial.line === line}">${name}</button>`).join("")}</div>`;
 }
 
 function grow(field) {
@@ -667,7 +678,7 @@ function tryState(trial) {
     say(`Your words: ${compact(text)}`);
     const heard = diff?.changed
       ? `<p class="heard">You said: ${diff.html}</p>${did ? "" : '<p class="p dim">Talkies tidies as it writes. What it changed is always in History.</p>'}`
-      : `<p class="heard">That’s what Talkies heard, word for word.</p>`;
+      : `<p class="heard">Review what Talkies transcribed before using it.</p>`;
     const kept = mindKept(trial) ? '<p class="p dim">This time your change of mind was written as you said it. Another line may show it.</p>' : "";
     const hand = trial.byHand ? `<p class="p dim">Pasting is turned off in ${pageLabel("settings")}, so your words are on the clipboard. This page put them in the box for you.</p>` : "";
     return `${did}${heard}${kept}${hand}<div class="acts">${again}</div>`;
@@ -713,11 +724,50 @@ function tryFailure(trial) {
 
 function tryElsewhere(trial) {
   const app = trial.elsewhere ? appLabel(trial.elsewhere.app_name) || "another app" : "";
-  if (stepDone("elsewhere")) {
-    say(app ? `It worked in ${app}` : "It works in your other apps");
-    return `<div class="else"><h4>${svg("check")}${app ? `It worked in ${esc(app)}` : "It works in your other apps"}</h4><p class="p">That’s all there is to it. Talkies stays out of the way until you hold ${esc(talkKey())}.</p></div>`;
+  const item = trial.elsewhere;
+  if (item && trial.externalConfirmed !== item.id) {
+    if (item.status === "cancelled") return '<div class="else"><h4>That dictation was cancelled</h4><p class="p">It doesn’t confirm that pasting works. You can try again, or finish setup now.</p></div>';
+    const complete = Boolean(item.text?.trim()) && (["pasted", "saved"].includes(item.status) || (deliveryFailed(item) && !deliveryPartial(item)));
+    const copy = complete ? `<button type="button" class="btn" data-action="setup-external-copy" data-id="${item.id}"${trial.externalBusy ? " disabled" : ""}>Copy saved words</button>` : `<button type="button" class="btn" data-action="open-item" data-id="${item.id}">Review in History</button>`;
+    const result = item.status === "saved" ? `Pasting is off. The words were saved to the clipboard. Paste them into a blank document with ${mac() ? "⌘V" : "Ctrl+V"}, then check them.` : item.status === "failed" ? "The paste didn’t complete. Your saved recording is in History." : "Talkies sent the paste command, but can’t check what appeared in another app.";
+    const question = complete ? `<p class="p">Did your words appear in ${esc(app)}?</p><div class="acts"><button type="button" class="btn" data-action="setup-external-yes" data-id="${item.id}"${trial.externalBusy ? " disabled" : ""}>Yes, they appeared</button><button type="button" class="btn" data-action="setup-external-no" data-id="${item.id}"${trial.externalBusy ? " disabled" : ""}>No, help me</button>${copy}</div>` : `<div class="acts">${copy}</div>`;
+    const help = trial.externalHelp ? `<p class="p">Click in a blank document and try again. Check the words before sending. ${setupSteps().some(([key]) => key === "access") ? '<button type="button" class="link" data-action="setup-step" data-step="access">Review permissions</button>' : '<button type="button" class="link" data-page-link="help">Open Help</button>'}</p>` : "";
+    return `<div class="else"><h4>Check the other app</h4><p class="p">${result}</p>${question}${help}${trial.externalError ? `<p class="err" role="alert">${esc(trial.externalError)}</p>` : ""}</div>`;
   }
-  return `<div class="else"><h4>Now try it in another app</h4><p class="p">Click into a message, a document or a search box, hold ${esc(talkKey())} and talk. This page ticks it off when your words arrive.</p></div>`;
+  if (stepDone("elsewhere")) {
+    const said = trial.externalConfirmed === item?.id && app ? `You confirmed your words appeared in ${esc(app)}` : "You’ve tried dictating in another app";
+    return `<div class="else"><h4>${svg("check")}${said}</h4><p class="p">Talkies stays out of the way until you hold ${esc(talkKey())}. Review your words before sending anything.</p></div>`;
+  }
+  return `<div class="else"><h4>Now try it in another app, if you like</h4><p class="p">Open a blank document, click into it, hold ${esc(talkKey())} and talk. Check the words before sending. Come back here to confirm whether they appeared, or finish setup now.</p></div>`;
+}
+
+async function confirmExternal(target, { copy = false } = {}) {
+  const trial = S.trial, item = trial?.elsewhere;
+  const current = () => S.trial === trial && S.step === "try" && region("setup") && trial.elsewhere === item && Number(target.dataset.id) === item?.id && !["listening", "writing"].includes(trial.phase);
+  if (!item || !current() || trial.externalBusy || trial.externalConfirmed === item.id) return;
+  trial.externalBusy = true;
+  trial.externalError = "";
+  updateSetup();
+  try {
+    const { item: saved } = await getJson(`/api/transcripts/${item.id}`);
+    if (!current()) return;
+    if (!saved?.text?.trim() || saved.text !== item.text || !(["pasted", "saved"].includes(saved.status) || (deliveryFailed(saved) && !deliveryPartial(saved)))) throw new Error("That recording changed. Try a new dictation before confirming.");
+    if (copy) {
+      await sendJson(`/api/transcripts/${item.id}/paste`, "POST", {});
+      if (current()) showToast(`Copied. Paste into your draft with ${mac() ? "⌘V" : "Ctrl+V"}, then check it.`);
+    } else {
+      if (!stepDone("elsewhere")) await sendJson("/api/setup", "POST", { step: "elsewhere" });
+      if (current()) {
+        trial.externalConfirmed = item.id;
+        if (!S.setup.steps.includes("elsewhere")) S.setup.steps.push("elsewhere");
+      }
+    }
+  } catch (error) {
+    if (current()) trial.externalError = error.message;
+  } finally {
+    trial.externalBusy = false;
+    if (S.trial === trial && region("setup")) updateSetup();
+  }
 }
 
 // The dictation just finished: into the field here, or into whichever app was in front.
@@ -729,18 +779,21 @@ async function trialFinished(id) {
   } catch {
     return;
   }
-  if (!item) return;
+  if (!item || S.trial !== trial) return;
   const words = compact(item.text);
   if (words) trial.did = await loadDid(id);
+  if (S.trial !== trial) return;
   if (!trial.here) {
+    trial.externalConfirmed = null;
+    trial.elsewhere = item;
+    trial.externalHelp = false;
+    trial.externalError = "";
     trial.phase = trial.item ? "landed" : "";
     if (words && item.status === "failed") {
       trial.item = item;
       trial.phase = "blocked";
-    } else if (words) {
-      trial.elsewhere = item;
+    } else if (words && ["pasted", "saved"].includes(item.status)) {
       markStep("try");
-      markStep("elsewhere");
     }
     return;
   }
@@ -782,6 +835,7 @@ function followTrial(live) {
     if (trial.phase !== "listening") {
       trial.phase = "listening";
       trial.byHand = false;
+      trial.elsewhere = null;
       trial.idleAt = 0;
       trial.here = pageHasFocus();
       const field = nodes.page.querySelector('[data-input="setup-try"]');
@@ -967,6 +1021,25 @@ async function endSetup() {
 
 async function setupAction(action, target) {
   switch (action) {
+    case "setup-example": {
+      const line = Number(target.dataset.line);
+      if (S.step !== "try" || !canChooseTrial() || ![0, 3, 4].includes(line)) break;
+      S.trial.line = line;
+      updateSetup();
+      // The next press of the talk key needs a real insertion point.
+      nodes.page.querySelector('[data-input="setup-try"]')?.focus();
+      break;
+    }
+    case "setup-external-yes":
+    case "setup-external-copy":
+      await confirmExternal(target, { copy: action === "setup-external-copy" });
+      break;
+    case "setup-external-no":
+      if (Number(target.dataset.id) === S.trial?.elsewhere?.id) {
+        S.trial.externalHelp = true;
+        updateSetup();
+      }
+      break;
     case "setup-step":
       // Pressed in the list it stays where it was pressed; from inside a step it moves on there.
       openStep(target.dataset.step, { focus: target.dataset.focus ? "list" : "title" });

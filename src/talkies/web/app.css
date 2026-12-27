@@ -2196,12 +2196,15 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
   .wfield-f.two { flex-direction: column; align-items: stretch; }
   .wfield-f.two .arrow { display: none; }
   .wfield-f.two > * + * { box-shadow: inset 0 1px 0 var(--hair); }
-  [data-region="snip-add"] .wfield-f :is(input, textarea) { flex: none; width: 100%; }
   .word-keys { display: none; }
   .words.snips .word > b { flex: 0 0 40%; }
 }
 
-@media (max-width: 540px) {
+@media (max-width: 920px) {
+  [data-region="snip-add"] .wfield-f { flex-direction: column; align-items: stretch; }
+  [data-region="snip-add"] .wfield-f :is(input, textarea) { flex: none; width: 100%; }
+  [data-region="snip-add"] .arrow { display: none; }
+  [data-region="snip-add"] textarea { box-shadow: inset 0 1px 0 var(--hair); }
   .wfield[data-form="snip"] { flex-wrap: wrap; }
   .wfield[data-form="snip"] .wfield-f { flex-basis: 100%; }
 }

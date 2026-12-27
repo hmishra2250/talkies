@@ -52,14 +52,14 @@ def metadata_of(row: Mapping[str, Any]) -> dict[str, Any]:
 def delivery_failed(row: Mapping[str, Any]) -> bool:
     """Saved dictation text whose paste failed. It may still contain partial speech."""
 
+    if (
+        row.get("status") != "failed"
+        or row.get("mode") != "dictation"
+        or not str(row.get("text") or "").strip()
+    ):
+        return False
     delivery = metadata_of(row).get("delivery")
-    return bool(
-        row.get("status") == "failed"
-        and row.get("mode") == "dictation"
-        and str(row.get("text") or "").strip()
-        and isinstance(delivery, dict)
-        and delivery.get("state") == "failed"
-    )
+    return isinstance(delivery, dict) and delivery.get("state") == "failed"
 
 
 def corrected(row: Mapping[str, Any]) -> bool:
