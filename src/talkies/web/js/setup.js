@@ -356,7 +356,7 @@ function viewAccess() {
       ? "These permissions are on. You can change them in System Settings at any time."
       : onlyMicLeft(access)
         ? "Keyboard and paste access are on. You can allow microphone access when you test it next."
-        : "Open Settings for each missing permission and switch on Talkies. Microphone access is requested when you test it.";
+        : "Use the buttons below to switch on Talkies in System Settings. You can allow the microphone when you test it.";
     paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
