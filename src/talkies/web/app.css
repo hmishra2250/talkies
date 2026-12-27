@@ -2196,8 +2196,14 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
   .wfield-f.two { flex-direction: column; align-items: stretch; }
   .wfield-f.two .arrow { display: none; }
   .wfield-f.two > * + * { box-shadow: inset 0 1px 0 var(--hair); }
+  [data-region="snip-add"] .wfield-f :is(input, textarea) { flex: none; width: 100%; }
   .word-keys { display: none; }
   .words.snips .word > b { flex: 0 0 40%; }
+}
+
+@media (max-width: 540px) {
+  .wfield[data-form="snip"] { flex-wrap: wrap; }
+  .wfield[data-form="snip"] .wfield-f { flex-basis: 100%; }
 }
 
 /* ---------- Your things: where they are, out as a folder, and another computer's in (things.js) ---------- */
@@ -2846,3 +2852,32 @@ html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 1
 .redact .sh-to { align-items: flex-start; }
 .redact .sh-foot .acts { justify-content: flex-end; }
 .redact .sh-foot { max-height: 50vh; overflow: auto; }
+
+/* Check details keeps the saved wording in context, including punctuation and spacing. */
+.check-sheet .sh-opts { align-items: flex-start; flex-direction: column; gap: 8px; }
+.check-sheet .sh-opts .note { max-width: none; line-height: 1.45; }
+.check-body { padding: 14px 24px 20px; border-top: 1px solid var(--hair); overflow: auto; }
+.check-body:focus-visible { outline-offset: -3px; }
+.check-body h3 { margin: 0; font: var(--ui-strong) 16px/1.4 var(--f-ui); }
+.check-body ol { margin: 4px 0 0; padding: 0; list-style: none; }
+.check-body li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0; }
+.check-body li + li { border-top: 1px solid var(--hair); }
+.check-body li > div:first-child { min-width: 0; flex: 1 1 290px; }
+.check-body .acts { margin: 0; gap: 6px; }
+.check-body li p { line-height: 1.55; margin: 3px 0 0; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.check-body mark { background: var(--sel); color: var(--accInk); font-weight: var(--ui-strong); border-radius: 3px; }
+.check-body pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.55 ui-monospace, monospace; padding: 12px 14px; background: var(--hover); color: var(--ink1); border-radius: 10px; }
+.check-body summary { color: var(--accInk); cursor: pointer; }
+.check-sheet .sh-foot .acts { align-items: center; }
+.check-sheet .sh-foot .note { margin-right: auto; overflow-wrap: anywhere; }
+.check-sheet .sh-foot { max-height: 32vh; overflow: auto; }
+.words .snippet-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.snippet-row .word { min-width: 0; flex: 1; }
+.snippet-row .btn { margin-right: 6px; }
+@media (max-width: 470px), (max-height: 480px) {
+  .check-sheet .sh-opts { padding-block: 6px; }
+  .check-sheet .sh-top, .check-sheet .sh-opts, .check-body, .check-sheet .sh-foot { padding-inline: 14px; }
+  .check-sheet .sh-foot { padding-block: 10px; }
+  .check-sheet .seg button { font-size: 13px; padding-inline: 7px; }
+  .check-sheet .sh-opts { max-height: 26vh; overflow: auto; }
+}

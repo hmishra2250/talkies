@@ -49,6 +49,19 @@ def metadata_of(row: Mapping[str, Any]) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
+def delivery_failed(row: Mapping[str, Any]) -> bool:
+    """Saved dictation text whose paste failed. It may still contain partial speech."""
+
+    delivery = metadata_of(row).get("delivery")
+    return bool(
+        row.get("status") == "failed"
+        and row.get("mode") == "dictation"
+        and str(row.get("text") or "").strip()
+        and isinstance(delivery, dict)
+        and delivery.get("state") == "failed"
+    )
+
+
 def corrected(row: Mapping[str, Any]) -> bool:
     """Whether the text is the user's own work: corrected by hand, or edited by voice."""
 
@@ -81,7 +94,11 @@ def replaced(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any] | 
     """What to keep as ``before`` when a new transcription replaces ``row``'s text. ``kept``: the
     metadata that stays with the item whatever its text is."""
 
-    if row["mode"] == "meeting" or row["status"] == "failed" or metadata_of(row).get("redacted"):
+    if (
+        row["mode"] == "meeting"
+        or (row["status"] == "failed" and not delivery_failed(row))
+        or metadata_of(row).get("redacted")
+    ):
         return None
     older = metadata_of(row).get("before")
     if isinstance(older, dict) and not corrected(row):

@@ -1,4 +1,4 @@
-"""Render production setup pages with controlled device/model fixtures in a clean demo profile.
+"""Check production setup and everyday workflows with isolated demo profiles.
 
     python scripts/check-onboarding.py ARTIFACTS [--browser /path/to/chrome]
 
@@ -41,83 +41,93 @@ def main() -> None:
         parser.error("Node 24 is required")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="talkies-onboarding-") as folder:
-        work = Path(folder)
-        profile = work / "browser"
-        profile.mkdir()
-        with (
-            (output / "service.log").open("w") as service_error,
-            (output / "browser.log").open("w") as browser_log,
-        ):
-            service = subprocess.Popen(
+    for scenario in ("onboarding", "everyday-mac", "everyday-gnome"):
+        with tempfile.TemporaryDirectory(prefix=f"talkies-{scenario}-") as folder:
+            check_scenario(browser, output, Path(folder), scenario)
+    print(f"Onboarding and everyday checks passed. Screenshots and summaries in {output}")
+
+
+def check_scenario(browser: str, output: Path, work: Path, scenario: str) -> None:
+    profile = work / "browser"
+    profile.mkdir()
+    with (
+        (output / f"{scenario}-service.log").open("w") as service_error,
+        (output / f"{scenario}-browser.log").open("w") as browser_log,
+    ):
+        service = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "scripts/demo/serve.py"),
+                "--home",
+                str(work / "demo"),
+                "--empty",
+                "--setup" if scenario == "onboarding" else "--everyday",
+                "--port",
+                "0",
+            ],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=service_error,
+            text=True,
+        )
+        chrome = None
+        try:
+            assert service.stdout is not None
+            # This server prints one bounded JSON record once its local socket is listening.
+            with selectors.DefaultSelector() as selector:
+                selector.register(service.stdout, selectors.EVENT_READ)
+                if not selector.select(timeout=30):
+                    raise RuntimeError("The isolated dashboard did not start within 30 seconds")
+                url = json.loads(service.stdout.readline())["url"]
+            chrome = subprocess.Popen(
                 [
-                    sys.executable,
-                    "-B",
-                    str(ROOT / "scripts/demo/serve.py"),
-                    "--home",
-                    str(work / "demo"),
-                    "--empty",
-                    "--setup",
-                    "--port",
-                    "0",
+                    browser,
+                    "--headless=new",
+                    "--no-sandbox",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--remote-debugging-port=0",
+                    f"--user-data-dir={profile}",
+                    "about:blank",
                 ],
-                cwd=ROOT,
-                stdout=subprocess.PIPE,
-                stderr=service_error,
-                text=True,
+                stdout=browser_log,
+                stderr=browser_log,
             )
-            chrome = None
-            try:
-                assert service.stdout is not None
-                # This server prints one bounded JSON record once its local socket is listening.
-                with selectors.DefaultSelector() as selector:
-                    selector.register(service.stdout, selectors.EVENT_READ)
-                    if not selector.select(timeout=30):
-                        raise RuntimeError("The isolated dashboard did not start within 30 seconds")
-                    url = json.loads(service.stdout.readline())["url"]
-                chrome = subprocess.Popen(
-                    [
-                        browser,
-                        "--headless=new",
-                        "--no-sandbox",
-                        "--disable-gpu",
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                        "--remote-debugging-port=0",
-                        f"--user-data-dir={profile}",
-                        "about:blank",
-                    ],
-                    stdout=browser_log,
-                    stderr=browser_log,
-                )
-                deadline = time.monotonic() + 20
-                port_file = profile / "DevToolsActivePort"
-                while not port_file.exists():
-                    if chrome.poll() is not None or time.monotonic() > deadline:
-                        raise RuntimeError("Chromium did not expose its local debugging socket")
-                    time.sleep(0.05)
-                port, path = port_file.read_text().splitlines()[:2]
-                subprocess.run(
-                    [
-                        "node",
-                        str(ROOT / "scripts/e2e/onboarding.cjs"),
-                        f"ws://127.0.0.1:{port}{path}",
-                        url,
-                        str(output),
-                    ],
-                    check=True,
-                    timeout=120,
-                )
-            finally:
-                for process in (chrome, service):
-                    if process is not None:
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait(timeout=5)
-    print(f"Onboarding check passed. Screenshots and summary in {output}")
+            deadline = time.monotonic() + 20
+            port_file = profile / "DevToolsActivePort"
+            while not port_file.exists():
+                if chrome.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Chromium did not expose its local debugging socket")
+                time.sleep(0.05)
+            port, path = port_file.read_text().splitlines()[:2]
+            subprocess.run(
+                [
+                    "node",
+                    str(
+                        ROOT
+                        / "scripts/e2e"
+                        / ("onboarding.cjs" if scenario == "onboarding" else "everyday.cjs")
+                    ),
+                    f"ws://127.0.0.1:{port}{path}",
+                    url,
+                    str(output),
+                    str(work / "demo"),
+                    scenario.removeprefix("everyday-"),
+                ],
+                check=True,
+                timeout=120,
+            )
+        finally:
+            for process in (chrome, service):
+                if process is not None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
 
 
 if __name__ == "__main__":

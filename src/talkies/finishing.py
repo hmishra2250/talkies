@@ -680,6 +680,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
     if metadata.get("voices"):  # told apart live: what to suggest, until told apart after
         hints = service._voice_hints(metadata, known=active.known_voices or {})
         metadata = {**metadata, "voice_hints": hints}
+    if active.cut_short:
+        metadata = {**metadata, "cut_short": True}
     if capture.endings:
         metadata = {**metadata, "inputs_ended": capture.endings}
     if active.pauses.gaps:
@@ -936,6 +938,10 @@ def save_late(
     unplaced = bool(delivery.error or delivery.held or delivery.aside or delivery.ungiven)
     pasted = route is not None and route.paste and route.question is None and not unplaced
     status = "failed" if delivery.error else "pasted" if pasted else "saved"
+    if delivery.error:
+        words = words.noting(
+            delivery={"state": "failed", "at": datetime.now().astimezone().isoformat()}
+        )
     # Talkies may be clearing History's file itself: that has a firm limit, and then a try as ever.
     cleared = service.store.wait_for_clearing()
     saved = save(run, capture, words, status=status, tried=tried)

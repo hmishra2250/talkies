@@ -83,6 +83,7 @@ function replaceCard(item, action) {
 // What replaces an item's text: "again", "as-spoken", "compare-use" (another model's words) or
 // "put-back" (the text before). One the user corrected is replaced only once ``agreed``.
 async function replaceText(item, action, agreed = false, version = "") {
+  if (action === "retry") return retry(item, S.replacing?.id === item.id ? S.replacing.model || "" : "", agreed);
   if (corrected(item) && !agreed) {
     S.replacing = { id: item.id, action, version };
     updateHistory();

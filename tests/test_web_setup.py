@@ -1555,7 +1555,7 @@ H.routes["/api/history"] = () => ({ ok: true, items: [] });
 """
 
 
-def test_home_teaches_the_key_then_shows_what_waits_and_what_was_said(tmp_path: Path) -> None:
+def test_home_offers_existing_work_and_shows_what_waits_and_what_was_said(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         SETUP
@@ -1581,7 +1581,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
         "home-words",
         "home-left",
     ]
-    assert '<h2 class="big">Hold' in result["top"] and '<kbd class="cap">fn</kbd>' in result["top"]
+    assert '<h2 class="big">Review your day</h2>' in result["top"]
     assert (
         'data-action="mtg-start"' in result["acts"] and 'data-action="note-start"' in result["acts"]
     )
@@ -1898,11 +1898,11 @@ def test_with_the_talk_key_off_home_says_how_to_dictate_instead(tmp_path: Path) 
         + """
 setup.talk_key = { on: false, works: false };
 await open();
-return part("home-top");
+return part("home-talk");
 """
     )
     assert "Dictate from the menu bar" in run_page(tmp_path, scenario)
-    assert '<kbd class="cap">Super</kbd>' in run_page(tmp_path, scenario, search="?skin=gnome")
+    assert "<kbd>Super</kbd>" in run_page(tmp_path, scenario, search="?skin=gnome")
 
 
 @pytest.mark.parametrize("skin", ["mac", "gnome"])

@@ -109,19 +109,22 @@ def test_a_thing_has_one_name_wherever_it_is_said() -> None:
         assert other not in said, other
 
 
-def test_home_says_how_to_talk_until_it_is_learned(tmp_path: Path) -> None:
+def test_home_teaches_the_first_dictation_then_offers_saved_work(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         """
 S.hotkey = { binding: "Fn" };
 const at = (dictation) => { S.stats = { by_mode: { dictation } }; return homeTop(); };
-return { none: at(0), few: at(4), many: at(400) };
+return { none: at(0), few: at(4), many: at(400), correction: putRight() };
 """,
     )
     for said in ("Click where the words should go first", "Let go when you have finished"):
-        assert said in result["none"] and said in result["few"] and said not in result["many"]
-    # What to do about a wrong word is said once there has been one to get wrong.
-    assert "came out wrong?" in result["few"] and "came out wrong?" not in result["none"]
+        assert said in result["none"] and said not in result["few"] and said not in result["many"]
+    assert (
+        "Your recordings are here" in result["few"] and "Your recordings are here" in result["many"]
+    )
+    # Correction guidance remains available without making it the returning user's headline.
+    assert "came out wrong?" in result["correction"] and "came out wrong?" not in result["none"]
 
 
 def test_home_puts_what_needs_a_look_in_one_card(tmp_path: Path) -> None:

@@ -255,6 +255,15 @@ async function onClick(event) {
     case "item-more":
       showMore(!S.more);
       break;
+    case "hist-retry":
+      await retryHistory();
+      break;
+    case "check-details":
+      openCheck(item);
+      break;
+    case "save-as-snippet":
+      saveAsSnippet(item);
+      break;
     case "hist-kind":
       await setHistFilter(target.dataset.value);
       break;

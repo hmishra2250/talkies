@@ -67,13 +67,10 @@ function updatePage() {
   else if (page === "live") updateLive();
 }
 
-/* Home: what is waiting for you, then what you said last, then a question. The one big line is the
-   most pressing thing: a recording under way, the next meeting, how much is waiting, or that
-   nothing is. How to dictate is that line until you have done it a few times, and small beside it
-   from then on, with the two recordings to start. What needs a look, or is offered, is one card of
-   quiet lines (homeRows). A new Talkies shows its setup here instead (setup.js). */
+/* Home leads with the next useful action, from a recording to a saved dictation that needs
+   copying, a meeting, or unfinished work. With nothing urgent, return to the day's words.
+   How to dictate stays small after a successful recording. A new Talkies shows setup instead. */
 
-const LEARNED = 20; // dictations, after which the talk key needs no headline
 const HOME_TODOS = 5; // shown beside
 const HOME_SAID = 4; // dictations, which are longer: the two come out about as high
 
@@ -107,7 +104,7 @@ function updateHome() {
   paint("home-top", homeTop());
   paint("home-talk", leading() === "talk" ? "" : talkSmall());
   paint("home-acts", homeActs());
-  paint("home-next", leading() === "talk" && S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : "");
+  paint("home-next", !["recording", "next"].includes(leading()) && S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : "");
   paint("home-fix", homeRows());
   paintAsk();
   paint("home-memory", homeMemory());
@@ -125,26 +122,50 @@ function paintAsk() {
   if (input && before !== field.innerHTML) input.value = S.askMtg.question;
 }
 
-const learned = () => Number(S.stats?.by_mode?.dictation || 0) >= LEARNED;
+const hasHomeActivity = () => Boolean(Object.values(S.stats?.by_mode || {}).some((count) => Number(count) > 0) || S.recall?.latest || homeSaid().length);
+// Only offer a day for a known, eligible recording. Resolve its local date afresh, including
+// today's first recording, instead of inheriting an older range left open on the Day page.
+function homeDay() {
+  const dates = [S.recall?.latest?.created_at, ...homeSaid().filter((item) => !item.metadata?.private).map((item) => item.created_at)]
+    .filter(Boolean).map((value) => new Date(value).getTime()).filter(Number.isFinite);
+  return dates.length ? isoDay(new Date(Math.max(...dates))) : "";
+}
 
 // How many of the open to-dos are yours; from a service that doesn't say, those shown.
 const yoursOpen = () => Number(S.recall?.yours ?? (S.recall?.actions || []).filter((item) => item.whose === "you").length);
 
 const SPELLED = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
-// What leads: a recording under way, how to dictate until it is learned, or what waits.
+// Priorities are independent of dictation count, so meeting users see their own work as well.
 function leading() {
   const { state, mode } = S.service || {};
-  if (state === "recording" && ["meeting", "note"].includes(mode)) return "recording";
-  return learned() ? "waiting" : "talk";
+  if (state === "recording" && ["meeting", "note", "dictation"].includes(mode)) return "recording";
+  if (S.recall?.to_copy) return "delivery";
+  if (S.recall?.next) return "next";
+  const work = openTodos();
+  if (work.yours > 0 || work.today > 0 || work.late > 0 || S.recall?.to_retry?.count) return "waiting";
+  if (callJustEnded()) return "call";
+  return homeDay() ? "day" : hasHomeActivity() ? "saved" : "talk";
 }
 
 function homeTop() {
   const leads = leading();
   if (leads === "recording") return recordingNow(S.service.mode);
+  if (leads === "delivery") return savedToCopy();
+  if (leads === "next") return nextMeeting(S.recall.next);
+  if (leads === "waiting") return waitingHead();
+  if (leads === "call") return homeCall({ headline: true });
+  if (leads === "day") return `<h2 class="big">Review your day</h2><p class="lead">Find your recordings and choose what to include in an update. Private recordings stay out of the update.</p><div class="acts home-acts"><button type="button" class="btn pri" data-action="home-day">Review the day</button></div>`;
+  if (leads === "saved") return `<h2 class="big">Your recordings are here</h2><p class="lead">Open History to find, copy or correct your saved words.</p><div class="acts home-acts"><button type="button" class="btn pri" data-page-link="history">Open History</button></div>`;
   if (leads === "talk") return talkBig();
-  if (S.recall?.next) return nextMeeting(S.recall.next);
-  return S.recall ? waitingHead() : ""; // due.js; not known yet, so nothing is claimed
+  return "";
+}
+
+// Only the destination and id are shown here. The words stay in their own History item.
+function savedToCopy() {
+  const item = S.recall.to_copy;
+  const into = item.app_name ? ` into ${esc(item.app_name)}` : "";
+  return `<h2 class="big">Your words are saved</h2><p class="lead">Talkies couldn’t confirm a paste${into}. Review the saved text in History, then copy what you need.</p><div class="acts home-acts"><button type="button" class="btn pri" data-action="open-item" data-id="${Number(item.id)}">Review and copy</button></div>`;
 }
 
 function talkSmall() {
@@ -162,12 +183,12 @@ function talkSmall() {
 function recordingNow(mode) {
   const live = S.live?.active && S.live.mode === mode ? S.live : null;
   const named = mode === "meeting" && live ? meetingTitle(live, "") : "";
-  const title = named ? `Recording ${esc(named)}` : mode === "meeting" ? "Recording a meeting" : "Recording a voice note";
+  const title = named ? `Recording ${esc(named)}` : mode === "meeting" ? "Recording a meeting" : mode === "dictation" ? "Recording a dictation" : "Recording a voice note";
   const paused = Boolean(S.service?.paused);
   const since = live?.started_at ? `${paused ? "Paused. Began" : "Since"} ${timeLabel(live.started_at)}` : paused ? "Paused" : "";
   const open = mode === "meeting" ? '<button type="button" class="btn" data-page-link="meetings">Open it</button>' : "";
   return `<h2 class="big">${title}</h2><p class="lead">${recordingDot(paused)}${esc(since || "Talkies is listening")}</p>
-    <div class="acts home-acts"><button type="button" class="btn pri" data-action="${mode === "meeting" ? "mtg-stop" : "note-stop"}">Stop and save</button>${open}</div>`;
+    <div class="acts home-acts"><button type="button" class="btn pri" data-action="${mode === "meeting" ? "mtg-stop" : mode === "dictation" ? "home-dictation-stop" : "note-stop"}">${mode === "dictation" ? "Finish the dictation" : "Stop and save"}</button>${open}</div>`;
 }
 
 // "in 11 min", "is starting", "began 8 min ago": how near the next meeting is, which stays here
@@ -252,7 +273,7 @@ function homeRow(mark, title, detail, acts) {
 
 function homeRows() {
   // What went wrong, the meeting that just ended, and one offer at a time.
-  const rows = `${homeFix()}${homeCall()}${homeTip() || calendarRow() || homeYear()}`;
+  const rows = `${homeFix()}${leading() === "call" ? "" : homeCall()}${homeTip() || calendarRow() || homeYear()}`;
   return rows ? `<div class="grp todo fix">${rows}</div>` : "";
 }
 
@@ -261,6 +282,7 @@ function homeFix() {
   const service = S.service || {};
   const fetching = ["downloading", "loading"].includes(service.model_download?.state) && service.model_download_for !== "meetings";
   const rows = [];
+  if (homeError) rows.push(homeRow(svg("info"), "Couldn’t load your latest work", S.recall ? "Showing the last loaded work. Try again for the latest changes." : "Your saved recordings are still in History. Try again to load Home.", '<button type="button" class="btn" data-action="home-refresh">Try again</button>'));
   if (!S.offline && (service.model_ready === false || service.model_upgrade || fetching)) rows.push(modelStep(service, false));
   const asked = (S.setup?.access || []).filter((item) => item.state === "needed");
   const allow = '<button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button>';
@@ -310,7 +332,7 @@ async function retryLost(id) {
 function homeActs() {
   const service = S.service || {};
   const recording = service.state === "recording";
-  if (recording && ["meeting", "note"].includes(service.mode)) return ""; // said in the big line, with its Stop
+  if (recording) return ""; // said in the big line, with its Stop
   const off = S.offline || recording || service.busy ? " disabled" : "";
   return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}Record a voice note${caps(noteKeys(), !mac())}</button>`;
 }
@@ -399,7 +421,7 @@ function homeRecent() {
   if (!S.recent) return "";
   const said = homeSaid();
   if (!said.length) {
-    return `<div class="sh"><h2>Last dictations</h2></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
+    return `<div class="sh"><h2>Last dictations</h2><button type="button" class="link" ${homeDay() ? 'data-action="home-day"' : 'data-page-link="day"'}>Your day</button></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
   }
   const rows = said.map((item, i) => {
     const text = inLine(item.text);
@@ -408,7 +430,7 @@ function homeRecent() {
     const done = homeCopied === item.id;
     return `<li class="mem"><button type="button" class="mem-b" data-action="open-item" data-id="${item.id}"><span class="say">${esc(firstWords(text, 100))}</span><span class="app-n">${esc([appName(item), when].filter(Boolean).join(", "))}</span></button><button type="button" class="btn copy-b${done ? " done" : ""}" data-action="home-copy" data-id="${item.id}" data-focus="home-copy-${i}" aria-label="${done ? "Copied" : `Copy: ${esc(text.slice(0, 80))}`}">${done ? `${svg("check")}Copied` : `<span>Copy</span><kbd>${i + 1}</kbd>`}</button></li>`;
   });
-  return `<div class="sh"><h2>Last dictations</h2><span class="sh-links"><button type="button" class="link" data-page-link="day">Your day</button><button type="button" class="link" data-page-link="history">Show all</button></span></div><div class="memory said"><ul class="grp">${rows.join("")}</ul></div>`;
+  return `<div class="sh"><h2>Last dictations</h2><span class="sh-links"><button type="button" class="link" ${homeDay() ? 'data-action="home-day"' : 'data-page-link="day"'}>Your day</button><button type="button" class="link" data-page-link="history">Show all</button></span></div><div class="memory said"><ul class="grp">${rows.join("")}</ul></div>`;
 }
 
 async function copySaid(id) {
@@ -457,6 +479,14 @@ async function homeAction(action, target) {
   if (action === "home-copy") await copySaid(Number(target.dataset.id));
   else if (action === "home-next") await startNext(target);
   else if (action === "home-retry") await retryLost(Number(target.dataset.id));
+  else if (action === "home-refresh") await retryHome();
+  else if (action === "home-day") {
+    const day = homeDay();
+    if (day) await openDay(day);
+    else go("history");
+  }
+  else if (action === "home-call-dismiss") dismissCall(Number(target.dataset.id));
+  else if (action === "home-dictation-stop") await endDictation("stop");
   else if (action === "home-lost") openHistory("", "failed");
   else if (action === "home-listen") {
     await openItem(Number(target.dataset.id));
@@ -523,14 +553,30 @@ function homeWords() {
   return `<p class="home-words">${fmt(data.words)} ${plural(data.words, "word")} this week. ${esc(compareLead(data.words, before, data.first_day))} <button type="button" class="link" data-page-link="insights">Insights</button></p>`;
 }
 
+let homeError = false;
+let homeAsked = 0;
+
 async function loadRecall() {
+  const asked = ++homeAsked;
   homeRead = Date.now();
+  const revision = savedContentRevision;
   try {
-    S.recall = await getJson("/api/home");
+    const recalled = await getJson("/api/home");
+    if (asked !== homeAsked) return;
+    S.recall = recalled;
+    homeError = false;
     loadProofs([...(S.recall.actions || []), ...(S.recall.decisions || [])].map((item) => item.meeting_id), { again: true });
-  } catch {
-    S.recall = null;
+  } catch (error) {
+    if (asked !== homeAsked) return;
+    // Do not restore words removed during this request, or retain them after an auth refusal.
+    if (revision !== savedContentRevision || error.body?.auth) S.recall = null;
+    homeError = true;
   }
+}
+
+async function retryHome() {
+  await loadRecall();
+  if (S.page === "home") updateHome();
 }
 
 // The sentence under the weekly total: the comparison that explains it. Only gains are called

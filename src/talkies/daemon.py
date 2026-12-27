@@ -5582,7 +5582,11 @@ class TalkiesService:
         failed = item["status"] == "failed"
         if not failed and model is None and item["mode"] != "meeting" and is_private(item):
             raise ValueError(again.PRIVATE)
-        if not replace_corrected and not failed and earlier_text.corrected(item):
+        if (
+            not replace_corrected
+            and (not failed or earlier_text.delivery_failed(item))
+            and earlier_text.corrected(item)
+        ):
             raise ValueError(earlier_text.CORRECTED)
         previous = earlier_text.metadata_of(item)
         source, profile, transform, same_mode = item, None, None, True
@@ -8864,6 +8868,15 @@ class TalkiesService:
                 raise ValueError("Transcript is unavailable or empty")
             text = str(item["text"])
         self._copy(item, text)
+        if what == "text" and item and item["status"] == "failed" and item["mode"] == "dictation":
+            metadata = json.loads(item["metadata_json"] or "{}")
+            delivery = metadata.get("delivery")
+            if isinstance(delivery, dict) and delivery.get("state") == "failed" and text.strip():
+                finishing.note_on_row(
+                    self.store.copied_delivery,
+                    transcript_id,
+                    datetime.now().astimezone().isoformat(),
+                )
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
     def _copy(self, item: dict[str, Any] | None, text: str) -> None:
@@ -9695,7 +9708,9 @@ class TalkiesService:
         for key in cleanup.CLEANUP_SWITCHES:
             save_setting("behavior", key, bool(getattr(self.config.behavior, key)))
 
-    def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, Any]:
+    def update_snippet(
+        self, trigger: str, expansion: str | None, *, only_new: bool = False
+    ) -> dict[str, Any]:
         """Add, change (same trigger, any case) or remove a snippet, and save it."""
 
         trigger = " ".join(trigger.split())
@@ -9703,6 +9718,10 @@ class TalkiesService:
             raise ValueError("Say-this must be 2–60 characters")
         if expansion is not None and (not expansion.strip() or len(expansion) > 4000):
             raise ValueError("The text must be 1–4,000 characters")
+        if only_new and any(
+            existing.casefold() == trigger.casefold() for existing in self.config.snippets
+        ):
+            raise ValueError("That spoken phrase is already a snippet. Choose another phrase.")
         values = {
             existing: text
             for existing, text in self.config.snippets.items()
@@ -10592,7 +10611,9 @@ class TalkiesService:
                 return self.set_option(str(request.get("key", "")), request.get("value"))
             if command == "set_snippet":
                 return self.update_snippet(
-                    str(request.get("trigger", "")), str(request.get("expansion", ""))
+                    str(request.get("trigger", "")),
+                    str(request.get("expansion", "")),
+                    only_new=request.get("only_new") is True,
                 )
             if command == "remove_snippet":
                 return self.update_snippet(str(request.get("trigger", "")), None)

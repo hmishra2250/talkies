@@ -734,6 +734,18 @@ class TranscriptStore:
     _RETRYABLE = """status = 'failed' AND audio_path IS NOT NULL
         AND (trim(coalesce(text, '')) = '' OR json_type(metadata_json, '$.recovery') = 'object')
         AND talkies_audio_exists(audio_path)"""
+    # Explicitly recorded by the delivery stage. Its saved words can be copied even when
+    # recognition or capture was partial. Such a recording still needs its audio protected.
+    _DELIVERY_FAILED = """status = 'failed' AND mode = 'dictation'
+        AND trim(coalesce(text, '')) != ''
+        AND json_extract(metadata_json, '$.delivery.state') = 'failed'"""
+    _DELIVERY_PARTIAL = """(
+        coalesce(json_type(metadata_json, '$.recovery'), '') IN ('object', 'array')
+        OR coalesce(json_extract(metadata_json, '$.words_missing'), 0) > 0
+        OR coalesce(json_extract(metadata_json, '$.cut_short'), 0) != 0
+        OR (coalesce(json_type(metadata_json, '$.inputs_ended'), '') = 'array'
+            AND coalesce(json_array_length(metadata_json, '$.inputs_ended'), 0) > 0)
+        OR coalesce(json_extract(metadata_json, '$.audio_missing.missing_seconds'), 0) > 0)"""
     _RECOVERY_GROUP = """CASE
         WHEN json_extract(metadata_json, '$.recovery.reason') = 'no_output'
           AND json_extract(metadata_json, '$.recovery.signal') = 'present' THEN 'signal'
@@ -771,6 +783,33 @@ class TranscriptStore:
             return None
         names = ("id", "mode", "created_at", "app_name", "seconds")
         return {"count": len(rows), **dict(zip(names, rows[0], strict=True))}
+
+    def to_copy(self, now: datetime | None = None) -> dict[str, object] | None:
+        """A recent dictation whose words are saved but whose paste failed, without its text.
+
+        Copying it, or a later successful dictation, ends the offer. Older ones stay in History.
+        A private recording never appears in this Home reminder.
+        """
+
+        since = (now or datetime.now().astimezone()) - timedelta(days=RETRY_DAYS)
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT id, created_at, app_name FROM transcripts AS candidate
+                    WHERE {self._DELIVERY_FAILED} AND {self._NOT_PRIVATE}
+                      AND julianday(created_at) >= julianday(?)
+                      AND json_extract(metadata_json, '$.delivery.copied_at') IS NULL
+                      AND NOT EXISTS (
+                        SELECT 1 FROM transcripts AS newer
+                        WHERE newer.mode = 'dictation' AND newer.status != 'cancelled'
+                          AND (newer.status = 'pasted' OR json_extract(
+                            newer.metadata_json, '$.delivery.copied_at') IS NOT NULL)
+                          AND (julianday(newer.created_at) > julianday(candidate.created_at)
+                            OR (julianday(newer.created_at) = julianday(candidate.created_at)
+                              AND newer.id > candidate.id)))
+                    ORDER BY julianday(created_at) DESC, id DESC LIMIT 1""",
+                (since.isoformat(),),
+            ).fetchone()
+        return dict(zip(("id", "created_at", "app_name"), row, strict=True)) if row else None
 
     def search(
         self,
@@ -1876,10 +1915,25 @@ class TranscriptStore:
         """How a paste went ("pasted", "failed"), unless the item was discarded or deleted in
         History meanwhile: that stands. In one step, so that no discard comes in between."""
 
+        if status not in {"pasted", "failed"}:
+            raise ValueError(f"Unknown delivery status: {status}")
         with self._connect() as connection:
             result = connection.execute(
-                "UPDATE transcripts SET status = ? WHERE id = ? AND status != 'cancelled'",
-                (status, transcript_id),
+                "UPDATE transcripts SET status = ?, metadata_json = json_set(metadata_json, "
+                "'$.delivery', json_object('state', ?, 'at', ?)) "
+                "WHERE id = ? AND status != 'cancelled'",
+                (status, status, datetime.now().astimezone().isoformat(), transcript_id),
+            )
+        return bool(result.rowcount)
+
+    def copied_delivery(self, transcript_id: int, at: str) -> bool:
+        """A confirmed failed paste was explicitly copied. Its status still says not pasted."""
+
+        with self._connect() as connection:
+            result = connection.execute(
+                "UPDATE transcripts SET metadata_json = json_set(metadata_json, "
+                "'$.delivery.copied_at', ?) WHERE id = ? AND " + self._DELIVERY_FAILED,
+                (at, transcript_id),
             )
         return bool(result.rowcount)
 
@@ -2344,7 +2398,9 @@ class TranscriptStore:
         ``days`` picks the range the headline numbers cover (0 means all time). The daily series
         always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
         charts keep their shape whichever range is picked; ``bars`` follows the range (_bars).
-        ``failed``: the dictations of the range that weren't written. Time saved: each dictation
+        ``active_days`` counts dates with saved words, including imports and private recordings.
+        ``latest_day`` leaves private recordings out because it opens an update to share.
+        ``failed`` includes recognition and delivery problems. Time saved: each dictation
         in the range with a speaking time to measure, typed at ``typing_wpm`` against said in that
         time (never below nothing); voice notes are thinking aloud, not text that would be typed.
         """
@@ -2354,11 +2410,29 @@ class TranscriptStore:
         typing_wpm = typing_wpm if typing_wpm > 0 else TYPING_WPM
         entries = self.spoken(now)
         with self._connect() as connection:
-            lost = connection.execute(
-                "SELECT created_at FROM transcripts WHERE status = 'failed' AND mode = 'dictation'"
+            # Read only small flags, not transcript text or large meeting metadata. These
+            # distinguish delivery from recognition and keep shared-day links privacy-aware.
+            outcomes = connection.execute(
+                f"""SELECT created_at, mode, status, {self._words_sql(connection)},
+                           {self._NOT_PRIVATE},
+                           CASE WHEN json_valid(metadata_json) THEN
+                             json_extract(metadata_json, '$.source') IS NOT NULL ELSE 0 END,
+                           CASE WHEN json_valid(metadata_json) THEN
+                             ({self._DELIVERY_FAILED}) ELSE 0 END,
+                           CASE WHEN json_valid(metadata_json) THEN
+                             json_extract(metadata_json, '$.delivery.copied_at') IS NOT NULL
+                             ELSE 0 END
+                    FROM transcripts WHERE mode IN ('dictation', 'note')
+                    AND status != 'cancelled'"""
             ).fetchall()
+        dated = [
+            (stamp.date(), *row[1:])
+            for row in outcomes
+            if (stamp := _local_stamp(row[0], now)) is not None
+            and stamp <= now + timedelta(minutes=5)
+        ]
         failed_days = [
-            stamp.date() for (created,) in lost if (stamp := _local_stamp(created, now)) is not None
+            day for day, mode, status, *_ in dated if mode == "dictation" and status == "failed"
         ]
         first_day = min([entry["day"] for entry in entries] + failed_days, default=today.date())
         if days > 0:
@@ -2370,6 +2444,9 @@ class TranscriptStore:
         current = [entry for entry in entries if entry["day"] >= start]
         words = sum(entry["words"] for entry in current)
         dictations = [entry for entry in current if entry["mode"] == "dictation"]
+        current_outcomes = [row for row in dated if row[0] >= start]
+        saved_outcomes = [row for row in current_outcomes if row[2] != "failed" and row[3] > 0]
+        latest_day = max((row[0] for row in saved_outcomes if row[4]), default=None)
         # Pace is about dictation: voice notes include thinking pauses and would drag it down.
         wpm = _pace(dictations)
         saved_minutes = sum(
@@ -2423,12 +2500,21 @@ class TranscriptStore:
             "first_day": first_day.isoformat() if entries or failed_days else None,
             "words": words,
             "dictations": len(dictations),
+            "active_days": len({entry["day"] for entry in current if entry["words"] > 0}),
+            "latest_day": latest_day.isoformat() if latest_day else None,
+            "imported": sum(bool(row[5]) for row in saved_outcomes),
+            "private": sum(not row[4] for row in saved_outcomes),
+            "delivery_failed": sum(bool(row[6]) for row in current_outcomes),
+            "delivery_copied": sum(bool(row[6]) and bool(row[7]) for row in current_outcomes),
             "notes": len(current) - len(dictations),
             "fixed": sum(entry["edited"] for entry in dictations),
             "wpm": wpm,
             "previous_wpm": previous_wpm or None,
             "typing_wpm": typing_wpm,
             "saved_minutes": round(max(0.0, saved_minutes), 1),
+            "typing_minutes": round(
+                sum(entry["words"] / typing_wpm for entry in dictations if entry["seconds"]), 1
+            ),
             "seconds": round(sum(float(entry["seconds"] or 0) for entry in dictations), 1),
             "failed": sum(day >= start for day in failed_days),
             "bars": _bars(current, start, today.date()),
@@ -2539,13 +2625,13 @@ class TranscriptStore:
             ).fetchone()
         return {"dictations": int(row[0]), "spelled": int(row[1]), "names": int(row[2])}
 
-    # Audio that may go once it is old enough: of the mode asked for, never one that failed (it
-    # can still be transcribed again; a recording recovered after a crash is one) or that has no
-    # transcript at all: it is all there is of it.
+    # Audio that may go once it is old enough: of the mode asked for, with a transcript.
+    # Recognition failures keep their audio. A confirmed paste failure already has complete
+    # words, so its audio follows the user's retention choice just like a successful dictation.
     # As moments, not as text: a date has the time zone it was written in, and somebody who flew
     # east would lose a day's worth early.
-    _PRUNABLE = """mode = ? AND julianday(created_at) < julianday(?) AND audio_path IS NOT NULL
-            AND status != 'failed'
+    _PRUNABLE = f"""mode = ? AND julianday(created_at) < julianday(?) AND audio_path IS NOT NULL
+            AND (status != 'failed' OR (({_DELIVERY_FAILED}) AND NOT {_DELIVERY_PARTIAL}))
             AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')"""
 
     @staticmethod

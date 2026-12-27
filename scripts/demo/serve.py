@@ -695,6 +695,29 @@ def expect_a_call(service) -> None:
     service.check_calendar(announce=False)
 
 
+def everyday(service) -> None:
+    """Two invented saved dictations for the browser's everyday workflow checks."""
+
+    for text, state in (
+        (
+            "Do not deploy. Email test@example.org. Use port eight zero eight zero. "
+            "Run with double dash log dash level equals info.",
+            "pasted",
+        ),
+        ("Keep this complete dictation until it can be copied.", "failed"),
+    ):
+        number = service.store.save(
+            mode="dictation",
+            text=text,
+            status="saved",
+            app_name="Everyday demo",
+            audio_path=None,
+            note_path=None,
+            metadata={},
+        )
+        service.store.set_delivery(number, state)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -706,6 +729,7 @@ def main() -> None:
     parser.add_argument("--big", type=int, default=0, metavar="N", help="with this many dictations")
     parser.add_argument("--call", action="store_true", help="with a call soon in the calendar")
     parser.add_argument("--model", action="store_true", help="with a made-up model that writes")
+    parser.add_argument("--everyday", action="store_true", help="with browser acceptance examples")
     parser.add_argument("--setup", action="store_true", help="leave first-run setup to be done")
     given = parser.parse_args()
     home = given.home.resolve()
@@ -729,6 +753,8 @@ def main() -> None:
         config.save_replacements(data.WORDS)
         config.save_snippets(data.SNIPPETS)
     service = TalkiesService()
+    if first and given.everyday:
+        everyday(service)
     if first and not given.empty:
         fill(service.store, home / "data" / "talkies" / "recordings", big=given.big)
         (home / "filled").touch()

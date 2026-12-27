@@ -47,6 +47,7 @@ from . import (
     window_home,
     word_times,
     words,
+    written,
 )
 from .calendars import masked
 from .config import option_values, switch_values
@@ -1165,7 +1166,11 @@ class _DashboardContext:
                 str(response.get("error", "Retry failed")),
             )
         item = self.get(transcript_id)
-        if before is not None and before["mode"] != "meeting" and before["status"] != "failed":
+        if (
+            before is not None
+            and before["mode"] != "meeting"
+            and (before["status"] != "failed" or earlier_text.delivery_failed(before))
+        ):
             # A meeting's lines, voices and names hang together (earlier_text.py): none is kept.
             item = self._with_way_back(before, item)
         if response.get("note_error"):
@@ -1334,7 +1339,9 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.CONFLICT, str(response.get("error") or "Failed"))
         return self._with_way_back(before, self.get(transcript_id))
 
-    def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, object]:
+    def update_snippet(
+        self, trigger: str, expansion: str | None, *, only_new: bool = False
+    ) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Snippets require the service")
         response = self.target.handle(
@@ -1342,6 +1349,7 @@ class _DashboardContext:
                 "command": "remove_snippet" if expansion is None else "set_snippet",
                 "trigger": trigger,
                 "expansion": expansion,
+                **({"only_new": True} if only_new else {}),
             }
         )
         if not response.get("ok"):
@@ -1523,6 +1531,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 settings = self.server.context.update_snippet(
                     str(payload.get("trigger", "")),
                     None if expansion is None else str(expansion),
+                    only_new=payload.get("only_new") is True,
                 )
                 self._send_json({"ok": True, "settings": settings})
                 return
@@ -2061,6 +2070,17 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 context.service_call({"command": "again_choices", "transcript_id": key})
             )
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/written"):
+            key = self._transcript_id(path.removesuffix("/written"))
+            row = context.store.get(key)
+            if row is None:
+                raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+            try:
+                preview = written.preview(row)
+            except ValueError as exc:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+            self._send_json({"ok": True, "text": preview, "shown": earlier_text.shown(row)})
             return
         if path.startswith("/api/transcripts/") and path.endswith("/words"):
             key = self._transcript_id(path.removesuffix("/words"))

@@ -36,6 +36,7 @@ from . import (
     things,
     window_proof,
     words,
+    written,
     year,
 )
 from .config import runtime_dir, write_private_file
@@ -74,6 +75,8 @@ WRITES = {
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # The update of a day, as the user left it: {"text"}.
     "/api/day/copy": ("copy_update", ("text",)),
+    "/api/clipboard": ("copy_update", ("text",)),
+    "/api/check/copy": ("copy_checked", ("transcript_id", "shown", "detail", "written")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
     # was done, for a tick put back (⌘Z). One added by hand (own_todos.py) by its number: {"own"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at", "own")),
@@ -302,6 +305,7 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
         "next": _next_meeting(service),
         "ended": meeting_recall.ended(rows),
         "to_retry": service.store.to_retry(),
+        "to_copy": service.store.to_copy(),
     }
 
 
@@ -417,8 +421,8 @@ def _home_year(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _copy_update(service: Any, request: dict[str, Any]) -> dict[str, Any]:
-    text = str(request.get("text") or "").strip()
-    if not text:
+    text = str(request.get("text") or "")
+    if not text.strip():
         raise ValueError("There is nothing to copy")
     service.injector.inject(text, paste=False)
     return {"ok": True, "chars": len(text)}
@@ -472,6 +476,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "home_day": _home_day,
     "home_year": _home_year,
     "copy_update": _copy_update,
+    "copy_checked": written.copy_checked,
     "home_next": _start_next,
     "tick_action": _tick_action,
     "set_due": window_proof.set_due,

@@ -339,7 +339,7 @@ def test_the_next_call_is_found_in_peoples_own_words(tmp_path: Path, typed: str)
     assert "Show the next meeting in your calendar" in names[:2], names[:6]
 
 
-def test_the_call_that_just_ended_is_on_home_until_it_is_opened(tmp_path: Path) -> None:
+def test_a_recent_calls_follow_up_survives_opening_until_done_or_put_away(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         OFFER
@@ -347,28 +347,82 @@ def test_the_call_that_just_ended_is_on_home_until_it_is_opened(tmp_path: Path) 
 keepChoice(CALENDAR_OFFER, "no");
 const call = (more) => ({ meeting_id: 7, title: "Zoom call", unnamed: 2, written: false,
   ended_at: new Date(Date.now() - 12 * 60000).toISOString(), ...more });
-const shown = (more) => { S.recall = { ended: [call(more)] }; return homeRows(); };
-const names = shown({});
+const shown = (more) => { S.recall = { ended: [call(more)] }; return homeCall(); };
+const names = shown({ written: true });
 const notes = shown({ unnamed: 0 });
+const unnamedNotes = shown({});
 const read = shown({ unnamed: 0, written: true });
 const old = shown({ unnamed: 0, written: true, stale: true });
 const item = { meeting_id: 7, text: "Send it", title: "Zoom call", created_at: call({}).ended_at };
 const lines = [saidIn(item), saidIn({ ...item, stale: true })];
 S.recall = { ended: [call({}), call({ meeting_id: 6, title: "Stand-up" })] };
 callOpened(7);
-const next = homeRows();
+const opened = homeCall();
+await homeAction("home-call-dismiss", { dataset: { id: "7" } });
+const next = homeCall();
 callOpened(6);
-return { names, notes, read, old, lines, next, none: homeRows() };
+const unfinished = homeCall();
+S.recall.ended[1].written = true;
+return { names, notes, unnamedNotes, read, old, lines, opened, next, unfinished,
+  none: homeCall(), dismissed: keptChoice(CALLS_DISMISSED, []) };
 """,
     )
     assert "Ended 12 min ago. 2 voices have no name yet." in result["names"]
     assert ">Name the voices</button>" in result["names"]
     assert ">Write notes</button>" in result["notes"] and ">Read them</button>" in result["read"]
+    assert ">Write notes</button>" in result["unnamedNotes"]
+    assert ">Name the voices</button>" not in result["unnamedNotes"]
     # A name corrected since: its notes are there, and its to-dos stay and say they are older.
-    assert "from before your last change" in result["old"] and ">Open</button>" in result["old"]
+    assert (
+        "from before your last change" in result["old"]
+        and ">Review notes</button>" in result["old"]
+    )
     assert "out of date" not in result["lines"][0]
     assert result["lines"][1] == f"{result['lines'][0]}, notes out of date"
     for row in (result["names"], result["notes"], result["read"], result["old"]):
         assert row.count('class="row"') == 1 and "btn pri" not in row
     assert "Stand-up" in result["next"] and "Zoom call" not in result["next"]
+    assert "Zoom call" in result["opened"] and "Stand-up" in result["unfinished"]
+    assert result["dismissed"] == [7]
     assert result["none"] == ""
+
+
+def test_unfinished_call_leads_home_once_and_dismissal_preserves_the_meeting(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        OFFER
+        + """
+keepChoice(CALENDAR_OFFER, "no");
+S.recall = { ended: [{ meeting_id: 7, title: "Zoom <call>", written: false, unnamed: 2,
+  ended_at: new Date().toISOString() }] };
+S.stats = { by_mode: { meeting: 1 } };
+const top = homeTop(), rows = homeRows();
+await homeAction("home-call-dismiss", { dataset: { id: "7" } });
+return { top, rows, remaining: S.recall.ended.length, after: homeTop() };
+""",
+    )
+    assert "Finish your meeting notes" in result["top"]
+    assert "Zoom &lt;call&gt;" in result["top"] and ">Write notes</button>" in result["top"]
+    assert "Zoom" not in result["rows"]
+    assert result["remaining"] == 1 and "Your recordings are here" in result["after"]
+
+
+def test_putting_a_call_away_works_when_local_storage_is_blocked(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        OFFER
+        + """
+keepChoice(CALENDAR_OFFER, "no");
+const recent = { meeting_id: 7, written: false, ended_at: new Date().toISOString() };
+S.recall = { ended: [recent] };
+window.localStorage.setItem = () => { throw new Error("Storage disabled"); };
+dismissCall(7);
+const first = callJustEnded() ?? null;
+// A poll gives the same unfinished meeting back, without reviving the dismissed offer.
+S.recall = { ended: [{ ...recent }] };
+return { first, afterReload: callJustEnded() ?? null };
+""",
+    )
+    assert result == {"first": None, "afterReload": None}

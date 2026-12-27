@@ -119,6 +119,7 @@ async function copyItem(item, what = "text") {
   try {
     // The service puts the text on the system clipboard, which works in every shell.
     await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "text" ? {} : { what });
+    if (what === "text" && deliveryFailed(item)) await loadRecall();
     const copied = { notes: "Notes copied", mine: "Your notes copied", shadow: "Shadow version copied", looked: "Shorter version copied" }[what] || shapeCopied(what.replace("shape:", ""));
     showToast(`${copied}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   } catch (error) {
@@ -204,11 +205,17 @@ async function joinParts(id, first) {
   }
 }
 
-async function retry(item, model = "") {
+async function retry(item, model = "", agreed = false) {
+  if (corrected(item) && !agreed) {
+    S.replacing = { id: item.id, action: "retry", model };
+    updateHistory();
+    return;
+  }
+  S.replacing = null;
   await withBusy(item, async () => {
     let response;
     try {
-      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { shown: item.shown, ...(model ? { model } : {}) });
+      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { shown: item.shown, ...(model ? { model } : {}), ...(agreed ? { replace_corrected: true } : {}) });
     } catch (error) {
       try {
         const latest = await getJson(`/api/transcripts/${item.id}`);

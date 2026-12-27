@@ -52,7 +52,7 @@ function updateHistory() {
     return;
   }
   if (S.hist.error) {
-    draw(list, `${notes ? above : ""}<p class="empty">Couldn’t load ${notes ? "your voice notes" : "history"}: ${esc(S.hist.error)}</p>`);
+    draw(list, `${notes ? above : ""}${historyLoadError(S.hist.error, false)}`);
     draw(detail, "", { now: true });
     return;
   }
@@ -85,7 +85,7 @@ function updateHistory() {
           `${found ? "" : `<div class="day">${esc(label)}${i || notes || S.hist.filter === DISCARDED ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items.map(row).join("")}</div>`,
       )
       .join("") +
-    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : notes ? "" : discardedEnd()) +
+    (S.hist.appendError ? historyLoadError(S.hist.appendError, true) : S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : notes ? "" : discardedEnd()) +
     (notes ? foldedAway(gone, row, { all: !S.hist.hasMore, role: ' role="listbox" aria-label="Discarded"' }) + noteFoot() : ""),
   );
   markRows();
@@ -95,6 +95,12 @@ function updateHistory() {
   updatePane();
   if (landed && page && !S.at) detail.querySelector(".det")?.focus({ preventScroll: true });
   if (landed) S.landing = null;
+}
+
+// A failed request leaves a persistent, keyboard-accessible way to try the same search again.
+function historyLoadError(error, older) {
+  const what = notesOnly() ? "voice notes" : "history";
+  return `<div class="grp pad"><p class="note err" role="alert">Couldn’t load ${older ? "older " : ""}${what}. ${esc(error)}</p><div class="acts"><button type="button" class="btn" data-action="hist-retry"${S.hist.loading ? " disabled" : ""}>${S.hist.loading ? "Trying again…" : "Retry"}</button></div></div>`;
 }
 
 // Opened from Home or by a search: the keyboard is on its row, which is in view.
@@ -268,7 +274,7 @@ function revealRow(row, at) {
 // Older ones come before one runs into the end of the list.
 let olderAsked = false;
 async function loadOlder() {
-  if (!S.hist.hasMore || olderAsked) return;
+  if (!S.hist.hasMore || S.hist.appendError || S.hist.error || olderAsked) return;
   olderAsked = true;
   try {
     await loadHistory({ append: true });
@@ -456,7 +462,13 @@ function notesBegin(summary) {
   return compact(String(line || "").replace(/^([-*]|\d+\.)\s+(\[[ x]\]\s+)?/i, "").replace(/\*\*|__|`/g, ""));
 }
 
+// A paste can fail even when only part of the speech was captured or recognised. The saved
+// words can be copied in either case, while missing speech keeps its warning and recording.
+const deliveryFailed = (item) => item.status === "failed" && item.mode === "dictation" && Boolean(item.text?.trim()) && item.metadata?.delivery?.state === "failed";
+const deliveryPartial = (item) => Boolean(item.metadata?.words_missing > 0 || item.metadata?.cut_short || (Array.isArray(item.metadata?.inputs_ended) && item.metadata.inputs_ended.length) || item.metadata?.audio_missing?.missing_seconds > 0 || (item.metadata?.recovery && typeof item.metadata.recovery === "object"));
+
 function recoveryTitle(item) {
+  if (deliveryFailed(item)) return "Not pasted";
   return ({
     empty_capture: "No audio captured",
     no_output: "No text returned",
@@ -525,13 +537,18 @@ function detailCard(item) {
   if (S.editing) {
     return card(`<textarea class="field" data-input="draft" aria-label="Transcript text">${esc(draftOf(item) ?? item.text)}</textarea>`);
   }
+  if (deliveryFailed(item)) {
+    const partial = deliveryPartial(item);
+    const cut = item.metadata?.cut_short ? '<p class="why">The recording stopped before it finished, so some words may be missing.</p>' : "";
+    return card(`<p class="why">The saved words weren’t confirmed in the other app. Copy them, then paste where you want.</p>${partial ? '<p class="why">This transcript may be incomplete.</p>' : ""}${recoveryGuidance(item)}${missingNote(item)}${inputsEnded(item)}${audioMissing(item)}${cut}${recoveryDetails(item)}<div class="txt">${esc(item.text)}</div>${replaceCard(item, "retry")}${discarded}${player(item)}${partial ? otherModelRow(item, busy) : ""}`);
+  }
   if (failed) {
     return card(`<div class="txt">${esc(recoveryTitle(item))}.</div>
       ${recoveryGuidance(item)}
       <p class="why">${keptSound(item)}</p>
       ${recoveryDetails(item)}
       ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
-      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}${otherModelRow(item, busy)}`);
+      ${replaceCard(item, "retry")}${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}${otherModelRow(item, busy)}`);
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
@@ -580,7 +597,7 @@ function detailCard(item) {
   if (segments.length) note = voicesNote(item) + speakersCard(item);
   if (shape) note = ""; // how what was said was made: it isn't shown
   const above = shape ? "" : `${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}`;
-  return card(`${shapesRow(item)}${fileNote(item)}${shape ? "" : lookUsed(item)}${above}${text}${shape ? "" : draftNote(item) + lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
+  return card(`${shapesRow(item)}${fileNote(item)}${shape ? "" : lookUsed(item)}${above}${text}${shape ? "" : draftNote(item) + detailsLine(item) + lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
     ${long ? sendShown(item) : ""}
     ${long ? goFurther(item, kept) : ""}`);

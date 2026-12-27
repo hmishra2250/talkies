@@ -32,7 +32,7 @@ const key = (pressed, target = null) => {
 )
 
 
-def test_nothing_waiting_is_said_and_the_talk_key_stays_small(tmp_path: Path) -> None:
+def test_a_quiet_home_offers_the_days_update_and_the_talk_key_stays_small(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         USED
@@ -42,7 +42,8 @@ return { top: part("home-top"), talk: part("home-talk"), fix: part("home-fix"),
   memory: part("home-memory") };
 """,
     )
-    assert '<h2 class="big">Nothing waiting</h2>' in result["top"]
+    assert '<h2 class="big">Review your day</h2>' in result["top"]
+    assert 'data-action="home-day"' in result["top"]
     assert '<p class="hold">Hold' in result["talk"] and "to talk" in result["talk"]
     assert result["fix"] == "" and result["memory"] == ""  # nothing is filled in to look busy
 
@@ -165,7 +166,7 @@ return { before, after: part("home-fix"), top: part("home-top"),
     assert "A dictation wasn’t written" in result["before"]["fix"]
     assert "Its sound is kept" in result["before"]["fix"] and "in Mail" in result["before"]["fix"]
     assert result["sent"] == 1 and result["after"] == ""
-    assert "Nothing waiting" in result["top"]
+    assert "Review your day" in result["top"]
 
 
 def test_a_microphone_that_macos_refuses_is_said_on_home(tmp_path: Path) -> None:
@@ -343,5 +344,219 @@ renderNav();
 return { recent: part("home-recent"), nav: nodes.nav.innerHTML };
 """,
     )
-    assert 'data-page-link="day"' in result["recent"]
+    assert 'data-action="home-day"' in result["recent"]
     assert 'data-action="palette"' in result["nav"] and "Find or do" in result["nav"]
+
+
+def test_meeting_first_users_get_the_next_useful_action(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+H.routes["/api/stats"] = () => ({ ok: true, stats: {
+  count: 1, by_status: { saved: 1 }, by_mode: { meeting: 1 } } });
+dictated = [];
+recall = { ...recall, latest: from, written: 1 };
+await open();
+const ready = { top: part("home-top"), recent: part("home-recent"), talk: part("home-talk") };
+recall = { ...recall, yours: 1, open_actions: 1,
+  actions: [{ ...from, text: "You: send the runbook", whose: "you", done: false }] };
+await open();
+return { ready, waiting: part("home-top") };
+""",
+    )
+    assert "Review your day" in result["ready"]["top"]
+    assert 'data-action="home-day"' in result["ready"]["top"]
+    assert 'data-action="home-day"' in result["ready"]["recent"]
+    assert "Private recordings stay out" in result["ready"]["top"]
+    assert "Hold" in result["ready"]["talk"]
+    assert "One thing to do" in result["waiting"]
+
+
+def test_a_complete_missed_paste_leads_to_the_saved_words_without_previewing_them(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + NEXT.replace("CALL", "false")
+        + """
+recall = { ...recall, to_copy: { id: 8, app_name: "Mail <draft>",
+  created_at: new Date().toISOString() } };
+await open();
+return { top: part("home-top"), next: part("home-next"), fix: part("home-fix") };
+""",
+    )
+    assert "Your words are saved" in result["top"]
+    assert "Mail &lt;draft&gt;" in result["top"]
+    assert 'data-action="open-item" data-id="8"' in result["top"]
+    assert "Review and copy" in result["top"]
+    assert "Design &lt;review&gt;" in result["next"]
+    assert 'data-id="8"' not in result["fix"]
+    assert "Third" not in result["top"] and "First" not in result["top"]
+
+
+def test_home_keeps_cached_work_when_a_reload_fails_and_can_retry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+recall = { ...recall, yours: 1, open_actions: 1,
+  actions: [{ ...from, text: "You: send the runbook", whose: "you", done: false }] };
+await open();
+const success = H.routes["/api/home"];
+H.routes["/api/home"] = () => ({ ok: false, error: "The service is busy" });
+await loadRecall();
+updateHome();
+const failed = { top: part("home-top"), memory: part("home-memory"), fix: part("home-fix") };
+H.routes["/api/home"] = success;
+await homeAction("home-refresh", {});
+return { failed, restored: part("home-fix") };
+""",
+    )
+    assert "One thing to do" in result["failed"]["top"]
+    assert "send the runbook" in result["failed"]["memory"]
+    assert "Showing the last loaded" in result["failed"]["fix"]
+    assert 'data-action="home-refresh"' in result["failed"]["fix"]
+    assert ">Try again</button>" in result["failed"]["fix"]
+    assert "last loaded" not in result["restored"]
+
+
+def test_home_never_restores_content_invalidated_during_a_read(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+await open();
+H.routes["/api/home"] = () => { savedContentRevision += 1; S.recall = null; return recall; };
+await loadRecall();
+updateHome();
+return { recall: S.recall, memory: part("home-memory"), fix: part("home-fix") };
+""",
+    )
+    assert result["recall"] is None and result["memory"] == ""
+    assert "Couldn’t load" in result["fix"] and 'data-action="home-refresh"' in result["fix"]
+
+
+def test_active_dictation_leads_over_saved_work_and_has_a_stop_button(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+service = { ...service, state: "recording", mode: "dictation" };
+recall = { ...recall, to_copy: { id: 8, created_at: new Date().toISOString() } };
+await open();
+return { top: part("home-top"), next: part("home-next"), acts: part("home-acts") };
+""",
+    )
+    assert "Recording a dictation" in result["top"]
+    assert 'data-action="home-dictation-stop"' in result["top"]
+    assert result["next"] == "" and result["acts"] == ""
+
+
+def test_a_private_only_history_is_opened_directly_without_promising_an_update(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+dictated = [{ ...said(5, "Private words"), metadata: { private: true } }];
+recall = { ...recall, latest: null, written: 0 };
+await open();
+return part("home-top");
+""",
+    )
+    assert "Your recordings are here" in result
+    assert 'data-page-link="history"' in result and "Review and copy an update" not in result
+    assert "Private words" not in result
+
+
+def test_an_older_failed_home_read_cannot_hide_a_newer_success(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+await open();
+let answer;
+H.routes["/api/home"] = () => new Promise((resolve) => { answer = resolve; });
+const older = loadRecall();
+await H.advance(0);
+H.routes["/api/home"] = () => ({ ...recall, yours: 2, open_actions: 2 });
+await loadRecall();
+answer({ ok: false, error: "The service is busy" });
+await older;
+updateHome();
+return { top: part("home-top"), fix: part("home-fix") };
+""",
+    )
+    assert "Two things to do" in result["top"]
+    assert "Couldn’t load" not in result["fix"]
+
+
+def test_authentication_refusal_clears_cached_home_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+await open();
+H.routes["/api/home"] = () => ({ ok: false, auth: true, error: "Open Talkies again" });
+await loadRecall();
+updateHome();
+return { recall: S.recall, memory: part("home-memory"), fix: part("home-fix") };
+""",
+    )
+    assert result["recall"] is None and result["memory"] == ""
+    assert 'data-action="home-refresh"' in result["fix"]
+
+
+@pytest.mark.parametrize("days_ago", [0, 1, 4])
+def test_home_opens_the_actual_latest_day_instead_of_a_previously_viewed_range(
+    tmp_path: Path, days_ago: int
+) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + f"const daysAgo = {days_ago};"
+        + """
+const today = isoDay(new Date());
+const wanted = shiftDay(today, -daysAgo);
+dictated = [{ ...said(8, "The first actual dictation"), created_at: `${wanted}T10:00:00` }];
+recall = { ...recall, latest: null };
+S.day = { ...S.day, first: "2020-01-01", days: 7, loaded: true };
+H.routes["/api/day"] = ({ query }) => ({ ok: true,
+  first: new URLSearchParams(query).get("first"), days: 1, today,
+  items: [], private: 0, before: null, after: null, words: 0,
+  update: { did: [], todo: [] } });
+await open();
+const top = part("home-top");
+await homeAction("home-day", {});
+await H.advance(0);
+return { top, wanted, first: S.day.first, span: S.day.days, page: S.page,
+  requested: H.requests.filter((r) => r.path === "/api/day").map((r) => r.query),
+  head: part("day-head") };
+""",
+    )
+    assert 'data-action="home-day"' in result["top"]
+    assert result["first"] == result["wanted"] and result["span"] == 1
+    assert result["page"] == "day"
+    assert result["requested"] == [f"first={result['wanted']}&days=1"]
+    assert 'data-action="day-copy" data-focus="day-copy" disabled' in result["head"]
+
+
+def test_a_home_day_removed_after_rendering_opens_history_instead_of_an_empty_day(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+await open();
+S.recent = [];
+S.recall = null;
+await homeAction("home-day", {});
+await H.advance(0);
+return S.page;
+""",
+    )
+    assert result == "history"
