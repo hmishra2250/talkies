@@ -70,9 +70,12 @@ class Captions:
                 if not text:
                     continue
                 stamp, end = (self._time(row.get(key)) for key in ("start", "end"))
-                side = str(row.get("speaker") or "")
+                said_by = str(row.get("speaker") or "")
+                # Heard on the microphone alone, a line is "you" or "them" once voices are told
+                # apart: the same line as before.
+                side = "mic" if row.get("heard") == "mic" else said_by
                 voice = str(row.get("voice") or "")
-                speaker = speaker_label(row, voices) or side or "Speaker"
+                speaker = speaker_label(row, voices) or said_by or "Speaker"
                 at = (stamp, side)
                 occurrence = occurrences.get(at, 0)
                 occurrences[at] = occurrence + 1

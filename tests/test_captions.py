@@ -247,6 +247,17 @@ def test_a_second_voice_renames_the_earlier_lines_and_takes_none_back(monkeypatc
     assert all(event["translation"] == "En " + event["source"] for event in view.values())
     assert not feed.update(heard[1])  # said once
 
+    # Nor where all of it was heard on the microphone: "mic" is "them" or "you" from then on.
+    feed, view = captions.Captions(lambda s: "En " + s, lines=6), {}
+    mic = [{**row, "speaker": "mic"} for row in rows]
+    for at in range(1, 21):
+        apply_events(view, feed.update(snapshot(segments=mic[:at])))
+    before = set(view)
+    told = [{**row, "heard": "mic", "speaker": "them"} for row in two]
+    apply_events(view, feed.update(snapshot(segments=told, voices={**voices, "them-2": {}})))
+    assert before < set(view) and len(view) == 21
+    assert {event["speaker"] for event in view.values()} == {"Speaker 1", "Speaker 2"}
+
     # In a terminal the lines read long ago aren't printed anew.
     local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
     monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: local)
