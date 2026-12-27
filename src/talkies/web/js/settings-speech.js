@@ -287,8 +287,12 @@ async function saveSpeech(key, value, { download = false } = {}) {
 }
 
 // Known snapshots are checked again by the service before choosing one.
+function availableCachedModels(speech) {
+  return (speech?.cached_models || []).filter(m => m.value !== speech.model);
+}
+
 function cachedModelChoices(speech) {
-  const models = (speech?.cached_models || []).filter(m => m.value !== speech.model);
+  const models = availableCachedModels(speech);
   if (!models.length) return "";
   return `<div class="grp"><div class="fr"><span><b>Already on this computer</b><span class="s">Use an existing speech model without a download. Its files stay where they are.</span></span></div>${models.map(m => `<div class="fr"><span><b>${esc(m.label)}</b><span class="s">${esc(sizeLabel(m.bytes))} already here · no download</span></span><button type="button" class="btn" data-action="speech-reuse" data-model="${esc(m.value)}"${S.setupSavingSpeech ? " disabled" : ""}>Use this model</button></div>`).join("")}</div>`;
 }

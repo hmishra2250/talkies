@@ -98,6 +98,7 @@ function stepStatus(key) {
     if (model.state === "downloading") return [`Downloading, ${model.percent}%`];
     if (model.state === "loading") return ["Getting it ready"];
     if (model.state === "failed") return [model.loadFailed ? "Couldn’t load the model" : "The download stopped", "err"];
+    if (availableCachedModels(S.speech).length) return ["Available offline"];
     return [model.size ? `${model.size} to download` : "To download"];
   }
   if (key === "access") {
@@ -335,8 +336,10 @@ function viewModel() {
   const size = choice ? sizeLabel(choice.size) : model.size;
   const title = busy ? "Preparing your speech model" : model.usable && !pending ? "Your speech model" : STEP_TITLES.model;
   paint("step-title", title);
+  const cached = !meeting && !pending ? cachedModelChoices(S.speech) : "";
   const why = model.usable && !pending
     ? `<p class="p">Talkies can turn speech into text offline on ${where()}. You can change your language or model here.</p>`
+    : cached ? '<p class="p">Choose a model already on this computer or download a different one. Both work offline.</p>'
     : `<p class="p">${S.speech?.languages?.length ? "Choose the language you’ll speak. " : ""}After a one-time download, Talkies turns speech into text on ${where()}, even offline.</p>`;
   let html = "";
   if (model.state === "checking" || (S.setupSavingSpeech && !busy)) {
@@ -358,7 +361,7 @@ function viewModel() {
     const ready = model.usable && !pending;
     const action = pending || !ready || service.model_upgrade || failed;
     html = why + (meeting ? "" : setupModelChoices(pending));
-    if (!meeting && !pending) html += cachedModelChoices(S.speech);
+    html += cached;
     if (ready) html += `<p class="state ok">${svg("check")}Downloaded. ${esc(model.name)} is ready for dictation.</p>`;
     if (meeting) {
       html += '<p class="state">A meeting model is downloading. You can choose another model when it finishes.</p>';

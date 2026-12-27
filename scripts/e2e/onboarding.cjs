@@ -41,7 +41,7 @@ async function main() {
   }
   await evaluate(`window.acceptanceHealth={...S.service};`);
   const cases = [
-    ['fresh','model','missing'], ['permissions-denied','access','ready'],
+    ['fresh','model','missing'], ['model-cached','model','cached'], ['permissions-denied','access','ready'],
     ['model-downloading','model','downloading'], ['model-failed','model','failed'],
     ['model-retried','model','retry'], ['model-ready','model','ready'], ['permissions-revoked','access','ready'], ['microphone','microphone','ready'],
     ['talk-key','key','ready'], ['first-dictation','try','landed'],
@@ -61,12 +61,17 @@ async function main() {
         S.modelAsked=false;S.modelRefused='';S.speechPending=null;
         S.liveSetup={ok:true,key_down:false,key_presses:0,recording:'',busy:false,latest:0,meter:{state:'listening',level:0.4,heard:true}};
         S.trial={...NO_TRIAL};
-        if(${JSON.stringify(model)}==='missing') {S.service.model_ready=false;S.service.model_needed='parakeet-tdt-0.6b-v3';}
+        S.speech={...S.speech,cached_models:[]};
+        if(${JSON.stringify(model)}==='cached') {
+          S.speech.model='auto';
+          S.speech.cached_models=[{label:'Whisper small',value:'whisper:small',bytes:480000000}];
+        }
+        if(['missing','cached'].includes(${JSON.stringify(model)})) {S.service.model_ready=false;S.service.model_needed='parakeet-tdt-0.6b-v3';}
         if(${JSON.stringify(model)}==='downloading') {S.service.model_ready=false;S.service.model_download={state:'downloading',model:'parakeet-tdt-0.6b-v3',percent:42,done:420000000,total:1000000000};}
         if(['failed','retry'].includes(${JSON.stringify(model)})) {S.service.model_ready=false;S.service.model_download={state:'failed',model:'parakeet-tdt-0.6b-v3',error:'Connection interrupted',total:1000000000};}
         if(['permissions-denied','permissions-revoked'].includes(${JSON.stringify(name)})) {S.setup.access.forEach(a=>a.state='needed');if(${JSON.stringify(name)}==='permissions-revoked')S.setup.steps=['microphone','key'];}
         if(${JSON.stringify(model)}==='landed') {S.setup.steps=['microphone','key'];S.trial={...NO_TRIAL,phase:'landed',text:'Let’s meet on Wednesday at four.',item:{id:1,text:'Let’s meet on Wednesday at four.',status:'done',raw_text:'Um, let’s meet on Tuesday, no, Wednesday at four.'}};}
-        drawSetup();updateSetup();
+        drawSetup();updateSetup();renderStatus();
         if(${JSON.stringify(model)}==='retry') {
           const realSend=sendJson, realGet=getJson;let asked=0;const retried={...S.service,model_ready:false,model_download:{state:'downloading',model:'parakeet-tdt-0.6b-v3',percent:0,done:0,total:1000000000}};getJson=async(p)=>{const response=await realGet(p);return p==='/api/health'?{...response,service:retried}:response;};
           sendJson=async(p,m,b)=>{if(p==='/api/model/download'){asked++;return {ok:true,...retried};}return realSend(p,m,b);};
@@ -84,11 +89,16 @@ async function main() {
         let focusable=!!action&&!action.disabled&&action.tabIndex>=0;
         if(action){action.focus();action.scrollIntoView({block:'nearest'});focusable=focusable&&document.activeElement===action;}
         const rect=action?.getBoundingClientRect();
-        return {visible,focusable,actionVisible:!!rect&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight,bodyWidth:document.documentElement.scrollWidth,windowWidth:innerWidth,title:pane?.querySelector('h3')?.textContent,text:pane?.innerText,trial:document.querySelector('[data-input="setup-try"]')?.value,errors:acceptanceErrors};
+        return {visible,focusable,footer:nodes.sideFoot.innerText,actionVisible:!!rect&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight,bodyWidth:document.documentElement.scrollWidth,windowWidth:innerWidth,title:pane?.querySelector('h3')?.textContent,text:pane?.innerText,trial:document.querySelector('[data-input="setup-try"]')?.value,errors:acceptanceErrors};
       })()`);
       assert(checks.visible && checks.focusable && checks.actionVisible, JSON.stringify({name,skin,theme,checks}));
       assert.equal(checks.bodyWidth,checks.windowWidth,'horizontal page overflow');
       assert.deepEqual(checks.errors,[]);
+      if(model==='cached') {
+        assert(!checks.footer.includes('Download the speech model'));
+        assert(checks.text.includes('Use this model') && !checks.text.includes('After a one-time download'));
+      }
+      if(model==='ready'||model==='landed') assert(!checks.footer.includes('Downloading the speech model'));
       if(model==='failed') assert(checks.text.includes('Try again')&&checks.text.includes('Connection interrupted'));
       if(model==='downloading') assert(checks.text.includes('42%'));
       if(model==='retry') assert(checks.text.includes('0%')&&!checks.text.includes('is ready for dictation'));
