@@ -231,6 +231,7 @@ function route() {
   const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
   const looked = key.match(/^look-(\d+)$/); // a dictation to look over, from the pill (Linux)
   S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
+  if (S.page !== "meetings") stopSoundCheck();
   if (opened) meetingAt(Number(opened[1]));
   if (looked) openLook(Number(looked[1]));
   leaveEditing();

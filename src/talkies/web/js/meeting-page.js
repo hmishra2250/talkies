@@ -1,6 +1,7 @@
 "use strict";
 
 function updateMeetings() {
+  if (S.live?.active) stopSoundCheck();
   if (meetingShape() !== S.mtgShape) {
     mountMeetings();
     return;
@@ -54,6 +55,7 @@ function updateMeetings() {
     }
     updateLiveSpeakers("mtg-speakers", live);
   } else {
+    paintSoundCheck();
     const idle = region("mtg-idle");
     if (idle) {
       draw(

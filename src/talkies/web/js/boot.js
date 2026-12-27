@@ -92,6 +92,7 @@ function boot() {
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) poll();
+    else stopSoundCheck();
   });
 
   renderNav();

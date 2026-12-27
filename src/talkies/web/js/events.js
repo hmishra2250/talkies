@@ -152,6 +152,12 @@ async function onClick(event) {
     case "join-parts":
       await joinParts(Number(target.dataset.id), Number(target.dataset.first));
       break;
+    case "sound-check-start":
+      await startSoundCheck();
+      break;
+    case "sound-check-stop":
+      stopSoundCheck();
+      break;
     case "mtg-start":
       await meetingCommand("start", {});
       break;

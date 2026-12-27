@@ -244,6 +244,7 @@ from .recording_health import inspect_audio
 from .seams import after_pauses, joined
 from .second_try import Tries
 from .service_modes import KEY_PREFIX, ServiceModes
+from .sound_check import SoundCheck
 from .store import (
     EMPTY_WAV_BYTES,
     TEXT_COLUMNS,
@@ -1237,6 +1238,7 @@ class TalkiesService:
         # asks for a restart (a permission macOS gives only to a new process), and the app that
         # looks after it starts another.
         self.first_run = FirstRun(self)
+        self.sound_check = SoundCheck(self)
         self.notes_here = NotesHere(self)  # a model fetched to write notes with (notes_here.py)
         self.restart_requested = False
         self.starting_again = 0.0  # when the window was told that Talkies restarts by itself
@@ -2120,6 +2122,7 @@ class TalkiesService:
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
         self.reader.for_recording()  # silence, before the microphone is on
+        self.sound_check.stop()
         self.first_run.meter.stop()  # setup's level bar lets go of the microphone
         if self._speech_pending:
             with self._between_recordings() as between:
@@ -10741,6 +10744,7 @@ class Daemon:
         self.service.takeout.close()  # before the store: what it wrote so far is removed
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
         self.service.first_run.close()
+        self.service.sound_check.stop()
         self.service.meaning.close()
         stop_overlay()
         self.service.remains.close()  # last: it may take a moment
