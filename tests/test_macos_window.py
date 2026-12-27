@@ -135,14 +135,47 @@ def test_bringing_the_window_forward_does_not_route_the_page_again() -> None:
     assert "        } else {\n            go(page)" not in source
 
 
-def test_the_window_quits_only_the_window_and_keeps_unsaved_typing() -> None:
+def test_quit_asks_the_menu_bar_app_but_window_termination_never_quits_it() -> None:
+    from talkies import macos_app
+
     source = macos_window._source().decode()
-    # ⌘Q closes the window: Talkies and a meeting it records carry on in the menu bar.
-    assert "CommandGroup(replacing: .appTermination)" in source
-    assert 'Button("Close Window")' in source
+    group = source.split("CommandGroup(replacing: .appTermination)")[1]
+    command = group.split("\n            }")[0]
+    assert 'Button("Quit Talkies") { bridge.quitTalkies() }' in command
+    assert '.keyboardShortcut("q")' in command
+    assert "performClose" not in command and "terminate(" not in command
+    assert f'"{macos_app.QUIT_NOTIFICATION}"' in source
+    assert 'statePath("run")' in source and '"XDG_RUNTIME_DIR"' in source
+    assert '"window-quit"' in source
+    # Only the explicit menu command asks the owner. Closing the last window (⌘W or
+    # the red button), an installer and the owner's own request must never loop back.
+    assert source.count("bridge.quitTalkies()") == 1
+    delegate = source.split("final class AppDelegate:")[1].split("@main")[0]
+    assert "applicationShouldTerminateAfterLastWindowClosed" in delegate
+    assert "quitTalkies" not in delegate
     # A quit request is declined while the page has typing it hasn't saved, also in the Dock.
     assert "hasUnsavedWork()" in source and ".terminateLater" in source
     assert "app.isHidden || app.windows.contains { $0.isVisible || $0.isMiniaturized }" in source
+
+
+def test_window_uses_the_same_runtime_directory_as_the_menu_bar(tmp_path, monkeypatch) -> None:
+    app = tmp_path / macos_window.APP_NAME
+    binary = app / "Contents" / "MacOS" / macos_window.EXECUTABLE
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    monkeypatch.setattr(macos_window, "app_path", lambda: app)
+    monkeypatch.setattr(macos_window, "wanted", lambda: True)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "private runtime"))
+    calls = []
+
+    def run(args, **_kwargs):
+        calls.append(args)
+        return macos_window.subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(macos_window.subprocess, "run", run)
+    assert macos_window.show("http://127.0.0.1:8765/", "home")
+    assert f"XDG_RUNTIME_DIR={tmp_path / 'private runtime'}" in calls[0]
+    assert "XDG_RUNTIME_DIR" not in calls[0][-1]
 
 
 def test_quit_running_reports_a_window_that_declines(monkeypatch) -> None:

@@ -36,14 +36,14 @@ def audio_of(store: TranscriptStore, item: int) -> str | None:
 def test_a_fresh_install_has_not_chosen() -> None:
     now = retention.current(BehaviorConfig())
     assert now["preset"] == retention.CUSTOM
-    assert now["audio"] == {"dictation": 14, "note": 0, "meeting": 0} and now["voices"] is True
+    assert now["audio"] == {"dictation": 14, "note": 0, "meeting": 0} and now["voices"] is False
 
 
 @pytest.mark.parametrize(
     ("preset", "days", "audio", "voices"),
     [
-        ("everything", 30, {"dictation": 0, "note": 0, "meeting": 0}, True),
-        ("audio_days", 7, {"dictation": 7, "note": 7, "meeting": 7}, True),
+        ("everything", 30, {"dictation": 0, "note": 0, "meeting": 0}, False),
+        ("audio_days", 7, {"dictation": 7, "note": 7, "meeting": 7}, False),
         ("text_only", 30, {"dictation": None, "note": None, "meeting": None}, False),
     ],
 )

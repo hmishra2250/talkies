@@ -199,15 +199,9 @@ def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"A to-do is at most {MAX_CHARS} characters")
     meeting_id = int(request.get("meeting_id") or 0) or None
     start = end = None
-    if meeting_id:
-        row = service.store.get(meeting_id)
-        if row is None or row.get("mode") != "meeting":
-            raise ValueError("That meeting is no longer in History")
-        if row.get("status") == "cancelled":
-            raise ValueError("That meeting is discarded. Put it back first")
-        if request.get("start") is not None:
-            start = max(0.0, float(request["start"]))
-            end = max(start, float(request.get("end") or start))
+    if meeting_id and request.get("start") is not None:
+        start = max(0.0, float(request["start"]))
+        end = max(start, float(request.get("end") or start))
     done, added = _when(request.get("done_at")), _when(request.get("added_at"))
     now = datetime.now().astimezone()
     number = int(request.get("own") or 0) or None
@@ -224,6 +218,21 @@ def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         (added or now).isoformat(timespec="seconds"),
     )
     with service.store._connect() as connection:
+        if meeting_id:
+            # The transcript and any tasks linked to its lines are removed in
+            # one write. No later add or Undo may restore a task from those lines.
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT mode, status, json_extract(metadata_json, '$.redacted') "
+                "FROM transcripts WHERE id = ?",
+                (meeting_id,),
+            ).fetchone()
+            if row is None or row[0] != "meeting":
+                raise ValueError("That meeting is no longer in History")
+            if row[1] == "cancelled":
+                raise ValueError("That meeting is discarded. Put it back first")
+            if row[2]:
+                raise ValueError("These lines were removed. Add a new task in To-dos instead")
         number = connection.execute(
             f"INSERT INTO own_todos (id, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", values
         ).lastrowid

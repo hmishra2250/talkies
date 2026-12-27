@@ -318,13 +318,21 @@ More: [Dictation reference](docs/guide.md#dictation).
 - **Pause** and go on with the button beside Stop, in the menu bar or tray, or with `talkies pause`
   and `talkies resume`. Paused, the microphone and the call's sound are closed, not muted, and the
   transcript says how long you were away.
+- **Check sound** on the Meetings page to test the microphone and call audio separately.
+  The meters listen for up to 20 seconds without saving audio. When starting from the
+  window, review what will be recorded and copy a notice to share with participants.
+  Talkies does not notify them for you.
 - **Live transcript** on the Meetings page, with a **My notes** box saved with the meeting.
+- **Remove sensitive words** from a saved meeting after reviewing an exact-match preview.
+  Permanent removal also deletes the entire linked recording, Markdown file and related
+  notes and chat. Check [the full scope and exceptions](docs/guide.md#meetings) first.
 - **Who said what.** Lines are "You" or "Them" by the louder channel while recording. The people
   on the call are told apart by voice on this computer and shown as Speaker 1, Speaker 2…: after
   the meeting, and with Nemotron and Settings' **Labels the speakers during the call**, in the
-  live transcript too. Type a name once; a clear match in a later meeting is named for you ("Recognised by
-  voice"), a likely one is offered ("It's Maya"). Recognition covers voices on the call; people in
-  the room with you can be named but aren't recognised later.
+  live transcript too. **Remember voices across meetings** is off on new installations.
+  If you turn it on after getting permission, Talkies learns your voice from kept dictations
+  and can recognise people you name on the call. Audio retention choices leave this switch
+  unchanged. You can forget saved profiles in Settings › Meetings.
 - **Write up** a summary, decisions and action items from a template. A model on your computer
   (Ollama, LM Studio or llama-server, on `localhost` only) or Claude Code or Codex writes it and
   it is saved at the top of the meeting's Markdown note. The button **Claude** or **ChatGPT** opens

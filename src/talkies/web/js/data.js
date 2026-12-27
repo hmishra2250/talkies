@@ -6,6 +6,7 @@
 const HEALTH_MS = 8000;
 
 async function loadHealth() {
+  const previousDownload = S.service?.model_download?.state;
   try {
     const response = await getJson("/api/health", { within: HEALTH_MS });
     // "busy" is also true for the moment the service answers another request of this page: it is
@@ -47,13 +48,15 @@ async function loadHealth() {
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
-    S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error, S.service?.meaning,
+    S.service?.model, S.service?.model_ready, S.service?.model_needed, S.service?.model_size, S.service?.model_upgrade,
+    S.service?.model_download_for, download?.model, download?.state, download?.done, download?.total, download?.percent, download?.error, download?.load_failed, S.service?.meaning,
   ]);
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
     if (S.page === "home" || S.page === "settings" || S.page === "notes") updatePage();
     // A download finished, or a recording ended and the choice made during it now applies.
-    if (S.page === "settings" && S.speech) loadSpeech();
+    const finishedDownload = previousDownload !== download?.state && (download?.state === "done" || download?.load_failed);
+    if (S.speech && (S.page === "settings" || (finishedDownload && region("setup") && !S.setupSavingSpeech))) loadSpeech();
   }
 }
 

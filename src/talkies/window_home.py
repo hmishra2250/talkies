@@ -32,6 +32,7 @@ from . import (
     panel,
     retention,
     share,
+    sound_check,
     things,
     window_proof,
     words,
@@ -66,6 +67,7 @@ WRITES = {
     # The talk key and the microphone's level now ({"meter": true} opens the microphone).
     "/api/setup/live": ("setup_live", ("meter", "key", "words")),
     "/api/setup/paste": ("setup_ask_to_paste", ()),
+    "/api/setup/prompts": ("setup_prompts", ()),
     "/api/setup/restart": ("restart_service", ()),
     # What to keep: {"preset", "days"}, or one kind's days ({"setting", "days"}), and
     # {"confirmed"} once told what it deletes now.
@@ -137,6 +139,10 @@ def _setup_live(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return service.first_run.ask_to_paste()
+
+
+def _setup_prompts(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return service.first_run.preview_prompts()
 
 
 def busy_with(service: Any) -> str:
@@ -457,6 +463,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "setup_live": _setup_live,
     "setup_did": _setup_did,
     "setup_ask_to_paste": _ask_to_paste,
+    "setup_prompts": _setup_prompts,
     "restart_service": _restart,
     "trouble_seen": lambda service, request: service.trouble_seen(str(request.get("short") or "")),
     "set_retention": _set_retention,
@@ -480,6 +487,7 @@ for _page in (
     things,
     look_over,
     share,
+    sound_check,
     corrections,
     notes_here,
     next_call,

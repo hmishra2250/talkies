@@ -120,6 +120,7 @@ MEETING_COMMANDS = {
     "/api/meeting/chat/ask": "chat_turn",
     "/api/meeting/chat/cancel": "chat_cancel",
     "/api/meeting/chat/clear": "chat_clear",
+    "/api/meeting/redact/retry-chat": "redact_retry_chat",
     "/api/meeting/chat/copy": "chat_copy",
     # The Voice notes page's Record a voice note and Stop and save.
     "/api/note/start": "record_note",
@@ -463,6 +464,20 @@ class _DashboardContext:
         pages = collections.showing(transcript_id) if out else {}
         return {**_normalise_transcript(row), **({"pages": pages} if pages else {})}
 
+    def history_state(self, transcript_id: int) -> dict[str, object]:
+        """Reconcile an interrupted write without loading its text or speaker data."""
+
+        if not hasattr(self.store, "get"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store get is unavailable")
+        row = self.store.get(transcript_id)
+        pages = collections.showing(transcript_id)
+        return {
+            "ok": True,
+            "exists": row is not None,
+            **({"status": row["status"]} if row is not None else {}),
+            **({"pages": pages} if pages else {}),
+        }
+
     def word_times(self, transcript_id: int) -> list[str | None]:
         """When each word of one recording was said (word_times.py): asked for when it is opened
         to be listened to."""
@@ -472,7 +487,7 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return word_times.for_window(_parse_metadata(row))
 
-    def update_text(self, transcript_id: int, text: str) -> dict[str, object]:
+    def update_text(self, transcript_id: int, text: str, *, shown: str = "") -> dict[str, object]:
         if not text.strip():
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Transcript text cannot be empty")
         if not hasattr(self.store, "update_text"):
@@ -481,7 +496,10 @@ class _DashboardContext:
         # The service keeps a meeting's or voice note's Markdown file in step (correct_text).
         correct = getattr(self.target, "correct_text", None)
         if callable(correct):
-            result = correct(transcript_id, text)
+            try:
+                result = correct(transcript_id, text, shown=shown)
+            except ValueError as exc:
+                raise DashboardError(HTTPStatus.CONFLICT, str(exc)) from exc
             if not result:
                 raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
             item = self._with_way_back(before, self.get(transcript_id))
@@ -1349,7 +1367,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             payload = self._read_json()
             text = str(payload.get("text", ""))
             before = str(self.server.context.get(transcript_id).get("text") or "")
-            item = self.server.context.update_text(transcript_id, text)
+            item = self.server.context.update_text(
+                transcript_id, text, shown=str(payload.get("shown") or "")
+            )
             learned = self.server.context.learned(transcript_id, before, text)
             self._send_json({"ok": True, "item": item, "learned": learned})
         except DashboardError as exc:
@@ -1363,6 +1383,20 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         try:
             self._require_local_write()
             parsed = urlparse(self.path)
+            if parsed.path in {"/api/meeting/redact/preview", "/api/meeting/redact"}:
+                payload = self._read_json()
+                response = self.server.context.service_call(
+                    {
+                        **payload,
+                        "command": "redact_preview"
+                        if parsed.path.endswith("/preview")
+                        else "redact_transcript",
+                    }
+                )
+                if response.get("ok") and response.get("redacted"):
+                    response["item"] = self.server.context.get(int(payload.get("id") or 0))
+                self._send_json(response)
+                return
             if parsed.path == "/api/shutdown":
                 self._send_json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -1637,6 +1671,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                         }
                     )
                 )
+                return
+            if parsed.path == "/api/people/forget-own":
+                self._read_json()
+                self._send_json(self.server.context.service_call({"command": "forget_own_voice"}))
                 return
             if parsed.path == "/api/people/forget":
                 name = str(self._read_json().get("name") or "")
@@ -1954,6 +1992,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._serve_audio(picture)  # a file as it is, of the type its name says
             return
+        if path.startswith("/api/transcripts/") and path.endswith("/state"):
+            key = self._transcript_id(path.removesuffix("/state"))
+            self._send_json(context.history_state(key))
+            return
         if path.startswith("/api/transcripts/") and path.endswith("/export"):
             # As a file to save: {"name", "text"}, not the file itself, as a link the browser
             # follows by itself couldn't carry the key.
@@ -2103,6 +2145,10 @@ def _for_window(metadata: dict[str, object]) -> dict[str, object]:
     """Metadata without what the window never shows (word times, voiceprints, the text a new
     transcription replaced), its lines marked where the recording was paused."""
 
+    pending = bool(metadata.get("redaction_chats"))
+    metadata = {key: value for key, value in metadata.items() if key != "redaction_chats"}
+    if pending:
+        metadata["redaction_chat_pending"] = True
     segments, voices = metadata.get("segments"), metadata.get("voices")
     if not isinstance(segments, list) and not isinstance(voices, dict) and "before" not in metadata:
         return metadata

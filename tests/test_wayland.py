@@ -256,6 +256,78 @@ def test_helper_reports_a_refusal() -> None:
     assert reply == {"ok": False, "error": "Remote interaction was not allowed", "kind": "refused"}
 
 
+@pytest.mark.parametrize(
+    ("clipboard", "ask", "renewed"),
+    [(False, False, False), (True, True, False), (False, True, True)],
+)
+def test_only_an_explicit_request_renews_a_partial_portal_grant(clipboard, ask, renewed) -> None:
+    class PartialPortal(wayland_helper.Portal):
+        def __init__(self):
+            self.session, self.clipboard, self.stopped = "/partial", clipboard, None
+            self.lock = threading.Lock()
+            self.calls = []
+
+        def close(self):
+            self.calls.append("close")
+            self.session, self.clipboard = None, False
+
+        def _start(self, *, restore=True):
+            self.calls.append(("start", restore))
+            self.session, self.clipboard = "/complete", True
+            return self.status()
+
+    portal = PartialPortal()
+    reply = portal.start(ask=ask)
+    assert reply["session"] is True
+    assert reply["clipboard"] is (clipboard or renewed)
+    assert portal.calls == (["close", ("start", False)] if renewed else [])
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_a_fresh_portal_request_does_not_restore_partial_consent(monkeypatch, restore) -> None:
+    monkeypatch.setitem(
+        sys.modules,
+        "gi.repository",
+        SimpleNamespace(GLib=SimpleNamespace(Variant=lambda _signature, value: value)),
+    )
+    monkeypatch.setattr(wayland_helper.time, "sleep", lambda _seconds: None)
+    portal = object.__new__(wayland_helper.Portal)
+    portal.session, portal.clipboard, portal.stopped = "/new", False, None
+    options = []
+    monkeypatch.setattr(portal, "_call", lambda *_args: None)
+    monkeypatch.setattr(portal, "_read_token", lambda: "partial-token")
+    monkeypatch.setattr(portal, "_portal_owner", lambda: "owner")
+    monkeypatch.setattr(portal, "_save_token", lambda _token: None)
+    monkeypatch.setattr(portal, "_send", lambda *_args: None)
+
+    def request(method, _signature, _args, choices, _timeout):
+        if method == "SelectDevices":
+            options.append(choices)
+        return {"devices": wayland_helper.KEYBOARD, "clipboard_enabled": True}
+
+    monkeypatch.setattr(portal, "_request", request)
+    assert portal._finish_start("/new", restore=restore)["clipboard"] is True
+    assert options[0].get("restore_token") == ("partial-token" if restore else None)
+
+
+@pytest.mark.parametrize(
+    ("display", "xclip", "ready"), [(True, True, True), (False, True, False), (True, False, False)]
+)
+def test_portal_status_reports_the_existing_xwayland_clipboard_fallback(
+    monkeypatch, display, xclip, ready
+) -> None:
+    monkeypatch.setattr(
+        wayland,
+        "helper",
+        lambda: SimpleNamespace(
+            request=lambda _op: {"ok": True, "session": True, "clipboard": False}
+        ),
+    )
+    monkeypatch.setenv("DISPLAY", ":0" if display else "")
+    monkeypatch.setattr(wayland.shutil, "which", lambda _name: "/usr/bin/xclip" if xclip else None)
+    assert wayland.portal_status()["clipboard_fallback"] is ready
+
+
 # --- the helper process ----------------------------------------------------------------------
 
 FAKE_HELPER = """

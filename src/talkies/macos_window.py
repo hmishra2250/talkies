@@ -331,9 +331,11 @@ def show(base: str, view: str | None = None, item: int | None = None) -> bool:
     if not wanted() or not (app / "Contents" / "MacOS" / EXECUTABLE).exists():
         return False
     # LaunchServices starts the window without this process's environment: a Talkies kept in
-    # other folders (XDG_STATE_HOME, as a test install is) tells it where the dashboard's key is.
-    state = os.environ.get("XDG_STATE_HOME")
-    env = ["--env", f"XDG_STATE_HOME={state}"] if state else []
+    # other folders tells it where to find the dashboard key and send a quit request.
+    env = []
+    for name in ("XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
+        if value := os.environ.get(name):
+            env.extend(["--env", f"{name}={value}"])
     done = subprocess.run(
         ["/usr/bin/open", *env, "-a", str(app), open_url(base, view, item)],
         capture_output=True,

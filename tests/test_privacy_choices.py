@@ -110,3 +110,70 @@ return { on, off, row: keepRow()[0] };
     assert "Voice memory is off" in result["off"]
     assert "All text" not in result["row"]
     assert "Keep audio for 17 days" in result["row"]
+
+
+def test_voice_memory_is_an_independent_setup_choice_and_skipping_does_not_enable_it(
+    tmp_path: Path,
+) -> None:
+    from test_web_setup import SETUP
+
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+kept.voices = false;
+const settings = H.routes["/api/settings"];
+H.routes["/api/settings"] = () => ({...settings(), settings: {...settings().settings,
+  switches: { remember_voices: false } }});
+await open();
+await step("keep");
+const choices = part("step-main");
+await click({ action: "setup-leave" });
+return { choices, options: H.sent("/api/options").map(r => r.body),
+  memory: S.settings.switches.remember_voices };
+""",
+    )
+    assert 'data-key="remember_voices"' in result["choices"]
+    assert 'aria-checked="false"' in result["choices"]
+    assert "Off by default" in result["choices"] and "permission" in result["choices"]
+    assert "Turn off voice memory" not in result["choices"]
+    assert "Voice memory is a separate choice" in result["choices"]
+    assert result["options"] == [] and result["memory"] is False
+
+
+def test_forgetting_your_voice_requires_confirmation_and_reloads_the_independent_switch(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        """
+let remember = true;
+let own = {samples: 1, seconds: 40};
+H.routes["/api/people"] = () => ({ok: true, remember, your_voice: own, people: []});
+H.routes["/api/people/forget-own"] = () => {
+  remember = false;
+  own = {samples: 0, seconds: 0};
+  return {ok: true, remember, your_voice: own, people: []};
+};
+H.routes["/api/settings"] = () => ({ok: true, settings: { switches: {remember_voices: remember}}});
+await loadSettings();
+await loadPeople();
+const press = (action) => onClick({ target: {closest: (selector) =>
+  selector === "[data-action]" ? {dataset: {action}} : null }});
+const before = peopleGroup()[1].join("");
+await press("forget-own");
+const confirmation = peopleGroup()[1].join("");
+const sentBefore = H.sent("/api/people/forget-own").length;
+await press("forget-own-no");
+const cancelled = H.sent("/api/people/forget-own").length;
+await press("forget-own");
+await press("forget-own-yes");
+return {before, confirmation, sentBefore, cancelled, sent: H.sent("/api/people/forget-own").length,
+  memory: S.settings.switches.remember_voices, samples: S.yourVoice.samples};
+""",
+    )
+    assert "Your voice profile" in result["before"] and "40" in result["before"]
+    assert "turn off voice memory" in result["confirmation"]
+    assert "stops it being learned again" in result["confirmation"]
+    assert result["sentBefore"] == result["cancelled"] == 0
+    assert result["sent"] == 1 and result["memory"] is False and result["samples"] == 0

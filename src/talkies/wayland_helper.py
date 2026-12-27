@@ -480,17 +480,21 @@ class Portal:
 
         with self.lock:
             if self.session:
-                return self.status()
+                if not ask or self.clipboard:
+                    return self.status()
+                # Clipboard access can only be requested on a new session. Renew a partial
+                # grant only after an explicit request, without restoring that same grant.
+                self.close()
             if self.stopped and not ask:
                 raise Refused(self.stopped)
             self.stopped = None
             try:
-                return self._start()
+                return self._start(restore=not ask)
             except Refused as exc:
                 self.stopped = str(exc)
                 raise
 
-    def _start(self) -> dict[str, Any]:
+    def _start(self, *, restore: bool = True) -> dict[str, Any]:
         from gi.repository import GLib
 
         for attempt in range(2):
@@ -514,12 +518,12 @@ class Portal:
         session = str(results["session_handle"])
         self.session = session  # from now on, close() ends it if anything below fails
         try:
-            return self._finish_start(session)
+            return self._finish_start(session, restore=restore)
         except BaseException:
             self.close()
             raise
 
-    def _finish_start(self, session: str) -> dict[str, Any]:
+    def _finish_start(self, session: str, *, restore: bool = True) -> dict[str, Any]:
         from gi.repository import GLib
 
         # Before SelectDevices: the portal takes it only on a new session.
@@ -534,9 +538,9 @@ class Portal:
             "types": GLib.Variant("u", KEYBOARD),
             "persist_mode": GLib.Variant("u", PERSIST_UNTIL_REVOKED),
         }
-        restore = self._read_token()
-        if restore:
-            options["restore_token"] = GLib.Variant("s", restore)
+        token = self._read_token() if restore else None
+        if token:
+            options["restore_token"] = GLib.Variant("s", token)
         self._request("SelectDevices", "(oa{sv})", (session,), options, CALL_TIMEOUT_MS / 1000)
         self.owner = self._portal_owner()
         results = self._request("Start", "(osa{sv})", (session, ""), {}, GRANT_TIMEOUT_SECONDS)

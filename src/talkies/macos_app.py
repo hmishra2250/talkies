@@ -44,6 +44,7 @@ from .platform import python_command
 LOG = logging.getLogger("talkies.app")
 
 SHOW_WINDOW_NOTIFICATION = "dev.talkies.app.showWindow"
+QUIT_NOTIFICATION = "dev.talkies.app.requestQuit"
 TOGGLE_LIVE_PANEL_NOTIFICATION = "dev.talkies.app.toggleLivePanel"
 TOGGLE_PANEL_NOTIFICATION = "dev.talkies.app.togglePanel"
 LOOK_OVER_NOTIFICATION = "dev.talkies.app.lookOver"
@@ -1365,6 +1366,25 @@ def update_menu(menu: Any, old: list[MenuItem], new: list[MenuItem], target: Any
 # --- quitting ----------------------------------------------------------------------------------
 
 
+def take_window_quit(request: object) -> bool:
+    """A distributed notification alone must never quit the app. Match the Swift window's
+    fresh, single-use request in this user's runtime folder. Removing it acknowledges receipt
+    before the normal Quit flow asks about any work in progress."""
+
+    if not isinstance(request, str) or len(request) != 36:  # UUID().uuidString
+        return False
+    marker = runtime_dir() / "window-quit"
+    try:
+        if abs(time.time() - marker.stat().st_mtime) > WINDOW_SECONDS:
+            return False
+        if marker.read_bytes() != request.encode("ascii"):
+            return False
+        marker.unlink()
+    except (OSError, UnicodeError):
+        return False
+    return True
+
+
 def quit_by_user(
     *,
     cut_short: Callable[[], list[str]],
@@ -1867,6 +1887,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             )
             NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
                 self,
+                "quitNotification:",
+                QUIT_NOTIFICATION,
+                None,  # the object is the request ID, checked against this instance's folder
+                suspension_immediately,
+            )
+            NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
+                self,
                 "toggleLivePanelNotification:",
                 TOGGLE_LIVE_PANEL_NOTIFICATION,
                 notification_object,
@@ -2018,6 +2045,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def noop_(self, _sender):
             pass
+
+        def quitNotification_(self, note):  # noqa: N802
+            if take_window_quit(note.object()):
+                self.quit_(None)
 
         def quit_(self, _sender):
             # On a thread of its own: the service and the window are waited for.

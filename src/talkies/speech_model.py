@@ -344,6 +344,7 @@ class Download:
         self.total: int | None = None
         self.file: str | None = None
         self.error: str | None = None
+        self.load_failed = False
 
     @property
     def running(self) -> bool:
@@ -363,12 +364,14 @@ class Download:
                 "percent": int(done * 100 / total) if total else None,
                 "file": self.file,
                 "error": self.error,
+                **({"load_failed": True} if self.load_failed else {}),
             }
 
-    def start(self, name: str, on_done: Callable[[], None]) -> bool:
+    def start(self, name: str, on_done: Callable[[], None], *, load_only: bool = False) -> bool:
         """Begin downloading ``name``; False when a download is already under way.
 
         ``on_done`` runs on the download's thread once the files are in, to load the model.
+        With ``load_only``, retry loading files already here without contacting the network.
         """
 
         with self._lock:
@@ -376,16 +379,44 @@ class Download:
                 return False
             self.model, self.state, self.done, self.file, self.error = (
                 name,
-                "downloading",
+                "loading" if load_only else "downloading",
                 0,
                 None,
                 None,
             )
+            self.load_failed = False
             self.total = (self._size or approximate_size)(name)
+            if load_only:
+                self.done = self.total or 0
             self._thread = threading.Thread(
-                target=self._run, args=(name, on_done), name="talkies-download", daemon=True
+                target=self._run,
+                args=(name, on_done, load_only),
+                name="talkies-download",
+                daemon=True,
             )
             self._thread.start()
+        return True
+
+    def report_load_failure(self, name: str, exc: Exception) -> bool:
+        """Report a cached model that could not warm up, without replacing a live download."""
+
+        with self._lock:
+            if self.running:
+                return False
+            self.model, self.state, self.file = name, "failed", None
+            self.total = (self._size or approximate_size)(name)
+            self.done = self.total or 0
+            self.error, self.load_failed = _plain_error(exc), True
+        return True
+
+    def clear_load_failure(self, name: str) -> bool:
+        """Forget an older settings choice's load failure, keeping any live transfer."""
+
+        with self._lock:
+            if self.state != "failed" or not self.load_failed or self.model != name:
+                return False
+            self.model, self.state, self.file, self.error = None, None, None, None
+            self.done, self.total, self.load_failed = 0, None, False
         return True
 
     def wait(self, timeout: float | None = None) -> None:
@@ -397,23 +428,25 @@ class Download:
         with self._lock:
             self.done = max(self.done, done)
 
-    def _run(self, name: str, on_done: Callable[[], None]) -> None:
+    def _run(self, name: str, on_done: Callable[[], None], load_only: bool = False) -> None:
         started = time.monotonic()
         try:
-            total, biggest = (self._plan or plan)(name)
-            with self._lock:
-                if total:
-                    self.total = total
-                self.file = biggest
-            (self._fetch or fetch)(name, self._progress)
-            with self._lock:
-                self.done = self.total or self.done
-                self.state = "loading"
-            LOG.info("Downloaded %s in %.0f s", name, time.monotonic() - started)
+            if not load_only:
+                total, biggest = (self._plan or plan)(name)
+                with self._lock:
+                    if total:
+                        self.total = total
+                    self.file = biggest
+                (self._fetch or fetch)(name, self._progress)
+                with self._lock:
+                    self.done = self.total or self.done
+                    self.state = "loading"
+                LOG.info("Downloaded %s in %.0f s", name, time.monotonic() - started)
             on_done()
         except Exception as exc:  # noqa: BLE001 - shown in the window, with Retry
             LOG.exception("Downloading %s failed", name)
             with self._lock:
+                self.load_failed = self.state == "loading"
                 self.state = "failed"
                 self.error = _plain_error(exc)
             return

@@ -10,7 +10,7 @@ const keepSpan = (days) => KEEP_DAYS.find(([n]) => n === days)?.[1] || `${fmt(da
 // What becomes of dictations that leave their folder, when they are kept for a time only.
 const keptOutside = () => (S.settings?.retention?.words ? ` for ${keepSpan(S.settings.retention.words)} more` : "");
 
-// The three presets change audio and recognition. A separate text expiry still applies.
+// Audio presets leave voice memory and the separate text expiry unchanged.
 function textRetention(now) {
   return now.words
     ? `The words of a dictation stay on ${where()} for ${keepSpan(now.words)}, and are then deleted with the audio unless the dictation is in a folder. Voice notes and meeting text stay until deleted.`
@@ -19,9 +19,9 @@ function textRetention(now) {
 
 function keepPresets(now) {
   return [
-    ["everything", now.words ? "Keep audio" : "Everything", "Keep audio with each saved item. Recognise named speakers in future meetings using local voiceprints."],
-    ["audio_days", now.words ? "Keep audio for" : "All text, and audio for", "Delete older audio. Local voiceprints can still identify named speakers in later meetings."],
-    ["text_only", "Only the text", "Remove new audio after successful transcription. Turn off voice memory."],
+    ["everything", now.words ? "Keep audio" : "Everything", "Keep audio with each saved item. Voice memory is a separate choice."],
+    ["audio_days", now.words ? "Keep audio for" : "All text, and audio for", "Delete recordings older than this."],
+    ["text_only", "Only the text", "Remove new audio after successful transcription."],
   ];
 }
 
@@ -41,7 +41,7 @@ function keepNow(now) {
 
 function keepNote(now) {
   const only = now?.preset === "text_only" ? " This choice leaves earlier audio and voice profiles in place. Existing expiry rules still apply." : "";
-  const memory = now?.preset === "custom" && typeof now.voices === "boolean"
+  const memory = typeof now?.voices === "boolean"
     ? now.voices ? "Voice memory is on. Get permission before remembering voices. " : "Voice memory is off. "
     : "";
   return `${memory}${now?.words ? textRetention(now) + " " : ""}Copies that have left Talkies aren’t covered. If transcription fails or returns no text, Talkies keeps the audio for retry even when audio saving is off.${only}`;
@@ -72,7 +72,7 @@ function keepChoices() {
     // The select sits beside the label, not in it: opening it must not press the radio.
     return `<div class="keep-row"><input type="radio" name="keep" id="keep-${key}" value="${key}" data-input="keep" data-focus="keep-${key}"${key === shown ? " checked" : ""} aria-describedby="keep-${key}-s"><span><span class="keep-name"><label for="keep-${key}">${esc(label)}</label>${picker}</span><span class="s" id="keep-${key}-s">${esc(detail)}</span></span></div>`;
   }).join("");
-  return `<div class="keep" role="radiogroup" aria-label="What Talkies keeps">${rows}</div>${keepConfirm()}`;
+  return `<div class="keep" role="radiogroup" aria-label="What Talkies keeps">${rows}</div>${keepConfirm()}${switchRows(S.settings?.switches || {}, null, { only: new Set(["remember_voices"]) }).join("")}`;
 }
 
 // Settings, Privacy: the same choice in one row, above the switches it sets.
@@ -92,7 +92,7 @@ function keepRow() {
     choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `${audioLabel} for ${keepSpan(now.days)}`]);
   }
   const rows = [
-    `<div class="fr wraps" data-row="keep"><span><b>What to keep</b><span class="s">Sets the switches below, and whether voices are remembered</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices
+    `<div class="fr wraps" data-row="keep"><span><b>What to keep</b><span class="s">Sets audio retention below. Voice memory is chosen separately</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices
       .map(([key, name]) => `<option value="${key}"${key === current ? " selected" : ""}>${esc(name)}</option>`)
       .join("")}</select></div>`,
   ];

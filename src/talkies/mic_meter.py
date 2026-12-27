@@ -142,6 +142,7 @@ class MicMeter:
         self._clock = clock
         self._lock = threading.Lock()
         self._run: _Run | None = None
+        self._closing: list[_Run] = []
 
     def read(self, device: str) -> dict[str, Any]:
         """The level now, opening ``device`` if it isn't the one being listened to."""
@@ -151,6 +152,8 @@ class MicMeter:
             run = self._run
             if run is not None and (run.device != device or run.ended_unasked):
                 run.stop()
+                self._closing = [old for old in self._closing if old.thread.is_alive()]
+                self._closing.append(run)
                 run = None
             if run is None:
                 run = self._run = _Run(device, self._open, self._clock, now)
@@ -163,6 +166,9 @@ class MicMeter:
 
         with self._lock:
             run, self._run = self._run, None
+            self._closing = [old for old in self._closing if old.thread.is_alive()]
+            if run is not None:
+                self._closing.append(run)
         if run is not None:
             run.stop()
 
@@ -170,6 +176,14 @@ class MicMeter:
     def running(self) -> bool:
         run = self._run
         return run is not None and run.thread.is_alive()
+
+    @property
+    def in_use(self) -> bool:
+        """An input is still opening, reading, or closing on a meter worker."""
+
+        with self._lock:
+            self._closing = [old for old in self._closing if old.thread.is_alive()]
+            return bool(self._closing) or self.running
 
 
 class _Run:

@@ -323,12 +323,13 @@ function renderStatus() {
     detail = service.model || "";
   } else if (service.model_download?.state === "downloading" || service.model_download?.state === "loading") {
     state = "busy";
-    title = "Downloading the speech model";
+    title = service.model_download.state === "loading" ? "Loading the speech model" : "Downloading the speech model";
     detail = service.model_download.state === "loading" ? "Getting it ready" : `${service.model_download.percent || 0}%`;
   } else if (service.model_ready === false) {
     state = "busy"; // not green yet: nothing is transcribed without it
-    title = "Almost ready";
-    detail = "Download the speech model";
+    const failed = modelState(service).loadFailed;
+    title = failed ? "Couldn’t load the speech model" : "Almost ready";
+    detail = failed ? "Try loading it again" : "Download the speech model";
   } else if (settingUp() && !stepDone("access")) {
     state = "busy"; // the key it would name isn't heard yet
     title = "Almost ready";

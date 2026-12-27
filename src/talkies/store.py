@@ -57,6 +57,25 @@ CLEARING_SECONDS = 10.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
+def _redacted_audio_key(path: str | Path) -> str:
+    # Recordings have unique timestamped names. Moving the data folder changes
+    # their parent but must not turn a failed unlink into a new transcription.
+    return "redacted_audio:" + hashlib.sha256(os.fsencode(Path(path).name)).hexdigest()
+
+
+def protect_redacted_audio(connection: sqlite3.Connection, paths: list[str]) -> None:
+    """Mark these files in the same transaction that unlinks them from History.
+
+    A crash or permissions error can leave the sound behind even after the user
+    deletes the redacted row. Never offer those recordings for automatic recovery.
+    """
+
+    connection.executemany(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES (?, '1')",
+        [(_redacted_audio_key(path),) for path in paths],
+    )
+
+
 def has_recording(value: object) -> bool:
     """Exclude missing files and empty WAV containers. Keep uncertain formats accessible."""
     if not value:
@@ -1576,6 +1595,63 @@ class TranscriptStore:
             )
         return self.get(transcript_id)
 
+    def redact_text(
+        self,
+        transcript_id: int,
+        phrase: str,
+        *,
+        was: dict[str, Any],
+        revision: str,
+        files: list[str],
+    ) -> dict[str, object]:
+        """Replace all exact occurrences and forget every local source and derived text.
+
+        The whole source row is checked inside the write transaction. Search caches may have
+        been filled meanwhile, so only the user-visible source columns form that comparison.
+        """
+
+        from .redaction import source_key
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            found = connection.execute(
+                "SELECT * FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if found is None or source_key(dict(found)) != source_key(was):
+                raise ValueError("The meeting changed. Preview the removal again")
+            row = dict(found)
+            old = json.loads(str(row.get("metadata_json") or "{}"))
+            audio = [str(path) for path in (row.get("audio_path"), old.get("voices_audio")) if path]
+            protect_redacted_audio(connection, audio)
+            about = {
+                "private": bool(old.get("private")),
+                "redacted": revision,
+                "redaction_cleanup_error": True,
+                "redaction_left": sorted(set([*files, *old.get("redaction_left", [])])),
+            }
+            chats = list(old.get("redaction_chats") or [])
+            if old.get("chat_thread") and old["chat_thread"] not in chats:
+                chats.append(old["chat_thread"])
+            if chats:
+                about["redaction_chats"] = chats
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = NULL, metadata_json = ?,
+                   audio_path = NULL, note_path = NULL, app_name = NULL, edited_at = ?
+                   WHERE id = ?""",
+                (
+                    str(row["text"]).replace(phrase, "[removed]"),
+                    json.dumps(about, sort_keys=True),
+                    datetime.now().astimezone().isoformat(timespec="microseconds"),
+                    transcript_id,
+                ),
+            )
+            connection.execute(
+                "DELETE FROM voice_samples WHERE transcript_id = ?", (transcript_id,)
+            )
+            connection.execute("DELETE FROM own_todos WHERE transcript_id = ?", (transcript_id,))
+        return self.get(transcript_id)
+
     def swap_text(
         self,
         transcript_id: int,
@@ -1763,9 +1839,17 @@ class TranscriptStore:
             # Match diarize.profiles, including names SQLite's ASCII lower() cannot fold.
             connection.create_function("voice_key", 1, _of_bytes(str.casefold), deterministic=True)
             cursor = connection.execute(
-                "DELETE FROM voice_samples WHERE voice_key(CAST(name AS BLOB)) = ?",
+                "DELETE FROM voice_samples WHERE side != 'you' "
+                "AND voice_key(CAST(name AS BLOB)) = ?",
                 (name.strip().casefold(),),
             )
+        return cursor.rowcount
+
+    def forget_own_voice(self) -> int:
+        """Remove owner enrollments, including samples on discarded dictations."""
+
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM voice_samples WHERE side = 'you'")
         return cursor.rowcount
 
     def voice_samples(self, side: str = "them") -> list[dict[str, object]]:
@@ -2018,6 +2102,16 @@ class TranscriptStore:
                 notefile.moved_audio(Path(moved.get(note, note)), audio, moved[audio])
         return changed
 
+    def release_redacted_audio(self, paths: list[str]) -> None:
+        """Retire recovery exclusions only for files whose removal succeeded."""
+
+        if paths:
+            with self._connect() as connection:
+                connection.executemany(
+                    "DELETE FROM meta WHERE key = ?",
+                    [(_redacted_audio_key(path),) for path in paths],
+                )
+
     def recover_orphaned_audio(self, recordings: Path) -> list[int]:
         """Add history rows for recordings whose transcription never finished.
 
@@ -2042,13 +2136,19 @@ class TranscriptStore:
                          AND json_extract(metadata_json, '$.voices_audio') IS NOT NULL"""
                 )
             }
+            redacted = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT key FROM meta WHERE key GLOB 'redacted_audio:*'"
+                )
+            }
             row = connection.execute("SELECT value FROM meta WHERE key = ?", (BEGUN_ANEW,))
             begun = row.fetchone()
         begun_anew = datetime.fromisoformat(begun[0]) if begun else None
         recovered: list[int] = []
         waiting: dict[Path, Exception] = {}  # sidecars of those that couldn't be saved now
         for path in sorted(recordings.glob("*.wav")):
-            if str(path) in known:
+            if str(path) in known or (redacted and _redacted_audio_key(path) in redacted):
                 continue
             try:
                 # Once one has waited for another program in vain, the rest don't.

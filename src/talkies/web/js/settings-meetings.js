@@ -307,28 +307,51 @@ async function loadPeople() {
   try {
     const response = await getJson("/api/people");
     S.people = response.people || [];
+    S.yourVoice = response.your_voice || null;
     if (S.page === "settings") updatePage();
   } catch {
     S.people = null; /* an older service: no list */
+    S.yourVoice = null;
   }
 }
 
 function peopleGroup() {
-  if (!S.people?.length) return null;
+  if (!S.people?.length && !S.yourVoice) return null;
+  const own = S.yourVoice ? [ownVoiceRow()] : [];
   return [
-    "People known by voice",
-    S.people.map(
+    "Saved voice profiles",
+    [...own, ...(S.people || []).map(
       (person) => S.forgetting === person.name
         ? `<div class="fr" role="alertdialog" aria-label="Forget ${esc(person.name)}’s voice"><span><b>Forget ${esc(person.name)}’s voice?</b><span class="s">This deletes the saved recognition profile and can’t be undone. Existing meeting audio, speaker labels and names stay.</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="forget-person-yes" data-name="${esc(person.name)}">Forget it</button><button type="button" class="btn" data-action="forget-person-no">Cancel</button></span></div>`
         : `<div class="fr" data-row="person-${esc(person.name)}"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice…</button></div>`,
-    ),
+    )],
   ];
+}
+
+function ownVoiceRow() {
+  if (S.forgettingOwn) return `<div class="fr" role="alertdialog" aria-label="Forget your voice"><span><b>Forget your voice and turn off voice memory?</b><span class="s">Deletes your saved recognition profile and stops it being learned again from kept dictations. Other people’s profiles, recordings and names stay. You can enable voice memory again later.</span></span><span class="acts"><button type="button" class="btn del" data-action="forget-own-yes">Forget my voice</button><button type="button" class="btn" data-action="forget-own-no">Cancel</button></span></div>`;
+  return `<div class="fr" data-row="your-voice"><span><b>Your voice profile</b><span class="s">${S.yourVoice.samples ? `${esc(fmtSeconds(S.yourVoice.seconds))} learned from saved dictations` : "No active profile saved. A discarded dictation may still hold an earlier profile."}</span></span><button type="button" class="btn" data-action="forget-own">Forget my voice…</button></div>`;
+}
+
+async function forgetOwnVoice() {
+  try {
+    const response = await sendJson("/api/people/forget-own", "POST", {});
+    S.people = response.people || [];
+    S.yourVoice = response.your_voice || null;
+    await loadSettings();
+    cannot("Your saved voice profile was deleted");
+    showToast("Forgot your voice. Voice memory is off");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
 }
 
 async function forgetPerson(name) {
   try {
     const response = await sendJson("/api/people/forget", "POST", { name });
     S.people = response.people || [];
+    S.yourVoice = response.your_voice || null;
     cannot(`${name}’s voice was forgotten, which can’t be undone`);
     showToast(`Forgot ${name}’s voice; meetings keep the name`);
   } catch (error) {

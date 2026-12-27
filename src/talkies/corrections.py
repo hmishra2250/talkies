@@ -426,6 +426,8 @@ def write_mine(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     row = _row(service, request)
 
     def change(metadata: dict[str, Any]) -> dict[str, Any]:
+        if metadata.get("redacted") != request.get("redacted"):
+            raise ValueError("Words were removed from this meeting. Reopen it before adding notes")
         there = str(metadata.get("notes") or "")
         if "was" in request and str(request["was"] or "").strip() != there.strip():
             raise ValueError(NOTES_CHANGED)
@@ -454,7 +456,7 @@ def rewritten(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 READS: dict[str, str] = {}
 WRITES = {
     "/api/notes/line": ("correct_line", ("id", "line", "was", "text", "add")),
-    "/api/notes/mine": ("write_my_notes", ("id", "text", "was", "since")),
+    "/api/notes/mine": ("write_my_notes", ("id", "text", "was", "since", "redacted")),
     "/api/notes/rewritten": ("rewritten_notes", ("id",)),
 }
 LIMITS = {"/api/notes/mine": 1_400_000}

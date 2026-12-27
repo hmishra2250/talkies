@@ -192,7 +192,7 @@ def test_a_key_pressed_as_an_idle_model_is_let_go_records_with_the_new_one(
     new.go.set()
     pressed = threading.Thread(target=talkies.begin, args=(START,))
 
-    def replaced():
+    def replaced(*, load: bool = False):
         pressed.start()  # after the look at what is under way, before the new one is in place
         time.sleep(0.1)
         talkies.transcriber = new
@@ -215,7 +215,9 @@ def test_a_key_pressed_as_a_downloaded_model_is_put_to_use_does_not_hang(
     old, looking = talkies.transcriber, talkies.model_ready
     at_the_model = threading.Event()
 
-    def replaced():  # Settings or the window looked whether the model is here, and it is
+    def replaced(
+        *, load: bool = False
+    ):  # Settings or the window looked whether the model is here, and it is
         pressed.start()
         assert at_the_model.wait(5)
         time.sleep(0.1)

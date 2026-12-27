@@ -21,6 +21,8 @@ const SETTING_WORDS = {
   copy_while_talking: "clipboard paste this that reference attach snippet code point",
   finish_when_quiet: "silence pause auto stop automatic end hands-free endpoint by itself do",
   sound_cues: "beep chime noise sound feedback effects",
+  spoken_cues: "voice announcement start stop recording nudges dictation notes hands free",
+  meeting_prompts: "voice announcement speak aloud start stop recording nudges",
   other_sound: "music volume mute duck spotify pause",
   max_dictation_minutes: "limit length maximum timeout",
   pill_position: "overlay bubble indicator move drag location floating bar hide",

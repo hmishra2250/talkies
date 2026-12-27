@@ -1584,6 +1584,7 @@ def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> N
 
 
 def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.media.player", lambda: ["pw-play"])
     instance = service(tmp_path, monkeypatch)
     instance.speakers.restore = lambda: None
     prepared: list[bool] = []
@@ -2005,7 +2006,7 @@ def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypat
     finished = instance.handle({"command": "stop"})
     metadata = _wait_for_voices(instance, finished["transcript_id"])
     assert calls == [(True, 1)]  # the call's channel, while the audio was still there
-    assert metadata["voices"] == {"them-1": {"name": None, "seconds": 3.0, "embedding": [1.0]}}
+    assert metadata["voices"] == {"them-1": {"name": None, "seconds": 3.0}}
     assert [s.get("voice") for s in metadata["segments"]] == [None, "them-1"]
     assert metadata["timing"]["voices"] >= 0
     assert completed[0]["timing"] == metadata["timing"]
@@ -2142,6 +2143,7 @@ def test_names_survive_telling_the_voices_apart_again(tmp_path, monkeypatch) -> 
 def test_people_named_once_are_recognised_by_voice_in_later_meetings(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True  # explicit opt-in
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     priya, raj = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
     heard = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 90.0, "embedding": priya}}}
@@ -2224,6 +2226,7 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
 ) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True  # explicit opt-in
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     channels = []
     call = {
@@ -2473,6 +2476,7 @@ def test_a_forgotten_voice_is_not_learned_back_when_another_is_renamed(
     tmp_path, monkeypatch
 ) -> None:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True  # explicit opt-in
     meeting = _meeting_with_voices(instance)
     instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
     instance.handle({"command": "name_voice", "voice": "them-2", "name": "Sam"})
@@ -2561,6 +2565,7 @@ def test_telling_apart_again_needs_timed_lines(tmp_path, monkeypatch) -> None:
 
 def test_a_meeting_with_nobody_on_the_call_is_told_apart_in_the_room(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True  # explicit opt-in
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     room_only = [
         {"start": 0, "end": 2, "text": "Hi.", "speaker": "you"},

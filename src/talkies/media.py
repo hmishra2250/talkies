@@ -26,7 +26,7 @@ import time
 import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .hush import LinuxSound, MacSound
 from .platform import IS_MACOS
@@ -93,6 +93,10 @@ def player() -> list[str] | None:
     return None
 
 
+def can_play() -> bool:
+    return IS_MACOS or player() is not None
+
+
 class Speakers:
     def __init__(self, marker: Path, sounds: Path | None = None) -> None:
         self.marker = marker
@@ -121,6 +125,30 @@ class Speakers:
 
     def play(self, cue: str) -> Future[None]:
         return self._worker.submit(self._guard, lambda: self._play(cue))
+
+    def meeting_prompt(self, word: Literal["starting", "stopped"]) -> None:
+        """Play a fixed phrase with the capture lock held and all recording inputs closed.
+
+        Do not queue speech on the tone worker: it could play during the meeting or the
+        next dictation. A broken player must never prevent recording or saving.
+        """
+
+        path = Path(__file__).with_name("assets") / f"{word}.wav"
+        try:
+            if IS_MACOS:
+                sound = _mac_sound(path)
+                if sound.play():
+                    # In the daemon there is no AppKit event loop to clear isPlaying
+                    # at the end. Leave a little room for the output device to start.
+                    try:
+                        time.sleep(min(2.0, sound.duration() + 0.12))
+                    finally:
+                        sound.stop()
+            elif command := player():
+                # PulseAudio can take two seconds to drain even a one-second clip.
+                subprocess.run([*command, str(path)], capture_output=True, timeout=2.5, check=True)
+        except Exception:
+            LOG.warning("Could not play the recording prompt", exc_info=True)
 
     def _play(self, cue: str) -> None:
         command = None if IS_MACOS else player()

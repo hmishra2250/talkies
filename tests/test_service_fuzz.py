@@ -191,7 +191,7 @@ class World:
 
         talkies.injector.inject = paste
 
-    def new_model(self) -> Model:
+    def new_model(self, *, load: bool = False) -> Model:
         self.models += 1
         old, self.talkies.transcriber = self.talkies.transcriber, Model(self)
         self.talkies._built_for = self.chosen

@@ -796,6 +796,14 @@ html[data-skin="gnome"] .pick .s { font-size: 13px; line-height: 18px; }
 .to-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 8px 8px 8px 12px; border-radius: 9px; background: var(--hover); }
 .to-run code { overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 
+.model-pick { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+.model-pick label { display: grid; gap: 5px; flex: 1 1 145px; min-width: 0; }
+.model-pick label:last-child:not(:first-child) { flex-grow: 1.5; }
+.model-pick select.pop { width: 100%; min-width: 0; max-width: 100%; }
+.model-offer { margin-top: 18px; padding: 14px 16px; background: var(--hover); border-radius: 12px; overflow-wrap: anywhere; }
+.model-offer > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+.model-offer > div > span { font-variant-numeric: tabular-nums; color: var(--ink2); }
+.model-offer .p { margin-top: 5px; }
 .fetch { display: grid; gap: 2px; margin-top: 20px; }
 .fetch-n { font: 500 26px/32px var(--f-disp); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .fetch .s { margin-top: 4px; color: var(--ink2); font-variant-numeric: tabular-nums; }
@@ -2828,3 +2836,13 @@ html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 1
   html[data-skin] .sw[aria-checked="true"] span { background: HighlightText; }
   :is([aria-current="page"], [role="option"][aria-selected="true"], [role="tab"][aria-selected="true"], [aria-pressed="true"]):not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* Sensitive transcript removal keeps its preview separate from the irreversible action. */
+.redact .rd-body { overflow: auto; padding: 16px 24px 20px; }
+.redact .rd-field { display: grid; gap: 6px; margin: 12px 0; }
+.redact .rd-field .field { width: 100%; min-width: 0; height: 36px; }
+.redact .rd-text { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--hair); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+.redact ul { padding-left: 20px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.redact .sh-to { align-items: flex-start; }
+.redact .sh-foot .acts { justify-content: flex-end; }
+.redact .sh-foot { max-height: 50vh; overflow: auto; }

@@ -16,6 +16,8 @@ const S = {
   count: null,
   settings: null,
   people: null,
+  yourVoice: null,
+  forgettingOwn: false,
   build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
   insights: new Map(),
@@ -117,6 +119,8 @@ const S = {
   toolsSig: "",
   meaningAsked: false, // finding by meaning was switched on, and waits for its download's button
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  setupSavingSpeech: false, // wait for the chosen model and its size before offering Download again
+  previewingPrompts: false,
   modelRefused: "", // why it answered no: setup's step says so until the next press
   update: null, // Settings' Updates: this build and what the last check found (/api/update)
   updateSig: "",
@@ -179,9 +183,10 @@ const draftOf = (item) => S.drafts.get(item?.id)?.text ?? null;
 
 function keepDraft(item, text) {
   if (!item) return;
-  const from = S.drafts.get(item.id)?.from ?? item.text;
+  const draft = S.drafts.get(item.id);
+  const from = draft?.from ?? item.text;
   if (text === from) S.drafts.delete(item.id);
-  else S.drafts.set(item.id, { from, text });
+  else S.drafts.set(item.id, { from, text, shown: draft?.shown ?? item.shown });
 }
 
 function startEditing(item) {
@@ -228,6 +233,7 @@ function route() {
   const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
   const looked = key.match(/^look-(\d+)$/); // a dictation to look over, from the pill (Linux)
   S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
+  if (S.page !== "meetings") stopSoundCheck();
   if (opened) meetingAt(Number(opened[1]));
   if (looked) openLook(Number(looked[1]));
   leaveEditing();

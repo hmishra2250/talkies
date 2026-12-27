@@ -102,6 +102,14 @@ class El {
   getAttribute() {
     return null;
   }
+  showModal() {
+    this.open = true;
+    this.focus();
+  }
+  close() {
+    this.open = false;
+    for (const callback of this.listeners.close || []) callback();
+  }
   focus() {
     document.activeElement = this;
   }

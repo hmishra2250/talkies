@@ -228,3 +228,14 @@ def test_a_discarded_meetings_line_makes_none(talkies) -> None:
     assert own_todos.rows(talkies.store, meeting_id=meeting) == []
     with talkies.store._connect() as connection:
         assert connection.execute("SELECT count(*) FROM own_todos").fetchone() == (0,)
+
+
+def test_an_old_to_do_cannot_be_put_back_after_its_recording_was_redacted(talkies) -> None:
+    meeting = call_with(talkies.store)
+    first = added(talkies, "Check the private contract", meeting_id=meeting, start=0, end=3)
+    was = talkies.handle({"command": "own_todo_remove", "own": first["own"]})["was"]
+    talkies.store.update_metadata(meeting, {"redacted": "new"}, drop=("segments",))
+    for payload in (was, {"text": "Another copy", "meeting_id": meeting, "start": 1}):
+        answer = talkies.handle({"command": "own_todo_add", **payload})
+        assert "removed" in answer["error"]
+    assert own_todos.rows(talkies.store, meeting_id=meeting) == []

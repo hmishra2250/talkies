@@ -47,11 +47,14 @@ function helpChecks() {
       ? { ok: false, name: talk.works === false ? "Talkies isn’t listening to your keys" : "Talkies has to start again once", how: mac() ? "Nothing is missing. It only has to start again, which takes a few seconds and loses nothing." : "Run talkies restart in a terminal.", act: mac() ? restartButton(true) : "" }
       : { ok: !keysRefused, name: `Talkies hears your talk key, ${key.replace(/^the /, "")}`, act: stepButton("key", "Test it") };
   return [
-    { ok: model.state === "ready", ...(model.state === "ready"
+    { ok: model.usable, ...(model.usable
       ? { name: `The part that turns speech into text is on ${where()}`, act: "" }
+      : model.loadFailed ? { name: "The speech model couldn’t load", how: "Try loading the downloaded files again.", act: stepButton("model", "Review and retry", true) }
       : { name: "The part that turns speech into text isn’t here yet", how: ["downloading", "loading"].includes(model.state) ? `It is being downloaded: ${model.percent}% so far. Talking works once it is here.` : `It is downloaded once${model.size ? `, ${model.size}` : ""}, and then works without the internet.`, act: stepButton("model", "Open the download", true) }) },
     ...(setupSteps().some(([step]) => step === "access")
-      ? [refused.length
+      ? [onlyMicLeft(S.setup.access)
+        ? { ok: false, name: "Microphone access not requested", how: "Start the microphone test and choose Allow when macOS asks.", act: stepButton("microphone", "Test the microphone", true) }
+        : refused.length
         ? { ok: false, name: `${system} isn’t letting Talkies ${keysRefused ? "hear your key or write for you" : "use the microphone"} yet`, how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
         : { ok: true, name: `${system} lets Talkies listen, and write where your cursor is`, act: "" }]
       : []),
@@ -138,7 +141,7 @@ const QUESTIONS = [
   ["account", "Do I need an account?", ["login", "sign up", "signup", "sign in", "log in", "password", "register", "account", "subscription"],
     () => `<p>No Talkies account is needed. Once the speech model is installed, you can dictate and record meetings offline. History stays on ${where()}.</p><p>Optional services such as Claude Code and Codex use their own sign-in. For local write-ups, choose a local writing model.</p><div class="acts">${settingButton("model", "Speech model")}${settingButton("notes_provider", "Write-ups")}</div>`],
   ["voice-memory", "How do I forget a voice?", ["voiceprint", "biometric", "recognition", "forget speaker", "remember voices", "privacy"],
-    () => `<p>Talkies can label speakers in one meeting without remembering them. With voice memory on, Talkies can learn your voice from saved dictations and keep a voiceprint for a speaker you name to recognise them in later meetings. Voiceprints stay on ${where()}.</p><p>Get permission before saving voices. Turning memory off stops future learning and recognition. To remove a saved speaker profile, open Meetings in ${esc(pageLabel("settings"))} and choose Forget voice next to the person. Names in transcripts stay.</p><div class="acts">${settingButton("remember_voices", "Voice memory")}</div>`],
+    () => `<p>Talkies can label speakers in one meeting without remembering them. Voice memory starts off and is chosen separately from audio retention. With voice memory on, Talkies can learn your voice from saved dictations and keep a voiceprint for a speaker you name to recognise them in later meetings. Voiceprints stay on ${where()}.</p><p>Get permission before saving voices. Turning memory off stops future learning and recognition. To remove a saved speaker profile, open Meetings in ${esc(pageLabel("settings"))} and choose Forget voice next to the person. Names in transcripts stay.</p><div class="acts">${settingButton("remember_voices", "Voice memory")}</div>`],
   ["login", "Does it start by itself when I log in?", ["start at login", "open at login", "launch at startup", "start at startup", "autostart", "automatically start", "login item", "boot", "startup"],
     () => (mac() ? "<p>Yes, once Open at Login is ticked in Talkies’ menu, under its icon in the menu bar. Choose it there to turn it on or off.</p>" : "<p>Yes. The installer sets that up, and Talkies then waits in the background for your key.</p>")],
   ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],

@@ -80,7 +80,33 @@ async function putMany(places) {
   if (error) throw new Error(error.message);
 }
 
-// Keep track of each acknowledged change. A later failure must still refresh what changed,
+// Read only the saved status and published-copy warning, even if the item was removed. A
+// missing response cannot establish whether the service finished writing.
+async function historyState(id) {
+  const state = await getJson(`/api/transcripts/${id}/state`, { within: 8000 });
+  if (typeof state.exists !== "boolean" || (state.exists && typeof state.status !== "string")) throw new Error("History’s saved state is unavailable");
+  return state;
+}
+
+async function checkedStatus(id, status) {
+  try {
+    const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status }, { within: 8000 });
+    if (item?.id !== id || item.status !== status) throw new Error("The status response was incomplete");
+    return { item };
+  } catch (error) {
+    try {
+      const state = await historyState(id);
+      if (state.exists && state.status === status) return {
+        item: { ...knownItem(id), id, status, pages: state.pages },
+        warning: error.body ? error : null,
+      };
+    } catch { /* Leave an uncertain result visible rather than repeat the write. */ }
+    if (!error.body) throw new Error(`${error.message}. Talkies couldn’t confirm the change. Check History before trying again.`);
+    throw error;
+  }
+}
+
+// Keep track of each confirmed change. A later failure must still refresh what changed,
 // offer its Undo and say which published pages continue to show the discarded words.
 async function changeMany(places) {
   const pages = new Set();
@@ -88,10 +114,11 @@ async function changeMany(places) {
   let error = null;
   try {
     for (const [id, status] of places) {
-      const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
+      const { item, warning } = await checkedStatus(id, status);
       changed.add(id);
       replaceEverywhere(item);
       if (item.pages) pages.add(item.pages.said);
+      if (warning) { error = warning; break; }
     }
   } catch (problem) {
     error = problem;
@@ -106,7 +133,7 @@ async function changeMany(places) {
 }
 
 // Those as they were, for the way back. If a later write failed, the step contains just the
-// acknowledged changes, so Undo never changes an item the bulk action did not reach.
+// confirmed changes, so Undo never changes an item the bulk action did not reach.
 async function statusOfMany(items, status) {
   if (!items.length) return;
   const was = new Map(items.map((item) => [item.id, item.status]));
@@ -175,32 +202,62 @@ async function wipe() {
   S.wiping.busy = true;
   updateHistory();
   let gone = 0;
-  let trouble = "";
+  let removed = 0; // absent from History, but the lost reply cannot prove file cleanup
+  const troubles = new Set();
+  const finished = new Set();
   const pages = new Set(); // published, which still show some of them
   for (const id of ids) {
+    let deleting = false;
     try {
       // Only what is discarded is deleted, by the service's own rule.
-      if (S.hist.items.some((item) => item.id === id && !isGone(item))) await sendJson(`/api/transcripts/${id}/status`, "POST", { status: "cancelled" });
-      const { left, message, pages: on } = await sendJson(`/api/transcripts/${id}/delete`, "POST", {});
+      if (S.hist.items.some((item) => item.id === id && !isGone(item))) {
+        const { warning } = await checkedStatus(id, "cancelled");
+        if (warning) throw warning;
+      }
+      deleting = true;
+      const { left, message, pages: on } = await sendJson(`/api/transcripts/${id}/delete`, "POST", {}, { within: 8000 });
       gone += 1;
+      finished.add(id);
       S.drafts.delete(id);
-      if (left?.length) trouble = message;
+      if (left?.length) troubles.add(message);
       if (on) pages.add(on.said);
     } catch (error) {
-      trouble = error.message;
+      if (!deleting) {
+        troubles.add(error.message);
+        if (!error.body) break;
+        continue;
+      }
+      try {
+        const state = await historyState(id);
+        if (state.pages) pages.add(state.pages.said);
+        if (!state.exists) {
+          removed += 1;
+          finished.add(id);
+          S.drafts.delete(id);
+          if (error.body) troubles.add(error.message);
+          continue;
+        }
+      } catch { /* An unavailable read does not imply the item was deleted. */ }
+      if (!error.body) {
+        troubles.add(`${error.message}. Talkies couldn’t confirm whether the item was deleted. Check History before trying again. The remaining items were left alone.`);
+        break;
+      }
+      troubles.add(error.message);
     }
   }
-  if (gone) cannot("They were deleted permanently, which can’t be undone");
+  if (gone || removed) cannot(removed ? "They were removed from History, which can’t be undone" : "They were deleted permanently, which can’t be undone");
   Object.assign(S, { wiping: null, meetings: null, recent: null });
   staleLists();
-  S.multi.clear();
+  for (const id of finished) S.multi.delete(id);
   S.insights.clear();
   loadStats();
   await loadHistory({ reset: true });
   updateHistory();
   focusRow();
-  const said = [gone ? `Deleted ${fmt(gone)} permanently${pages.size || trouble ? "." : ""}` : "", ...pages, trouble].filter(Boolean).join(" ");
-  showToast(said, trouble ? "error" : "ok");
+  const trouble = [...troubles].filter(Boolean).join(" ");
+  const cleanup = removed ? "Talkies couldn’t confirm cleanup of the recording, notes or chat files because a delete response was lost. Check retained files and published copies." : "";
+  const said = [gone ? `Deleted ${fmt(gone)} permanently${pages.size || trouble || removed ? "." : ""}` : "", removed ? `Removed ${fmt(removed)} from History.` : "", ...pages, cleanup, trouble].filter(Boolean).join(" ");
+  showToast(said, trouble || removed ? "error" : "ok");
 }
 
 const DISCARDS = {

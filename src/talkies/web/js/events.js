@@ -152,8 +152,14 @@ async function onClick(event) {
     case "join-parts":
       await joinParts(Number(target.dataset.id), Number(target.dataset.first));
       break;
+    case "sound-check-start":
+      await startSoundCheck();
+      break;
+    case "sound-check-stop":
+      stopSoundCheck();
+      break;
     case "mtg-start":
-      await meetingCommand("start", {});
+      await openRecordConsent();
       break;
     case "lp-copy":
       await copyLive(target.dataset.minutes ? { minutes: Number(target.dataset.minutes) } : {});
@@ -546,6 +552,16 @@ async function onClick(event) {
       break;
     case "mode-terminals":
       await useExactInTerminals();
+      break;
+    case "forget-own":
+    case "forget-own-no":
+      S.forgettingOwn = action === "forget-own";
+      updatePage();
+      nodes.page.querySelector(`[data-action="forget-own-${S.forgettingOwn ? "no" : "yes"}"]`)?.focus();
+      break;
+    case "forget-own-yes":
+      S.forgettingOwn = false;
+      await forgetOwnVoice();
       break;
     case "forget-person":
     case "forget-person-no":

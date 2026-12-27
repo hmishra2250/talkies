@@ -203,6 +203,7 @@ function moreMenu(item) {
       wantsNames(item, { all: true }) ? entry("mt-names", "Name the speakers…") : "",
       timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
+      canRedact(item) ? entry("redact-open", "Remove sensitive words…") : "",
       item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
       canRead(item) && about.summary ? entry("read-out", "Read the notes aloud") : "",
       item.audio_path && item.status !== "failed" ? entry("compare-open", "Compare speech models…") : "",
@@ -252,7 +253,7 @@ function meetingFacts(item) {
 function meetingSaid(item) {
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
   const send = S.send?.id === item.id ? sendPanel(item) : "";
-  return `${discarded}${fileNote(item)}${callParts(item)}${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${send}`;
+  return `${discarded}${redactionNotice(item)}${fileNote(item)}${callParts(item)}${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${send}`;
 }
 
 /* ---------- Notes ---------- */
@@ -534,7 +535,9 @@ function closeFind() {
 
 // True when the action was one of this page's.
 async function meetingAction(action, target, event) {
-  if (action.startsWith("line-")) lineAction(action);
+  if (action === "redact-open") openRedact(shownItem());
+  else if (action === "redact-retry-chat") await retryRedactedChat(shownItem(), target);
+  else if (action.startsWith("line-")) lineAction(action);
   else if (action === "replace-keep") keepNotes();
   else if (action === "mine-anyway") await saveMine(shownItem().id, { anyway: true });
   else if (action === "edit" || action === "compare-open") {

@@ -101,6 +101,10 @@ class Replaced:
         if before is None or after is None or before["text"] == after["text"]:
             return ""
         was, now = _about(before), _about(after)
+        # A delayed correction response must not create a new Undo entry for
+        # content removed while that response was being assembled.
+        if was.get("redacted") != now.get("redacted"):
+            return ""
         changed = [
             key
             for key in {*was, *now} - BESIDE

@@ -33,9 +33,13 @@ window and carry on later: it opens where you left off. **Go through setup again
 under General, opens it.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
-- **Speech model.** You can continue setup during the download. If an installed model can
-  handle your language, Speech shows which one is running while the preferred model is
-  missing. Download it there or retry a failed download.
+- **Speech model.** Choose your language before downloading. For Hindi or Hinglish, choose
+  **Hindi**. Leave the model on **Automatic** or choose one of the models that can handle
+  your language. Check the model name and size, then choose **Download** or **Download and
+  use**. You can set up permissions and your microphone while it downloads. Wait for the
+  model to be ready before **Try it**. If an installed model already works, the upgrade
+  is optional. If the files arrived but the model failed to load, **Try again** uses the
+  files on this computer.
 - **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
   is ticked within a few seconds of being allowed, and Talkies starts hearing the talk key without
   a restart where the system lets it. Where macOS only tells an app when it starts, Talkies starts
@@ -44,7 +48,19 @@ under General, opens it.
 - **Microphone.** Choose one, and a line moves as you talk. The microphone is open only while this
   step is on screen, three minutes at most, and the sound is measured and dropped: nothing is
   recorded or saved.
-- **Talk key.** Press it and its keycap lights up; nothing is recorded while this step is open.
+- **Talk key.** Press it to light up the keycap. Choose **Hear voice prompts** to preview
+  the two English phrases without recording or changing a setting. All three feedback
+  options start off.
+  - **Start and stop tones** gives you a rising tone when the mic is ready and a falling
+    tone when capture ends. Try these during **Try it**.
+  - **Spoken recording prompts** says “Starting recording” before opening the mic for a
+    voice note or a dictation started hands-free. Wait for the recording indicator or the
+    rising tone before speaking. “Recording stopped” replaces the falling tone. Check the
+    result to see whether your words were pasted or saved. Held dictation and commands use
+    short tones so you can speak right away. Locking an existing dictation hands-free or
+    turning it into a note keeps the original cues.
+  - **Spoken meeting prompts** controls the same phrases separately for meetings. People
+    nearby may hear your speakers.
 - **What to keep.** See [below](#what-talkies-keeps).
 - **Connect your assistants.** Lists which of Claude Code, Claude Desktop, Codex and Cursor are on
   this computer, with what each would then read, and connects one with a press ([more](mcp.md)).
@@ -249,14 +265,14 @@ aren't counted.
 
 ## What Talkies keeps
 
-One choice covers the audio of dictations, voice notes and meetings, and the voices you name. It is
-asked in setup and before your first meeting, and is at the top of **Settings → Privacy → Recordings**:
+Choose how long to keep audio during setup, before your first meeting or under
+**Settings → Privacy → Recordings**. Voice recognition is a separate choice.
 
-| Choice | Audio | Voices you name |
-| --- | --- | --- |
-| **Everything** | Until you delete it | Recognised in later meetings |
-| **All text, and audio for** 1 week to 1 year | Deleted once it is that old | Recognised in later meetings |
-| **Only the text** | Deleted once it's written down | Not remembered |
+| Choice | What happens to new audio |
+| --- | --- |
+| **Everything** | It stays until you delete it. |
+| **All text, and audio for** 1 week to 1 year | Talkies deletes it once it reaches that age. |
+| **Only the text** | Talkies removes it after successful transcription. |
 
 The audio choice leaves your dictation text timer unchanged. With a timer, the first two
 choices read **Keep audio** and **Keep audio for**. **Keeps dictations for** (below the choice)
@@ -268,10 +284,10 @@ another day, in case it is wrong.
 One you take out of its folder, or whose folder you delete, is kept for that long once more. Insights and Your year
 count only what is there.
 
-Each of the three choices only sets ordinary settings (the switches and days under **Recordings**,
-and **Remembers the voices you name**), so you can change any of them by itself; the choice then
-reads **Your own choice**. Until you choose, dictation audio is kept for 14 days, and note and
-meeting audio until you delete it.
+Change the recording switches and days individually for **Your own choice**. Until you
+choose, dictation audio is kept for 14 days, and note and meeting audio until you delete it.
+All three choices leave **Remember voices across meetings** as you set it. If you want only
+text and no new voice profiles, choose **Only the text** and leave voice memory off.
 
 - A choice that would delete audio you already have says how many recordings first, and waits for
   you.
@@ -1500,6 +1516,12 @@ removes the item from History together with its recording, the sidecar beside it
 anything else Talkies keeps with it under the same name. That can't be undone. A file another
 History item also names is kept.
 
+If Talkies loses a reply while discarding, restoring or permanently deleting a selection,
+it checks the affected item in History before going on. It stops if it cannot verify the
+result. You can undo confirmed discards and restores. If an item disappeared but Talkies
+missed the deletion report, it cannot verify which files or chat sessions were removed.
+Check any published pages separately.
+
 **⌘Z** (Ctrl+Z on Linux) in the window takes back what you last did there, and **⇧⌘Z** does it
 again, up to 20 steps: a recording discarded, a text corrected or rewritten, a title, a folder, a
 to-do ticked, a word or snippet deleted, a mode, a template, a setting. A short message says what
@@ -1823,6 +1845,27 @@ automatically. Before recording, tell people why, who will have access and how l
 to keep the recording. Get the permissions you need. Check the audio source as well, since
 system audio can include other apps. See [meetings.md](meetings.md) for the design and measurements.
 
+- **Check sound.** On Meetings, use **Check sound** before starting. Speak into your mic,
+  then listen through headphones while the other person speaks or a test sound plays.
+  Check that **Microphone** and **Call audio** each respond. A system output can pick up
+  other apps. A moving meter alone cannot identify the speaker. The check runs locally for
+  up to 20 seconds without saving or transcribing audio. Stop it sooner with **Stop checking**.
+  Recheck after changing devices or granting access. On a Mac, the first check may ask for both
+  Microphone and System Audio Recording. A quiet meter can also mean the app or device is muted.
+- **Spoken meeting prompts.** Turn these on in **Settings › Meetings** or during the **Talk key**
+  step of setup. Talkies plays “Starting recording” just before opening the inputs and
+  “Recording stopped” after closing them. The two short English clips play on this computer,
+  including for automatic meetings. Allow a moment for the first prompt and wait for the
+  recording indicator. People may hear your speakers. These prompts do not get anyone’s
+  permission, tell you if both inputs work or confirm that the transcript was saved.
+- **Before recording.** When starting from the Talkies window, review the audio source,
+  retention and voice memory. Adapt the participant notice to say who will see the notes
+  and how you will use them. **Copy participant notice** copies it to your clipboard.
+  Share it with everyone yourself and wait for permission before confirming. Cancel to
+  leave recording off. Your confirmation starts the recording. Talkies does not collect replies
+  from attendees. The tray, quick recording prompt, command line and automatic rules can
+  start recording directly. Choosing automatic recording in Settings asks for confirmation when
+  you set the rule. Use the offer setting to decide on each call.
 - **Recording.** Choose **Record a Meeting** in the menu bar or on the Meetings page, or run
   `talkies meeting`. Your microphone is the left channel and the other side the right, so the
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
@@ -1917,13 +1960,35 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   `talkies speakers --name them-2=Priya`): every line, the note and the assistant's copy use it,
   and giving two speakers the same name makes them one person. **Name the speakers** in its
   **More** menu changes a name later; **Tell the voices apart again** keeps the names.
-- **Recognised in later meetings.** People on the call you name are recognised by voice in later
-  meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
+- **Remove sensitive words.** Open a saved meeting, choose **More → Remove sensitive
+  words…**, enter the exact phrase and select **Preview changes**. Capital letters matter.
+  Check all occurrences in the preview and review the files listed. To correct a typo
+  without removing related material, use **Fix a word**.
+  - **Remove permanently** replaces every exact match with `[removed]`. There is no Undo.
+    This removes the **whole linked recording and Markdown file**, including your edits to
+    the file, even if you remove only one word. It also clears timing, speaker labels and
+    samples from this meeting, the title, summaries, typed notes, linked to-dos and local
+    meeting chat. The remaining transcript can be searched and written up again.
+  - Check the result for shared files, deletion errors, assistant sessions and published
+    pages that remain. Reopen the meeting to review files flagged during cleanup.
+    **Try removing the old chat again** leaves any new chat intact. A reading page can contain
+    several meetings. Refresh it without
+    this one or remove the page yourself. Check exported files, the originals of imported
+    recordings, backups and copies already shared with other apps or providers separately.
+    Distinct spellings and paraphrases in the remaining text need a separate review.
+- **Remember voices across meetings** is off for new installations. Talkies keeps an existing
+  saved setting on upgrade. After getting permission, enable it in setup or under
+  **Settings → Meetings**. With it on, Talkies can recognise people you name on the call
+  in later meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
   ("It's Priya"). This covers voices on the call; people in the room can be named but are not
   recognised in later meetings. Voiceprints stay on this computer. Get permission before
   remembering voices. **Settings → Meetings → Forget voice** removes a named person's
   reusable profile (`talkies speakers --people`, `--forget Priya`). It leaves existing meeting
   files, speaker data and names in place.
+- **Forget my voice** in Meetings settings removes your own saved profile, including samples
+  from discarded dictations. It turns off voice memory for everyone so Talkies does not
+  immediately relearn your voice from saved dictations. Other people's profiles remain.
+  Turning memory on again can teach Talkies your voice again from those recordings.
 - **With voice memory off** (`behavior.remember_voices = false`), Talkies stops learning and
   matching saved profiles, including your own. It can still separate speakers within a meeting.
   New speaker labels are saved without voiceprints. When you run separation again, Talkies
@@ -2398,13 +2463,14 @@ the app's signature or its permissions. Without the developer tools, or with
 
 ### Permissions
 
-macOS asks for three permissions, each naming **Talkies**, and a fourth if you use your calendar:
+The permissions macOS asks for depend on the features you use.
 
 | Permission | Why | When it is asked |
 | --- | --- | --- |
 | **Input Monitoring** | hearing the talk key anywhere | when Talkies starts |
 | **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
-| **Microphone** | recording | when you press **Allow the microphone** in setup, or on your first recording |
+| **Microphone** | recording | when you press **Allow the microphone** in setup, check sound or first record |
+| **System Audio Recording** | capturing what the Mac plays in meetings | the first time a sound check or meeting uses the built-in call input |
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |
 
 [Setup](#setting-up) and the menu bar menu list the permissions with a check mark; choose a missing
@@ -2414,10 +2480,9 @@ Talkies then starts again by itself, once it isn't recording or transcribing. Th
 seconds, and its window says so meanwhile. If the key still does nothing, press **Restart Talkies**
 in setup, or run `talkies restart`. A switch that is on while Talkies says the permission is missing
 belongs to the version before an update: turn it off and on again. `talkies doctor` reports what the
-running app has. **System Audio Recording** is asked for the first time a meeting records what your
-speakers play; Talkies checks for it when a meeting starts and says so if it is missing. Without
-**Microphone** a recording doesn't start, and Talkies names the setting to turn on. **Screen
-Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
+running app has. Talkies checks **System Audio Recording** when a meeting starts and says so if it
+is missing. Without **Microphone** a recording doesn't start, and Talkies names the setting to turn
+on. **Screen Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
 [Screen context](#screen-context)).
 
 From macOS 27.3 the Accessibility permission for apps such as Talkies is under **System & App
@@ -2497,12 +2562,17 @@ window that floats over the call, where macOS allows it over a full-screen Zoom;
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
 permission status, **Check for Updates…**, **Open at Login**, and **Quit Talkies**, which also stops the background
-service and closes the window. `talkies dashboard` opens the same window from a terminal.
+service started by the app and closes the window. `talkies dashboard` opens the same window from a terminal.
+
+In the Talkies window, **⌘Q** or **Talkies → Quit Talkies** uses the same quit flow as the menu bar.
+**⌘W** or the red close button closes just the window. Talkies stays in the menu bar, the talk
+key keeps working, and any recording continues.
 
 **Quit Talkies** asks first when it would cut something short, such as a recording, words still
-being transcribed or a meeting's notes being written, and says what. The sound of a recording is
-kept either way: after the next start, **Try again** in History transcribes it. A window that holds
-changes you haven't saved doesn't close, and then Talkies stays open too and shows it to you, with
+being transcribed or a meeting's notes being written, and says what. Choose **Cancel** to keep
+working. The sound of a recording is kept either way: after the next start, **Try again** in
+History transcribes it. A window that holds changes you haven't saved doesn't close, and then
+Talkies stays open too and shows it to you, with
 **Quit Anyway** if you don't need them. The
 same goes for the Linux top bar, which asks with GTK (`gir1.2-gtk-4.0` or `gir1.2-gtk-3.0`); without
 it, Talkies quits without asking.
@@ -2582,6 +2652,8 @@ Two things need you once:
   the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
   with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a
   message saying so, until you choose **Ask now** in [setup](#setting-up) or run `talkies restart`.
+  If only the keyboard was shared and no clipboard fallback is available, choose **Ask again**
+  to request a new session with Clipboard Access.
 - **The talk key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
 
@@ -2709,7 +2781,9 @@ Useful defaults:
 | `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
-| `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
+| `behavior.sound_cues` | `false` | Short tones when the microphone is ready and when capture ends for dictation, commands and voice notes. A spoken stop replaces the falling tone |
+| `behavior.spoken_cues` | `false` | Spoken start and stop for voice notes and dictation started hands-free. Held dictation and commands use short tones |
+| `behavior.meeting_prompts` | `false` | Spoken start and stop for meetings, including automatic recordings |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
@@ -2723,7 +2797,7 @@ Useful defaults:
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |
 | `behavior.live_speakers` | `false` | With `separate_speakers` and Nemotron, labels the call's speakers during the meeting too |
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
-| `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
+| `behavior.remember_voices` | `false` | Learns your voice from kept dictations and recognises people named on earlier calls. Independent of audio retention. |
 | `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
 | `behavior.search_by_meaning_older` | `false` | Reads meetings from before the last 90 days for that too. Otherwise they are found by their words alone |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |

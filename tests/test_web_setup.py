@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's scr
 SETUP = """
 let setup = { ok: true, state: "", steps: [], platform: "macos",
   access: [{ key: "input_monitoring", state: "needed" }, { key: "accessibility", state: "needed" },
-           { key: "microphone", state: "granted" }],
+           { key: "microphone", state: "allowed" }],
   talk_key: { on: true, works: false, needs_restart: false } };
 let live = { ok: true, key_down: false, key_presses: 0, recording: "", busy: false, latest: 0 };
 let service = { state: "idle", model_ready: true, model: "parakeet-tdt-0.6b-v3" };
@@ -79,7 +79,7 @@ return { fresh, again, inUse };
 """,
     )
     assert result["fresh"] == {"setup": True, "step": "access", "marked": "started"}
-    assert result["again"] == {"setup": True, "done": ["model", "microphone", "key"]}
+    assert result["again"] == {"setup": True, "done": ["model", "microphone"]}
     assert result["inUse"]["setup"] is False and "and talk" in result["inUse"]["home"]
     assert result["inUse"]["marked"] == ""
 
@@ -537,11 +537,126 @@ return { before, after: asked().some((b) => b.meter) };
     assert result["after"] is True
 
 
+def test_an_unasked_microphone_is_pending_and_continue_opens_its_test(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.access[2].state = "unasked";
+await open();
+const permissions = { done: stepDone("access"), status: part("status-access"), on: part("step-on"),
+  said: region("setup-say").textContent, requests: asked().length };
+await click({ action: "setup-next" });
+await H.advance(300);
+return { permissions, step: S.step, state: part("step-state"),
+  requests: asked().filter((body) => body.meter).length };
+""",
+    )
+    assert "Continue to microphone" in result["permissions"]["on"]
+    assert result["permissions"]["done"] is False
+    assert "Microphone access not requested" in result["permissions"]["status"]
+    assert result["permissions"]["said"] == "Microphone access not requested"
+    assert result["permissions"]["requests"] == 0
+    assert result["step"] == "microphone"
+    assert "Allow the microphone" in result["state"]
+    assert "Choose Allow when macOS asks" in result["state"]
+    assert result["requests"] == 0
+
+
+@pytest.mark.parametrize("state", ["needed", "limited", "unasked"])
+def test_lost_microphone_permission_clears_saved_readiness(tmp_path: Path, state: str) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"const revoked = {json.dumps(state)};"
+        + """
+setup.access.forEach((item) => { item.state = "allowed"; });
+setup.talk_key.works = true;
+setup.steps = ["microphone", "key"];
+await open();
+await step("microphone");
+await H.advance(300);
+const before = stepDone("microphone");
+setup.access[2].state = revoked;
+await loadSetup();
+S.micAsked = false;
+updateSetup();
+return { before, done: stepDone("microphone"), state: part("step-state"),
+  said: region("setup-say").textContent, wants: setupWants() };
+""",
+    )
+    assert result["before"] is True
+    assert result["done"] is False
+    assert "Talkies hears you" not in result["state"]
+    assert "Talkies hears you" not in result["said"]
+    assert result["wants"] is None
+    assert ("Allow the microphone" if state == "unasked" else "Open Settings") in result["state"]
+
+
+@pytest.mark.parametrize("failure", ["disabled", "deaf", "restart", "permission"])
+def test_a_previous_key_test_does_not_hide_lost_keyboard_access(
+    tmp_path: Path, failure: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"const failure = {json.dumps(failure)};"
+        + """
+setup.access.forEach((item) => { item.state = "allowed"; });
+setup.talk_key.works = true;
+setup.steps = ["key"];
+await open();
+await step("key");
+S.keySeen = true;
+updateSetup();
+const before = { done: stepDone("key"), state: part("step-state") };
+if (failure === "disabled") setup.talk_key.on = false;
+if (failure === "deaf") setup.talk_key.works = false;
+if (failure === "restart") setup.talk_key.needs_restart = true;
+if (failure === "permission") setup.access[0].state = "needed";
+await loadSetup();
+updateSetup();
+return { before, done: stepDone("key"), state: part("step-state"),
+  said: region("setup-say").textContent };
+""",
+    )
+    assert result["before"]["done"] is True
+    assert "Talkies hears" in result["before"]["state"]
+    assert result["done"] is False
+    assert "Talkies hears" not in result["state"]
+    assert result["said"] == "Talkies can’t hear your key yet"
+
+
+def test_wayland_partial_paste_permission_offers_an_explicit_second_request(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.platform = "wayland";
+setup.access = [{ key: "keyboards", state: "allowed" },
+  { key: "paste", state: "limited", detail: "Allow <Clipboard Access> when asked." }];
+await open();
+await step("access");
+const before = { done: stepDone("access"), main: part("step-main") };
+await click({ action: "setup-paste" });
+return { before, requests: H.sent("/api/setup/paste").length };
+""",
+        search="?skin=gnome",
+    )
+    assert result["before"]["done"] is False
+    assert "Allow &lt;Clipboard Access&gt; when asked." in result["before"]["main"]
+    assert ">Ask again<" in result["before"]["main"]
+    assert result["requests"] == 1
+
+
 def test_the_talk_key_lights_its_keycap_and_ticks_the_step(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         SETUP
         + """
+setup.access.forEach((item) => { item.state = "allowed"; });
+setup.talk_key.works = true;
 live.key_presses = 4; // pressed before, in other apps
 await open();
 await step("key");
@@ -1788,3 +1903,173 @@ return part("home-top");
     )
     assert "Dictate from the menu bar" in run_page(tmp_path, scenario)
     assert '<kbd class="cap">Super</kbd>' in run_page(tmp_path, scenario, search="?skin=gnome")
+
+
+@pytest.mark.parametrize("skin", ["mac", "gnome"])
+def test_start_stop_feedback_is_optional_and_saved_before_rehearsal(tmp_path, skin):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f'root.dataset.skin = "{skin}";'
+        + """
+const switches = { sound_cues: false, spoken_cues: false, meeting_prompts: true };
+H.routes["/api/settings"] = () => ({ ok: true, settings: { switches: { ...switches } } });
+H.routes["/api/options"] = ({ body }) => {
+  switches[body.key] = body.value;
+  return { ok: true, settings: { switches: { ...switches } } };
+};
+await open();
+await step("key");
+const before = part("step-main");
+const changes = () => H.sent("/api/options").map((r) => r.body);
+const initial = changes();
+for (const key of ["sound_cues", "spoken_cues", "meeting_prompts"]) {
+  const button = { dataset: { action: "option", key }, setAttribute() {},
+    getAttribute: () => String(switches[key]) };
+  await onClick({ target: { closest: (sel) => sel === "[data-action]" ? button : null } });
+}
+await step("try");
+await step("key");
+return { initial, before, changes: changes(), after: part("step-main"),
+  meetings: H.sent("/api/meeting/start").length };
+""",
+    )
+    assert result["initial"] == [] and result["meetings"] == 0
+    assert "Others may hear your speakers" in result["before"]
+    assert 'aria-checked="false" data-action="option" data-key="sound_cues"' in result["before"]
+    assert 'aria-checked="true" data-action="option" data-key="meeting_prompts"' in result["before"]
+    assert result["changes"] == [
+        {"key": "sound_cues", "value": True},
+        {"key": "spoken_cues", "value": True},
+        {"key": "meeting_prompts", "value": False},
+    ]
+    assert 'aria-checked="true" data-action="option" data-key="sound_cues"' in result["after"]
+    assert 'aria-checked="false" data-action="option" data-key="meeting_prompts"' in result["after"]
+
+
+def test_setup_offers_the_chosen_language_before_downloading_any_model(tmp_path):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_size: 2508532829 };
+const speech = { language: "auto", model: "auto",
+  languages: [
+    { value: "auto", label: "Auto", ready: false, needs: "Parakeet v3", size: 2508532829 },
+    { value: "hi", label: "Hindi", ready: false, needs: "Qwen3-ASR", size: 1890000000 },
+  ],
+  models: [
+    { value: "auto", label: "Automatic", speaks: true, downloaded: false },
+    { value: "whisper:small", label: "Whisper small", speaks: true,
+      downloaded: false, size: 486e6 },
+    { value: "whisper:small.en", label: "English only", speaks: false, downloaded: false },
+  ] };
+H.routes["/api/speech"] = () => ({ ok: true, ...speech });
+H.routes["/api/options"] = ({body}) => {
+  speech.language = body.value;
+  speech.model = "qwen3-asr";
+  service.model_needed = speech.model;
+  return { ok: true, settings: {} };
+};
+const downloads = [];
+H.routes["/api/model/download"] = () => {
+  downloads.push(service.model_needed);
+  service.model_download = { state: "downloading", model: speech.model, percent: 23 };
+  return { ok: true, started: true, ...service };
+};
+await open();
+const first = part("step-main");
+chooseSpeech("model", "whisper:small");
+const smaller = part("step-main");
+await click({action:"speech-cancel"});
+const cancelled = part("step-main");
+chooseSpeech("language", "hi");
+const preview = { main: part("step-main"), status: part("status-model"), on: part("step-on"),
+  posts: H.sent("/api/options").length + downloads.length };
+await click({ action: "speech-confirm" });
+return { first, smaller, cancelled, preview, downloads, main: part("step-main"),
+  changes: H.sent("/api/options").map((r) => r.body) };
+""",
+    )
+    assert 'data-input="speech-language"' in result["first"]
+    assert "English only" not in result["first"]
+    assert "486 MB" in result["smaller"] and "Download and use" in result["smaller"]
+    assert "speech-confirm" not in result["cancelled"]
+    preview = result["preview"]
+    assert "Qwen3-ASR" in preview["main"] and "1.9 GB" in preview["main"]
+    assert "2.5 GB" not in preview["main"] + preview["status"]
+    assert "model-download" not in preview["main"] and "Continue" not in preview["on"]
+    assert not preview["posts"]
+    assert result["changes"] == [{"key": "language", "value": "hi"}]
+    assert result["downloads"] == ["qwen3-asr"]
+    assert 'aria-valuenow="23"' in result["main"]
+
+
+def test_setup_shows_load_error_and_uses_only_a_working_fallback(tmp_path):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+const preferred = "parakeet-tdt-0.6b-v3";
+service = { state: "idle", model_ready: false, model_needed: preferred, model_size: 2508532829,
+  model_download: { state: "failed", model: preferred, load_failed: true, error: "Bad <model>" } };
+await open();
+const failed = { main: part("step-main"), status: S.status, done: stepDone("model") };
+await step("try");
+const blocked = part("step-state");
+service = { ...service, model_ready: true, model: "parakeet-tdt-0.6b-v2",
+  model_upgrade: preferred };
+await loadHealth();
+await step("model");
+const fallback = { main: part("step-main"), done: stepDone("model") };
+service.model_download = { state: "loading", model: preferred };
+await loadHealth();
+const loading = { main: part("step-main"), done: stepDone("model") };
+service.model_download = { state: "failed", model: "small", error: "Older failure" };
+await loadHealth();
+const unrelated = part("step-main");
+service.model_download_for = "meetings";
+service.model_download = { state: "downloading", model: "small", percent: 90 };
+await loadHealth();
+return { failed, blocked, fallback, loading, unrelated, meetings: part("step-main") };
+""",
+    )
+    failed = result["failed"]
+    assert not failed["done"] and "Bad &lt;model&gt;" in failed["main"]
+    assert "Try again" in failed["main"] and "couldn’t load" in failed["main"]
+    assert "Download the speech model" not in failed["status"]["detail"]
+    assert "Review and retry" in result["blocked"]
+    assert result["fallback"]["done"] and "Parakeet v2 is ready" in result["fallback"]["main"]
+    assert "Try again" in result["fallback"]["main"]
+    assert (
+        result["loading"]["done"] and "keep dictating with Parakeet v2" in result["loading"]["main"]
+    )
+    assert "Older failure" not in result["unrelated"]
+    assert "Optional upgrade" in result["unrelated"] and "2.5 GB" in result["unrelated"]
+    assert "meeting model is downloading" in result["meetings"]
+    assert "model-download" not in result["meetings"]
+
+
+def test_preview_plays_once_on_request_and_does_not_change_preferences(tmp_path):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+H.routes["/api/settings"] = () => ({ok:true, settings:{switches:{spoken_cues:false}}});
+let busy;
+H.routes["/api/setup/prompts"] = () => {
+  busy = part("step-main");
+  return {ok: true};
+};
+await open();
+await step("key");
+const before = H.sent("/api/setup/prompts").length;
+await click({action:"setup-prompts"});
+return { before, busy, after: part("step-main"), count: H.sent("/api/setup/prompts").length,
+  saves: H.sent("/api/options").length, recordings: H.sent("/api/meeting/start").length };
+""",
+    )
+    assert result["before"] == result["saves"] == result["recordings"] == 0
+    assert result["count"] == 1 and "disabled>Playing…" in result["busy"]
+    assert "Hear voice prompts" in result["after"] and "No recording" in result["after"]

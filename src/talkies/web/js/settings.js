@@ -103,7 +103,7 @@ const PANE_GROUPS = {
   ],
   privacy: (c) => [
     ["", privacyRows(c.switches), privacyNote(c.settings)],
-    ["Recordings", keptRows(c), `${keepNote(c.settings.retention)} Discarding moves an item to Discarded. Delete it there to remove it for good.`],
+    ["Recordings", keptRows(c), `${keepNote(c.settings.retention)} Discarding moves an item to Discarded. Delete it there to remove it for good. Voice memory is a separate choice. ${settingButton("remember_voices", "Voice memory")}`],
     c.service.permissions ? ["Permissions", permissionRows(c.service.permissions)] : null,
     ["In History now", historyRows()],
   ],

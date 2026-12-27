@@ -64,17 +64,21 @@ function setupSteps() {
 
 function stepDone(key) {
   const service = S.service || {};
-  if (key === "model") return modelState(service).state === "ready";
+  if (key === "model") return modelState(service).usable;
   if (key === "access") return !S.setup?.talk_key?.needs_restart && !(S.setup?.access || []).some(lacking);
   if (key === "assistants") return assistantsHere().some(isConnected);
+  if (key === "microphone" && (S.setup?.access || []).some((item) => item.key === "microphone" && lacking(item))) return false;
+  if (key === "key" && (keyIsDeaf() || S.setup?.talk_key?.needs_restart)) return false;
   return Boolean(S.setup?.steps.includes(key));
 }
 
 // Left undone, these leave nothing of Talkies' own unready.
 const OPTIONAL = new Set(["assistants", "pace"]);
 
-// Not allowed, or allowed for some apps only (macOS 27.3's Choose Apps).
-const lacking = (item) => ["needed", "limited"].includes(item.state);
+// Permission still needs a decision, or is allowed for some apps only.
+const lacking = (item) => item.state !== "allowed";
+const onlyMicLeft = (access = []) => access.some((item) => item.key === "microphone" && item.state === "unasked")
+  && !access.some((item) => item.key !== "microphone" && lacking(item));
 
 function nextStep(after = "") {
   // The last is only for who opens it; the assistants are passed by when none is known to be here.
@@ -89,19 +93,24 @@ function stepStatus(key) {
   if (key === "model") {
     const model = modelState(service);
     if (model.state === "checking") return ["Waiting for Talkies"];
+    if (S.step === "model" && pendingSetupModel() && !fetchingModel()) return ["Waiting for confirmation"];
     if (model.state === "ready") return [`Ready on ${where()}`];
     if (model.state === "downloading") return [`Downloading, ${model.percent}%`];
     if (model.state === "loading") return ["Getting it ready"];
-    if (model.state === "failed") return ["The download stopped", "err"];
+    if (model.state === "failed") return [model.loadFailed ? "Couldn’t load the model" : "The download stopped", "err"];
     return [model.size ? `${model.size} to download` : "To download"];
   }
   if (key === "access") {
     const access = S.setup?.access || [];
     const left = access.filter(lacking).length;
+    if (onlyMicLeft(access)) return ["Microphone access not requested"];
     if (!left) return [S.setup.starting_again ? "Starting again" : S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : "Allowed"];
     return [`${left} of ${access.length} still needed`];
   }
   if (key === "microphone") {
+    const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
+    if (microphone?.state === "unasked") return ["Allow and test it"];
+    if (microphone && lacking(microphone)) return ["Microphone access needed", "err"];
     const speech = S.speech;
     if (!speech) return ["Choose and test it"];
     if (speech.microphone === "auto" && speech.automatic) return [speech.automatic.label];
@@ -200,7 +209,7 @@ function updateSetup() {
 
 // What going on without this step means.
 const WITHOUT = {
-  model: "Until it’s here, nothing can be written down.",
+  model: "You can set up your microphone and talk key first.",
   microphone: "You can go on without this test.",
   key: "You can go on without this test.",
   keep: "Until you choose, it stays as it says here.",
@@ -219,6 +228,11 @@ function without() {
 }
 
 function stepOn() {
+  // Confirm or cancel this choice before continuing with a different installed model.
+  if (S.step === "model" && pendingSetupModel() && !fetchingModel()) return "";
+  if (S.step === "access" && onlyMicLeft(S.setup.access) && !S.setup.talk_key?.needs_restart) {
+    return '<button type="button" class="btn pri" data-action="setup-next" data-focus="on">Continue to microphone</button>';
+  }
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "assistants" && noAssistants()) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
@@ -244,16 +258,31 @@ const STEP_VIEWS = {
 
 /* ---------- speech model ---------- */
 
+function pendingSetupModel() {
+  const change = S.speechPending;
+  if (!change || !S.speech || change.key === "meeting_model") return null;
+  const choices = change.key === "language" ? S.speech.languages : S.speech.models;
+  const choice = choices?.find((item) => item.value === change.value);
+  return choice && speechNeeds(S.speech, change) ? { ...change, choice } : null;
+}
+
 function modelState(service) {
   const download = service.model_download_for === "meetings" ? {} : service.model_download || {};
   const fetching = ["downloading", "loading"].includes(download.state);
   const percent = Math.max(0, Math.min(100, Number(download.percent) || 0));
   const known = Object.keys(service).length > 0;
-  const ready = known && service.model_ready !== false && !fetching;
+  // An optional upgrade can fail while dictation still works with the installed model.
+  const target = service.model_upgrade || service.model_needed;
+  const failed = download.state === "failed" && (!download.model || !target || download.model === target);
+  const usable = known && service.model_ready !== false && ((!failed && !fetching) || Boolean(service.model_upgrade));
   return {
-    state: !known ? "checking" : ready ? "ready" : fetching || download.state === "failed" ? download.state : "missing",
-    name: modelName(ready ? service.model || service.model_needed : download.model || service.model_needed) || "The speech model",
-    size: sizeLabel(download.total || service.model_size),
+    state: !known ? "checking" : fetching ? download.state : usable ? "ready" : failed ? "failed" : "missing",
+    usable,
+    failed,
+    loadFailed: failed && download.load_failed,
+    target: modelName((fetching && download.model) || target || download.model) || "The speech model",
+    name: modelName(usable ? service.model || target : target || download.model) || "The speech model",
+    size: sizeLabel((fetching && download.total) || service.model_size || (failed && download.total)),
     percent,
     done: Number(download.done) || 0,
     total: Number(download.total) || 0,
@@ -267,7 +296,7 @@ const fetchingModel = () => ["downloading", "loading"].includes(S.service?.model
 // and only once there is enough to go on.
 function downloadLeft(model) {
   const now = Date.now();
-  if (!S.fetched || S.fetched.done > model.done) S.fetched = { at: now, done: model.done };
+  if (!S.fetched || S.fetched.model !== model.target || S.fetched.done > model.done) S.fetched = { at: now, done: model.done, model: model.target };
   const seconds = (now - S.fetched.at) / 1000;
   const bytes = model.done - S.fetched.done;
   if (seconds < 6 || bytes < 1e6 || !model.total) return "";
@@ -276,36 +305,72 @@ function downloadLeft(model) {
   return `about ${left > 90 ? `${Math.round(left / 60)} hours` : `${Math.round(left)} ${plural(Math.round(left), "minute")}`} left`;
 }
 
+// The same choices as in the speech settings. Until a download is confirmed the old
+// language still applies, so its models aren't offered for the new language.
+function setupModelChoices(pending) {
+  const { languages = [], models = [], language, model } = S.speech || {};
+  if (S.speechError) return '<div class="aside-row"><p>Couldn’t check your language and model choices.</p><button type="button" class="btn" data-action="speech-retry">Try again</button></div>';
+  const pick = (key, label, choices, saved) => {
+    if (!choices.length) return "";
+    const current = pending?.key === key ? pending.value : saved;
+    const options = choices.map((choice) => {
+      const extra = key === "model" && choice.value !== "auto" ? (choice.downloaded ? "installed" : sizeLabel(choice.size)) : "";
+      return `<option value="${esc(choice.value)}"${current === choice.value ? " selected" : ""}>${esc(choice.label)}${extra ? ` · ${esc(extra)}` : ""}</option>`;
+    });
+    return `<label><b>${label}</b><select class="pop" data-input="speech-${key}" data-focus="setup-${key}"${S.modelAsked ? " disabled" : ""}>${options.join("")}</select></label>`;
+  };
+  const select = pick("language", "Language", languages, language)
+    + (pending?.key === "language" ? "" : pick("model", "Speech model", models.filter((m) => m.speaks), model));
+  return select ? `<div class="model-pick">${select}</div>` : "";
+}
+
 function viewModel() {
-  const model = modelState(S.service || {});
-  const languages = /parakeet/i.test(model.name)
-    ? ` It knows English and 24 other European languages. For Hindi, also mixed with English, choose Hindi under Language in ${pageLabel("settings")} after setup.`
-    : "";
-  const why = `<p class="p">This is the part that turns speech into text. It’s downloaded once, then it runs on ${where()} without the internet.${languages}</p>`;
+  const service = S.service || {};
+  const model = modelState(service);
+  const busy = ["downloading", "loading"].includes(model.state);
+  const meeting = service.model_download_for === "meetings" && fetchingModel();
+  const pending = pendingSetupModel();
+  const choice = pending?.choice;
+  const name = choice?.needs || choice?.label || model.target;
+  const size = choice ? sizeLabel(choice.size) : model.size;
+  const title = busy ? "Preparing your speech model" : model.usable && !pending ? "Your speech model" : STEP_TITLES.model;
+  paint("step-title", title);
+  const why = model.usable && !pending
+    ? `<p class="p">Talkies can turn speech into text offline on ${where()}. You can change your language or model here.</p>`
+    : `<p class="p">${S.speech?.languages?.length ? "Choose the language you’ll speak. " : ""}After a one-time download, Talkies turns speech into text on ${where()}, even offline.</p>`;
   let html = "";
-  if (model.state === "checking") {
-    html = '<p class="state">Checking the speech model. Waiting for Talkies to answer.</p>';
-    say("Checking the speech model");
-  } else if (model.state === "ready") {
-    html = `${why}<p class="state ok">${svg("check")}Downloaded. Talkies can write down what you say.</p><p class="p dim">The model is called ${esc(model.name)}.</p>`;
-    say("The speech model is ready");
-  } else if (model.state === "downloading" || model.state === "loading") {
+  if (model.state === "checking" || (S.setupSavingSpeech && !busy)) {
+    html = `<p class="state">${S.setupSavingSpeech ? "Applying your choice…" : "Checking the speech model. Waiting for Talkies to answer."}</p>`;
+    say(S.setupSavingSpeech ? "Applying your choice" : "Checking the speech model");
+  } else if (busy) {
     const whole = model.state === "loading";
     const percent = whole ? 100 : model.percent;
     const left = whole ? "" : downloadLeft(model);
     const detail = whole ? "Downloaded. Getting it ready." : `${sizeLabel(model.done) || "Starting"}${model.total ? ` of ${sizeLabel(model.total)}` : ""}${left ? `, ${left}` : ""}`;
-    html = `${why}<div class="fetch"><span class="fetch-n">${percent}%</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span><span class="s">${esc(detail)}</span></div>
-      <p class="p dim">The other steps don’t need it. Carry on, and it keeps downloading.</p>`;
+    html = `<p class="p">${whole ? "Loading" : "Downloading"} ${esc(model.target)} on ${where()}.</p>
+      <div class="fetch"><span class="fetch-n">${percent}%</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${esc(detail)}"><i style="width:${percent}%"></i></span><span class="s">${esc(detail)}</span></div>
+      <p class="p dim">${model.usable ? `You can keep dictating with ${esc(model.name)} in the meantime.` : "Continue with setup while this runs in the background. You’ll need the model for “Try it”."}</p>`;
     say(whole ? "Downloaded. Getting the speech model ready" : "Downloading the speech model");
   } else {
-    const failed = model.state === "failed";
-    const refused = S.modelRefused.replace(/\.$/, ""); // a whole sentence: “Not downloaded: …”
-    const problem = refused || (failed ? `Couldn’t download it. ${model.error}` : "");
-    html = `${why}${problem ? `<p class="state err">${esc(problem)}.</p>` : ""}
-      <div class="acts"><button type="button" class="btn pri" data-action="model-download" data-focus="download"${S.modelAsked ? " disabled" : ""}>${failed ? "Try again" : "Download"}</button><span class="dim">${esc([model.name, model.size].filter(Boolean).join(", "))}</span></div>`;
-    if (S.modelAsked) say(""); // so that the same answer twice is read out twice
-    else if (refused) say(refused);
-    else if (failed) say(`Couldn’t download the speech model. ${model.error}`);
+    const failed = !pending && model.failed;
+    const refused = !pending && S.modelRefused.replace(/\.$/, "");
+    const problem = refused || (failed ? `${model.loadFailed ? "Downloaded, but couldn’t load" : "Couldn’t download"} ${name}. ${model.error}` : "");
+    const ready = model.usable && !pending;
+    const action = pending || !ready || service.model_upgrade || failed;
+    html = why + (meeting ? "" : setupModelChoices(pending));
+    if (ready) html += `<p class="state ok">${svg("check")}Downloaded. ${esc(model.name)} is ready for dictation.</p>`;
+    if (meeting) {
+      html += '<p class="state">A meeting model is downloading. You can choose another model when it finishes.</p>';
+    } else if (action) {
+      const detail = model.loadFailed && !pending ? "Try loading the files already here." : choice?.description
+        || (/^Parakeet v3$/i.test(name) ? "Supports 25 European languages. For Hindi or Hinglish, choose Hindi." :
+          /^Qwen3-ASR/i.test(name) ? "For Hindi, English or both in one sentence. Also installs PyTorch if needed." : "");
+      const label = pending ? "Download and use" : failed ? "Try again" : ready ? "Download upgrade" : "Download";
+      html += `<div class="model-offer"><div><b>${ready ? "Optional upgrade · " : ""}${esc(name)}</b>${size && (!model.loadFailed || pending) ? `<span>${esc(size)}</span>` : ""}</div>${detail ? `<p class="p">${esc(detail)}</p>` : ""}</div>
+        ${problem ? `<p class="state err">${esc(problem)}.</p>` : ""}
+        <div class="acts"><button type="button" class="btn${ready ? "" : " pri"}" data-action="${pending ? "speech-confirm" : "model-download"}" data-focus="download"${S.modelAsked ? " disabled" : ""}>${label}</button>${pending ? '<button type="button" class="btn" data-action="speech-cancel">Cancel</button>' : ""}</div>`;
+    }
+    say(S.modelAsked ? "" : problem || (pending ? speechNeeds(S.speech, pending) : ready ? "The speech model is ready" : ""));
   }
   paint("step-main", html);
 }
@@ -336,12 +401,16 @@ function viewAccess() {
     if (S.setup?.starting_again) {
       restart = ""; // by itself, as the line above the page says
     } else if (S.setup?.talk_key?.needs_restart) {
-      restart = `<div class="aside-row"><p>Everything is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
+      restart = `<div class="aside-row"><p>Keyboard access is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
     } else if (access.some((item) => item.state === "needed" && item.key !== "microphone")) {
       restart = `<div class="aside-row"><p>On there, but not ticked here? Turn its switch off and on again: after an update, macOS can leave one on that no longer counts. If that doesn’t help, restart Talkies.</p>${restartButton(false)}</div>`;
     }
     const all = access.length && access.every((item) => item.state === "allowed");
-    const lead = all ? "macOS lets Talkies do all it needs. You can take that back in System Settings at any time." : "macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.";
+    const lead = all
+      ? "These permissions are on. You can change them in System Settings at any time."
+      : onlyMicLeft(access)
+        ? "Keyboard and paste access are on. You can allow microphone access when you test it next."
+        : "Use the buttons below to switch on Talkies in System Settings. You can allow the microphone when you test it.";
     paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
@@ -351,13 +420,13 @@ function viewAccess() {
         return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
-      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share";
-      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : '<button type="button" class="btn" data-action="setup-paste" data-focus="paste">Ask now</button>', true);
+      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : esc(item.detail || "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share");
+      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : `<button type="button" class="btn" data-action="setup-paste" data-focus="paste">${item.state === "limited" ? "Ask again" : "Ask now"}</button>`, true);
     });
     paint("step-main", `<p class="p">Wayland keeps apps from hearing keys and typing into each other. Talkies needs you to allow both.</p><div class="plain">${rows.join("")}</div>
       <p class="p dim">Without them, press Ctrl + Super + Space to start and stop, and paste with Ctrl + V.</p>`);
   }
-  if (stepDone("access")) say("Everything Talkies needs is allowed");
+  say(stepDone("access") ? "Everything Talkies needs is allowed" : stepStatus("access")[0]);
 }
 
 function restartButton(primary) {
@@ -404,22 +473,30 @@ async function restartTalkies() {
 function viewMicrophone() {
   const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
   const meter = S.meter || {};
+  const blocked = microphone && lacking(microphone) && microphone.state !== "unasked";
+  const heard = S.micHeard && (!microphone || !lacking(microphone));
   // macOS shows its own question when the microphone is first opened: only after a click.
   const waiting = microphone?.state === "unasked" && !S.micAsked;
   paint("step-lead", `<p class="p">${waiting ? "Talkies needs the microphone to hear you while you hold your key. Here, the line only moves" : "The line moves"} when Talkies hears you. Nothing is recorded, and Talkies listens only while this step is open.</p>`);
   let state = "";
-  if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">macOS asks once</span></div>';
-  else if (microphone?.state === "needed") state = `<div class="aside-row"><p class="err">macOS isn’t letting Talkies use the microphone.</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
+  if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">Choose Allow when macOS asks to use your microphone</span></div>';
+  else if (blocked) state = `<div class="aside-row"><p class="err">${esc(microphone.detail || "macOS isn’t letting Talkies use the microphone.")}</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
   else if (meter.state === "failed") state = `<div class="aside-row"><p class="err">${esc(meter.says || "This microphone won’t open. Check that it’s plugged in, or choose another.")}</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Try again</button></div>`;
   else if (meter.state === "resting") state = '<div class="aside-row"><p>Talkies stopped listening after three minutes.</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Listen again</button></div>';
   else if (meter.state === "busy") state = '<p class="state">Talkies is recording. The line moves again when that’s done.</p>';
+  else if (microphone?.state === "unasked") state = '<p class="state">Waiting for microphone access. Choose Allow in the macOS permission prompt.</p>';
   else if (meter.silent) state = '<p class="state err">Complete silence. This microphone may be muted: check its switch, or choose another.</p>';
-  else if (S.micHeard) state = `<p class="state ok">${svg("check")}Talkies hears you.</p>`;
+  else if (heard) state = `<p class="state ok">${svg("check")}Talkies hears you.</p>`;
   else if (meter.state === "listening") state = '<p class="state">Listening. Say anything.</p>';
   else state = '<p class="state">Opening the microphone…</p>';
   paint("step-state", state);
-  if (S.micHeard) say("Talkies hears you");
+  if (blocked) say("Microphone access is needed");
+  else if (waiting) say("Allow the microphone to test it");
+  else if (meter.state === "failed") say(meter.says || "This microphone won’t open. Try again.");
+  else if (meter.state === "resting") say("The microphone test has stopped");
+  else if (microphone?.state === "unasked") say("Waiting for microphone access");
   else if (meter.silent) say("Complete silence from this microphone");
+  else if (heard && meter.state !== "busy") say("Talkies hears you");
   paint("step-main", microphonePick());
 }
 
@@ -448,11 +525,11 @@ function paintWave(level) {
 function viewKey() {
   const live = S.liveSetup || {};
   const talk = S.setup?.talk_key || {};
-  const deaf = talk.on === false || (S.setup && !talk.works);
+  const deaf = keyIsDeaf();
   paint("step-lead", `<p class="p">Hold it while you talk, and let go when you’re done: your words are written where your cursor is. Here it only lights up, and nothing is recorded.</p>`);
   paint("press", keyCaps(Boolean(live.key_down)));
   let state = "";
-  if (S.keySeen) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
+  if (S.keySeen && !deaf && !talk.needs_restart) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
   else if (talk.on === false) state = `<p class="state">The talk key is turned off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings" data-setting="hold_hotkey">${pageLabel("settings")}</button>.</p>`;
   // Nothing more to do: it starts again by itself, though not during a download (window_home.py).
   else if (talk.needs_restart && S.setup.starting_again) state = fetchingModel() ? '<p class="state">Talkies starts again when the speech model is here. Then it can hear your key.</p>' : "";
@@ -462,21 +539,26 @@ function viewKey() {
   else if (deaf) state = keysStopped();
   else state = `<p class="state">Press ${esc(talkKey())} now.</p>`;
   paint("step-state", state);
-  if (S.keySeen) say(`Talkies hears ${talkKey()}`);
+  if (S.keySeen && !deaf && !talk.needs_restart) say(`Talkies hears ${talkKey()}`);
+  else if (deaf || talk.needs_restart) say("Talkies can’t hear your key yet");
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
   const presets = (S.hotkey?.presets || (Array.isArray(S.hotkey?.available) ? S.hotkey.available : [])).map((p) => (typeof p === "string" ? [p, p] : [p.binding, p.label || p.binding]));
   const first = binding.split("+")[0];
+  const switches = S.settings?.switches || {};
+  const cues = switchRows(switches, null, { only: new Set(["sound_cues", "spoken_cues", "meeting_prompts"]) });
+  const preview = "spoken_cues" in switches ? `<div class="aside-row"><button type="button" class="btn" data-action="setup-prompts" data-focus="preview-prompts"${S.previewingPrompts ? " disabled" : ""}>${S.previewingPrompts ? "Playing…" : "Hear voice prompts"}</button><span class="dim">Preview only. No recording.</span></div>` : "";
   const handsFree = mac()
     ? `<span class="keys">${caps([first, "space"])}</span>`
     : `<span class="keys">${caps(binding)}<span class="how">twice</span></span>`;
   paint(
     "step-main",
     `<div class="plain"><div class="fr"><span><b>Hands-free</b><span class="s">Keeps listening until you press ${esc(talkKey())} again</span></span>${handsFree}</div>
-      <div class="fr keyrow"><span><b>Use another key</b><span class="s" role="status" data-region="key-state"></span></span><span class="acts">${
+      <div class="fr keyrow wraps"><span><b>Use another key</b><span class="s" role="status" data-region="key-state"></span></span><span class="acts">${
         presets.length
           ? `<select class="pop" data-input="setup-key" data-focus="key" aria-label="Talk key">${(presets.some(([v]) => v === binding) ? presets : [[binding, describeBinding(binding)], ...presets]).map(([v, l]) => `<option value="${esc(v)}"${v === binding ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
           : ""
-      }<button type="button" class="btn" data-action="setup-detect" data-focus="detect">Press one…</button></span></div></div>`,
+      }<button type="button" class="btn" data-action="setup-detect" data-focus="detect">Press one…</button></span></div>
+      ${cues.join("")}</div>${preview}`,
   );
 }
 
@@ -558,7 +640,11 @@ function tryState(trial) {
   const model = modelState(S.service || {});
   const again = '<button type="button" class="btn" data-action="setup-again" data-focus="again">Try another line</button>';
   if (model.state === "checking") return '<p class="state">Checking the speech model. Wait for Talkies to answer before trying the key.</p>';
-  if (model.state !== "ready") {
+  if (!model.usable) {
+    if (model.state === "failed") {
+      const what = model.loadFailed ? "The speech model couldn’t load." : "The speech model download stopped.";
+      return `<p class="state">${what} <button type="button" class="link" data-action="setup-step" data-step="model">Review and retry</button></p>`;
+    }
     const how = model.state === "downloading" ? `It’s at ${model.percent}%.` : model.state === "loading" ? "It’s nearly ready." : "";
     return `<p class="state">This works once the speech model is here. ${how} ${how ? "" : '<button type="button" class="link" data-action="setup-step" data-step="model">Get the speech model</button>'}</p>`;
   }
@@ -585,7 +671,8 @@ function tryState(trial) {
   return "";
 }
 
-const keyIsDeaf = () => S.setup?.talk_key?.on === false || Boolean(S.setup && !S.setup.talk_key?.works);
+const keyIsDeaf = () => S.setup?.talk_key?.on === false || Boolean(S.setup && !S.setup.talk_key?.works)
+  || (S.setup?.access || []).some((item) => ["input_monitoring", "keyboards"].includes(item.key) && lacking(item));
 const accessLacks = () => setupSteps().some(([key]) => key === "access") && !stepDone("access");
 
 // Nothing landed in the box: what went wrong, what to do, and the step that mends it. The key, the
@@ -711,7 +798,7 @@ function followTrial(live) {
   } else if (!trial.phase || trial.phase === "key") {
     // Nothing yet: has the key been seen at all? Only while someone is here to press it.
     trial.presses ??= live.key_presses || 0;
-    const ready = modelState(S.service || {}).state === "ready" && pageHasFocus() && !keyIsDeaf();
+    const ready = modelState(S.service || {}).usable && pageHasFocus() && !keyIsDeaf();
     if (live.key_down || (live.key_presses || 0) > trial.presses) {
       trial.phase = "listening"; // too short for this page to have seen it record
       trial.before = nodes.page.querySelector('[data-input="setup-try"]')?.value || "";
@@ -739,7 +826,7 @@ function setupWants() {
   if (S.offline || document.hidden || !region("setup")) return null;
   if (S.step === "microphone") {
     const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
-    if (microphone?.state === "needed" || (microphone?.state === "unasked" && !S.micAsked)) return null;
+    if (microphone && lacking(microphone) && (microphone.state !== "unasked" || !S.micAsked)) return null;
     if (S.meter?.state === "resting" || S.meter?.state === "failed") return null;
     return { meter: true };
   }
@@ -826,10 +913,11 @@ function markStep(step) {
 }
 
 function openStep(step, { focus = "title" } = {}) {
+  if (S.step === "model" && step !== "model" && pendingSetupModel()) S.speechPending = null;
   S.step = step;
   S.keep.ask = null;
   S.liveSetup = null;
-  if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false });
+  if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false, micAsked: false });
   if (step === "key") Object.assign(S, { keyBase: null, keySeen: false, capture: "" });
   if (step === "try") S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, text: S.trial?.text || "", item: S.trial?.item || null, did: S.trial?.did || null, phase: S.trial?.item ? "landed" : "", elsewhere: S.trial?.elsewhere || null };
   if (step === "pace") {
@@ -899,6 +987,19 @@ async function setupAction(action, target) {
       break;
     case "setup-pace-again":
       openStep("pace");
+      break;
+    case "setup-prompts":
+      if (S.previewingPrompts) break;
+      S.previewingPrompts = true;
+      updateSetup();
+      try {
+        await sendJson("/api/setup/prompts", "POST", {}, { within: 8000 });
+      } catch (error) {
+        showToast(error.message, "error");
+      } finally {
+        S.previewingPrompts = false;
+        if (region("setup")) updateSetup();
+      }
       break;
     case "setup-mic":
       S.micAsked = true;

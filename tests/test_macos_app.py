@@ -1234,6 +1234,23 @@ def test_an_open_nsmenu_is_updated_in_place() -> None:
 # --- quitting -------------------------------------------------------------------------------------
 
 
+def test_only_a_fresh_window_request_in_our_runtime_can_quit_once(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    marker = macos_app.runtime_dir() / "window-quit"
+    marker.parent.mkdir()
+    request = "B66E216D-FF9B-4086-A98A-29E299AE4E66"
+    assert not macos_app.take_window_quit(request)
+    marker.write_text(request)
+    for wrong in (None, "", "unrelated", request.lower()):
+        assert not macos_app.take_window_quit(wrong)
+    assert macos_app.take_window_quit(request)
+    assert not marker.exists()
+    assert not macos_app.take_window_quit(request)
+    marker.write_text(request)
+    os.utime(marker, (1, 1))
+    assert not macos_app.take_window_quit(request)
+
+
 @pytest.mark.parametrize(
     ("cut", "anyway", "window", "did"),
     [
@@ -1314,6 +1331,30 @@ def controller(controller_class, monkeypatch):
 
 def _shown(menu) -> list[str]:
     return [str(menu.itemAtIndex_(index).title()) for index in range(menu.numberOfItems())]
+
+
+def test_window_quit_reaches_the_same_protected_quit_once(controller, monkeypatch) -> None:
+    ran = threading.Event()
+    calls = []
+
+    def quitting(**actions):
+        calls.append(actions)
+        ran.set()
+        return False
+
+    monkeypatch.setattr(macos_app, "quit_by_user", quitting)
+    marker = macos_app.runtime_dir() / "window-quit"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    request = "B66E216D-FF9B-4086-A98A-29E299AE4E66"
+    note = SimpleNamespace(object=lambda: request)
+    marker.write_text(request)
+    controller.quitNotification_(note)
+    assert ran.wait(2)
+    assert not marker.exists()
+    assert calls[0]["cut_short"] == controller.core.cut_short
+    assert calls[0]["close_window"] == controller.closeWindow
+    controller.quitNotification_(note)
+    assert len(calls) == 1
 
 
 def test_the_menu_opens_on_now_and_changes_while_it_is_open(controller) -> None:

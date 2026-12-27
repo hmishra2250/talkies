@@ -302,7 +302,7 @@ def start_portal(ask: bool = False) -> dict[str, Any]:
 
 def portal_status() -> dict[str, Any]:
     try:
-        return helper().request("status")
+        return {**helper().request("status"), "clipboard_fallback": _xclip_ready()}
     except HelperError as exc:
         return {"ok": False, "error": str(exc), "kind": exc.kind}
 

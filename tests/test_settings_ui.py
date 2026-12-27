@@ -344,9 +344,11 @@ const before = { heads: heads(), detection: chosen("meeting_detection"),
   separation: chosen("speaker_separation"), url: page().includes('data-key="notes_model_url"') };
 change("meeting_detection", "auto", false);
 await H.advance(0);
+const waiting = recordSheet.open && !H.sent("/api/options").length;
+await confirmRecordConsent();
 change("dictation_audio_retention_days", "90", true);
 await H.advance(0);
-return { before, sent: H.sent("/api/options").map((r) => r.body),
+return { before, waiting, sent: H.sent("/api/options").map((r) => r.body),
   days: H.sent("/api/retention").map((r) => r.body),
   detection: chosen("meeting_detection"), retention: chosen("dictation_audio_retention_days") };
 """,
@@ -382,6 +384,7 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
         "separation": "auto",
         "url": True,
     }
+    assert result["waiting"]
     assert result["sent"] == [
         {"key": "meeting_detection", "value": "auto"},
     ]
@@ -437,6 +440,7 @@ const note = () => page().includes("Turn on “Names meetings from your calendar
 const quiet = note();  // "Offer to record it" needs no calendar
 change("meeting_detection", "calendar", false);
 await H.advance(0);
+await confirmRecordConsent();
 const asked = note();
 settings = { ...settings, calendar: { ...settings.calendar, names: true } };
 S.calendar = { state: "ok", events: 2 };

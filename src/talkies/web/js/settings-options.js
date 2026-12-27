@@ -25,7 +25,9 @@ const SWITCHES = [
   ["screen_ocr", "Reads the screen when an app shows no text", "For names, in apps Talkies can’t read otherwise. Needs Screen Recording", "names", "The picture is read on this Mac and never kept."],
   ["live_words", "Shows words as you speak", "In the pill, the small bar on screen while you talk. What’s pasted is the final transcription", "dictate"],
   ["copy_while_talking", "Adds what you copy while you talk", "Say “what does this mean”, copy something, and it goes in below your words, as [1]", "dictate", "Each copy shows above the pill: click it to leave it out. Text and files only, never pictures or what a password manager copies. If a model rewrites your words as you dictate, it gets your sentence and not the copies."],
-  ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
+  ["sound_cues", "Start and stop tones", "A rising tone when the mic is ready. A falling tone when it stops, unless you hear a spoken prompt.", "dictate"],
+  ["spoken_cues", "Spoken recording prompts", "For voice notes and dictation started hands-free. Wait for the start prompt to finish. Held keys and commands use quick tones.", "dictate", "Says “Starting recording” before the mic opens and “Recording stopped” after it closes. Turn on tones too for a signal when the mic is ready."],
+  ["meeting_prompts", "Spoken meeting prompts", "Says “Starting recording” just before capture and “Recording stopped” after. Others may hear your speakers.", "calls", "Adds a short delay before recording, including automatic starts. Wait for the recording indicator before speaking. Check the result separately to see if it was saved. Ask everyone for permission yourself."],
   ["return_finishes", "Return finishes and sends", "Hands-free only. With Shift it finishes and only pastes", "dictate", "While you dictate without a key held, Return doesn’t reach the app, unless you typed something there in the last 2 seconds. If words may be missing, the text is pasted and not sent."],
   ["check_edits", "Checks each edit before it’s pasted", "If the model changes a name, a number or a “not”, your own words are pasted", "editing", "The same if it answers you, or does what you said instead of writing it. History keeps its version."],
   ["hold_hotkey", "Listens for the talk key", "When off, only the shortcuts start a dictation", "keys"],
@@ -36,7 +38,7 @@ const SWITCHES = [
   ["separate_channels", "Transcribes your mic and the call separately", "Keeps more of two people talking at once. Takes about 1.6× the processing time", "transcript"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "voices"],
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript", "voices", "Uses one processor core at most, and about 0.7 GB of memory. The voices are told apart again after the meeting."],
-  ["remember_voices", "Remembers the voices you name", "Uses local voiceprints to recognise speakers in later meetings. Get permission first", "voices", "Talkies can learn your voice from saved dictations. Turning this off leaves saved profiles in place. Use Forget voice to remove a named profile."],
+  ["remember_voices", "Remember voices across meetings", "Off by default. Turn on after getting permission to save local voiceprints, including your own", "voices", "When on, Talkies learns your voice from saved dictations and remembers named speakers. Audio retention choices leave this switch unchanged. Turning it off stops learning and matching, and leaves saved profiles in place. Forget voice removes a saved profile."],
   ["search_by_meaning", "Finds answers by meaning", "Ask when you’ll ship, and find “The release goes live on Monday”", "finding", "For Ask your meetings. Private meetings are never read."],
   ["search_by_meaning_older", "Reads older meetings too", "When off, meetings from before the last 90 days are found by their words alone", "finding"],
   ["stop_with_call", "Stops recording when the call ends", "When a Zoom, Teams or Meet call ends, the meeting is saved", "calls"],
@@ -255,8 +257,8 @@ async function loadSoundApps() {
 }
 
 // Saves a switch or a choice, and what the page has to look at again because of it.
-async function saveOption(key, value) {
-  const response = await sendJson("/api/options", "POST", { key, value });
+async function saveOption(key, value, { within = 0 } = {}) {
+  const response = await sendJson("/api/options", "POST", { key, value }, { within });
   S.settings = response.settings || S.settings;
   delete S.optDraft[key];
   if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
@@ -271,6 +273,7 @@ async function saveOption(key, value) {
 
 async function setValue(key, value) {
   const was = optionNow(key);
+  if (was !== value && unattendedRecording(key, value)) return openRecordConsent({ key, value, was });
   try {
     const { pending } = await saveOption(key, value);
     if (pending) showToast("Saved. It applies once this recording ends");

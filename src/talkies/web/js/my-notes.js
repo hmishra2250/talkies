@@ -16,7 +16,7 @@ const notesOf = (item) => String(item?.metadata?.notes || "");
 const mineWaits = () => [...S.mine.values()].some((mine) => mine.text !== mine.saved);
 
 function mineDraft(item) {
-  if (!S.mine.has(item.id)) S.mine.set(item.id, { text: notesOf(item), saved: notesOf(item), first: notesOf(item), key: "", problem: "", busy: false, timer: 0 });
+  if (!S.mine.has(item.id)) S.mine.set(item.id, { redacted: item.metadata?.redacted, text: notesOf(item), saved: notesOf(item), first: notesOf(item), key: "", problem: "", busy: false, timer: 0 });
   return S.mine.get(item.id);
 }
 
@@ -109,7 +109,7 @@ async function saveMine(id, { anyway = false } = {}) {
   const { text } = mine;
   mine.busy = (async () => {
     try {
-      const done = await sendJson("/api/notes/mine", "POST", { id, text, ...(anyway ? {} : { was: mine.saved }), since: mine.key });
+      const done = await sendJson("/api/notes/mine", "POST", { id, text, ...(anyway ? {} : { was: mine.saved }), since: mine.key, redacted: mine.redacted });
       Object.assign(mine, { key: done.undo, saved: text, problem: "", away: false });
       const item = knownItem(id);
       if (item) item.metadata = { ...item.metadata, notes: text };

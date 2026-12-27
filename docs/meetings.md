@@ -261,7 +261,12 @@ still be named as one voice. Telling the voices apart again (**Tell Apart Again*
 speakers --again`) numbers them afresh and gives each earlier name to the new voice whose print
 matches it best at 0.8 or more.
 
-Remembering voices: a named voice with 30 s of speech or more is kept as a sample (table
+Cross-meeting recognition is off on a new installation. The voice memory setting is independent
+of audio retention. With memory off, Talkies can still separate speakers in one meeting and
+uses speaking-time overlap to carry manual names across a new separation. The following
+recognition thresholds and enrollment rules apply with memory on.
+
+A named voice with 30 s of speech or more is kept as a sample (table
 `voice_samples` in the history database: name, meeting, voice, talk time, CAM++ embedding).
 A person's voice is the average of their samples, each weighted by talk time capped at 5 min.
 After the next meeting is told apart, each unnamed voice heard for a minute or more is compared

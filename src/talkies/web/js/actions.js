@@ -134,7 +134,8 @@ async function saveEdit(item) {
     return;
   }
   await withBusy(item, async () => {
-    const response = await sendJson(`/api/transcripts/${item.id}`, "PATCH", { text });
+    const shown = S.drafts.get(item.id)?.shown ?? item.shown;
+    const response = await sendJson(`/api/transcripts/${item.id}`, "PATCH", { text, shown });
     replaceItem(response.item);
     const said = didText(response.item, "Saved", "The text is as it was before your correction", { quiet: Boolean(response.item.note_error) });
     // Words fixed by hand that the dictionary could get right next time.
