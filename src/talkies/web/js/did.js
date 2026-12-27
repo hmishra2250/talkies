@@ -93,7 +93,7 @@ function paceState(pace) {
   if (pace.typed) {
     const typed = `<p class="state ok">${svg("check")}You type ${fmt(pace.typed)} words a minute.</p>`;
     if (pace.why) return `${typed}<p class="state err">${esc(pace.why)}</p>`;
-    return S.trial.phase || keyIsDeaf() || modelState(S.service || {}).state !== "ready" ? tryState(S.trial) || typed : `${typed}${paceSaved(pace)}`;
+    return S.trial.phase || keyIsDeaf() || !modelState(S.service || {}).usable ? tryState(S.trial) || typed : `${typed}${paceSaved(pace)}`;
   }
   if (pace.why) return `<p class="state err">${esc(pace.why)}</p>`;
   if (!pace.begun) return "";

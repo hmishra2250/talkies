@@ -22,6 +22,7 @@ from typing import Any
 
 from . import wayland
 from .config import state_dir, write_private_file
+from .media import can_play
 from .mic_meter import MicMeter, open_microphone, what_failed
 from .platform import IS_MACOS
 
@@ -206,6 +207,7 @@ class FirstRun:
         self.meter = MicMeter(lambda device: open_microphone(device, service.config.audio))
         self._trying_until = float("-inf")
         self._asking_portal = threading.Lock()
+        self.previewing = False
 
     # --- what the page shows ---------------------------------------------------------------
 
@@ -305,12 +307,16 @@ class FirstRun:
                 reply["latest"] = int(newest[0]["id"]) if newest else 0
         if not meter:
             self.meter.stop()
-        elif service.active:
+        elif service.active or self.previewing:
             self.meter.stop()  # one user of the microphone at a time, and the recording is it
             reply["meter"] = {"state": "busy", "level": 0.0, "heard": False, "silent": False}
         else:
             try:
-                reply["meter"] = self.meter.read(service._recording_microphone())
+                with service._capture_lock:
+                    if self.previewing or service.active:
+                        reply["meter"] = {"state": "busy", "level": 0.0}
+                    else:
+                        reply["meter"] = self.meter.read(service._recording_microphone())
             except Exception as exc:  # noqa: BLE001 - no microphone to open: the step says so
                 self.meter.stop()
                 reply["meter"] = {
@@ -337,6 +343,38 @@ class FirstRun:
         return not self._service.questions.waiting
 
     # --- the page's buttons ----------------------------------------------------------------
+
+    def preview_prompts(self) -> dict[str, Any]:
+        """Play only the bundled start and stop phrases, with all recording inputs closed.
+
+        The capture lock protects the reservation, then is released during playback. New
+        recordings and checks see ``previewing`` and refuse promptly instead of waiting behind
+        a spoken sample and unexpectedly opening the microphone afterwards.
+        """
+
+        service = self._service
+        if not service._capture_lock.acquire(blocking=False):
+            raise RuntimeError("Wait until Talkies has finished starting or stopping.")
+        try:
+            if self.previewing:
+                raise RuntimeError("The recording prompts are already playing.")
+            if service.active or service._starting:
+                raise RuntimeError("Finish the recording before previewing the prompts.")
+            if self.meter.in_use or service.sound_check.running:
+                raise RuntimeError(
+                    "Stop the microphone or sound check before previewing the prompts."
+                )
+            if not can_play():
+                raise RuntimeError("No audio player found. Install pw-play, paplay or aplay.")
+            self.previewing = True
+        finally:
+            service._capture_lock.release()
+        try:
+            service.speakers.meeting_prompt("starting")
+            service.speakers.meeting_prompt("stopped")
+            return {"ok": True}
+        finally:
+            self.previewing = False
 
     def ask_to_paste(self) -> dict[str, Any]:
         """Wayland: show GNOME's dialog again, on a thread, as it waits for the answer."""

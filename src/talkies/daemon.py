@@ -1221,6 +1221,7 @@ class TalkiesService:
         # What earlier versions deleted from History is cleared from its file, once (remains.py).
         self.remains = remains.Remains(self.store, idle=self._nothing_under_way)
         self._model_ready: bool | None = None
+        self._model_load_failed_for: tuple[Any, ...] | None = None
         self._model_upgrade: str | None = None  # the default, offered while another stands in
         self._model_checked = float("-inf")
         self._model_lock = threading.Lock()  # the window and the menu ask at once
@@ -1415,9 +1416,20 @@ class TalkiesService:
         current = time.monotonic() if now is None else now
         with self._model_lock:
             if self._model_ready is None or current - self._model_checked >= MODEL_CHECK_SECONDS:
-                ready = self.transcriber.loaded or speech_model.ready(self.config.transcription)
+                failed = (
+                    self._model_load_failed_for is not None
+                    and self._model_load_failed_for == self._speech_key()
+                )
+                loading = self.download.running and self.download.model == speech_model.wanted(
+                    self.config.transcription
+                )
+                ready = self.transcriber.loaded or (
+                    not failed and not loading and speech_model.ready(self.config.transcription)
+                )
                 # Dictation works with v2 (or Whisper) while the default isn't here: offer it.
                 upgrade = speech_model.upgrade(self.config.transcription) if ready else None
+                if failed and self.transcriber.loaded:
+                    upgrade = speech_model.wanted(self.config.transcription)
                 self._model_checked = current
                 if ready and self._model_ready is False and not self.download.running:
                     self._use_new_model()
@@ -1434,12 +1446,14 @@ class TalkiesService:
         config = self.config.transcription
         return tuple(getattr(config, key) for key in SPEECH_SETTINGS)
 
-    def _use_new_model(self) -> None:
+    def _use_new_model(self, *, load: bool = False) -> bool:
         """Build the transcriber again for the model just downloaded: the one built at start
         stood in for it (Parakeet v2 or Whisper for a missing Parakeet v3) or can't load at all.
         Also for a language or model chosen in Settings."""
 
-        old = self._replace_transcriber()
+        old = self._replace_transcriber(load=load)
+        if old is None:
+            return False  # Settings changed while the candidate loaded.
         LOG.info("Speech model: using %s", self._model_name)
         with self._meeting_lock:
             same = self._meeting is not None and self._meeting[0] == self._built_for
@@ -1447,15 +1461,29 @@ class TalkiesService:
             self._drop_meeting(now=False)  # meetings share dictation's from now on
         self._retired.append(old)
         self._close_retired()
+        return True
 
-    def _replace_transcriber(self) -> Any:
-        """A new transcriber, not loaded, for what Settings says now; returns the one it takes
-        the place of, still to be closed."""
+    def _replace_transcriber(self, *, load: bool = False) -> Any:
+        """Replace the transcriber for the current settings; return the old one to close.
+        With ``load``, keep the working transcriber until its replacement can run; return
+        None if Settings changed while it loaded."""
 
+        resolved = resolve_model(self.config.transcription)
+        built_for = (resolved, *self._speech_settings())
+        new = make_transcriber(self.config.transcription, fallback=True)
+        if load:
+            try:
+                new.load()
+            except Exception:
+                self._close_apart([new], "failed")
+                if built_for != self._speech_key():
+                    return None  # This choice's failure no longer applies.
+                raise
+            if built_for != self._speech_key():
+                self._close_apart([new], "outdated")
+                return None
         old = self.transcriber
-        self._resolved_model = resolve_model(self.config.transcription)
-        self.transcriber = make_transcriber(self.config.transcription, fallback=True)
-        self._built_for = (self._resolved_model, *self._speech_settings())
+        self._resolved_model, self.transcriber, self._built_for = resolved, new, built_for
         return old
 
     def _model_idle(self) -> bool:
@@ -1510,6 +1538,8 @@ class TalkiesService:
         self._switch_checked = current
         if self.download.running or not self._model_idle():
             return  # a download in the window switches when it finishes
+        if self._model_load_failed_for == self._speech_key():
+            return  # keep the working fallback until the user retries loading
         resolved = resolve_model(self.config.transcription)
         if resolved == self._resolved_model or not speech_model.on_disk(resolved):
             return
@@ -1535,7 +1565,15 @@ class TalkiesService:
 
     def _apply_speech_change(self) -> None:
         self._speech_pending = False
-        if self._speech_key() == self._built_for:
+        key = self._speech_key()
+        failed_for = self._model_load_failed_for
+        recovering = failed_for is not None and failed_for != key
+        if recovering:
+            self.download.clear_load_failure(failed_for[0])
+            self._model_load_failed_for = None
+        if key == self._built_for:
+            if recovering and self.model_ready():
+                self.warm_model_in_background()
             return  # the same model in the same language: nothing to load again
         was_loaded = self.transcriber.loaded
         self._use_new_model()
@@ -1543,7 +1581,7 @@ class TalkiesService:
             self._model_ready = None
         # Warm again at once if the old one was, so the next dictation doesn't wait; a model
         # that isn't downloaded yet is offered instead (model_ready says so).
-        if was_loaded and self.model_ready():
+        if (was_loaded or recovering) and self.model_ready():
             self.warm_model_in_background()
 
     def download_model(self, *, meetings: bool = False) -> dict[str, Any]:
@@ -1570,25 +1608,43 @@ class TalkiesService:
                     LOG.info("Downloading %s for meetings, as asked", name)
                 return {**self.status(), "started": started}
         name = speech_model.wanted(self.config.transcription)
+        expected = (name, *self._speech_settings())
         if speech_model.on_disk(name):
+            if self._model_load_failed_for == self._speech_key():
+                started = self.download.start(
+                    name, lambda: self._model_downloaded(expected), load_only=True
+                )
+                if started:
+                    self._download_for = "dictation"
+                return {**self.status(), "started": started}
             self._model_ready = None  # look again now: it may have just arrived
             self.model_ready()
             return {**self.status(), "started": False}
         if refused := outbound.refused(_download_trip(name)):
             return {"ok": False, "error": refused}
-        started = self.download.start(name, self._model_downloaded)
+        started = self.download.start(name, lambda: self._model_downloaded(expected))
         if started:
             self._download_for = "dictation"
             LOG.info("Downloading %s, as asked", name)
         return {**self.status(), "started": started}
 
-    def _model_downloaded(self) -> None:
-        """On the download's thread: the files are in; load the model now, no restart."""
+    def _model_downloaded(self, expected: tuple[Any, ...]) -> None:
+        """On the download's thread: load the files for the settings that requested them."""
 
-        self._use_new_model()
+        if expected != (speech_model.wanted(self.config.transcription), *self._speech_settings()):
+            self._model_ready = None
+            return  # The files remain available, but another choice is now in use.
+        # Files alone do not prove the runtime works. Remember this choice until loading
+        # succeeds so a failed load can be retried, without hiding another working model.
+        self._model_load_failed_for = self._speech_key()
+        self._model_ready = None
+        replaced = self._use_new_model(load=True)
+        self._model_load_failed_for = None
+        if not replaced:
+            self._model_ready = None
+            return
         self._model_ready, self._model_checked = True, time.monotonic()
         self._model_upgrade = None  # it is here now: the window stops offering it
-        self.transcriber.load()
         self._last_model_activity = time.monotonic()
         LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
         self._say({"kind": "done", "message": "Speech model ready"})
@@ -1603,7 +1659,7 @@ class TalkiesService:
         """A transcription failure, in words that name the missing model when that is why."""
 
         self._model_ready = None
-        if self.model_ready():
+        if self.model_ready() or self._model_load_failed_for == self._speech_key():
             return exc
         return RuntimeError(speech_model.missing_message(self.config.transcription))
 
@@ -1646,6 +1702,11 @@ class TalkiesService:
             LOG.info("Loaded %s on %s", self._model_name, transcriber.backend)
         except Exception as exc:
             LOG.exception("Model warm-up failed")
+            if transcriber is self.transcriber and not transcriber.loaded:
+                self._model_load_failed_for = self._built_for
+                self._model_ready = None
+                if self.download.report_load_failure(self._built_for[0], exc):
+                    self._download_for = "dictation"
             notify("Couldn’t load the speech model", str(exc), urgency="critical")
 
     def warm_model_in_background(self) -> None:
@@ -2083,6 +2144,8 @@ class TalkiesService:
         A recording before it may still be waiting for its turn to be finished, or be under way."""
 
         with self._capture_lock:
+            if self.first_run.previewing:
+                raise RuntimeError("Wait until the recording prompts have finished playing.")
             self._starting = True
             try:
                 return self._start(
@@ -2137,7 +2200,10 @@ class TalkiesService:
             # Typed modes need the text now. A note or meeting still records: its audio is
             # kept, to transcribe once the model is here.
             return self._ask_for_model()
-        if mode == "meeting" and self.config.behavior.meeting_prompts:
+        spoken_prompt = self.config.behavior.spoken_cues and (
+            mode == "note" or (mode == "dictation" and hands_free)
+        )
+        if spoken_prompt or (mode == "meeting" and self.config.behavior.meeting_prompts):
             self.speakers.meeting_prompt("starting")
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
@@ -2150,6 +2216,7 @@ class TalkiesService:
             path=destination,
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode not in {"dictation", "command"},
+            spoken_prompt=spoken_prompt,
             transform=held,
             correct=correct,
             sample_rate=self.config.audio.sample_rate,
@@ -6644,7 +6711,7 @@ class TalkiesService:
                 else:
                     self._say_nothing_done(exc)
                 raise
-            if self.config.behavior.sound_cues:
+            if self.config.behavior.sound_cues or self.config.behavior.spoken_cues:
                 with contextlib.suppress(RuntimeError):
                     self.speakers.play("stop")
             endings = self._input_endings()
@@ -9149,7 +9216,7 @@ class TalkiesService:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
             raise ValueError("A switch is true or false")
-        if key in {"sound_cues", "meeting_prompts"} and value and not can_play():
+        if key in {"sound_cues", "spoken_cues", "meeting_prompts"} and value and not can_play():
             raise ValueError("No audio player found. Install pw-play, paplay or aplay.")
         section = section_of(key)
         if key == "remember_voices":
@@ -9177,7 +9244,7 @@ class TalkiesService:
             self.config.behavior.cleanup_level = cleanup.CUSTOM
         if key == "never_send" and value:
             outbound.stop_all()  # what is being sent now, too
-        if key == "sound_cues" and value:
+        if key in {"sound_cues", "spoken_cues"} and value:
             self.speakers.prepare()
         if key == "restore_clipboard":
             self.injector.restore_clipboard = value
@@ -11281,7 +11348,7 @@ class Daemon:
                 LOG.info("%d meeting(s) left telling voices apart: marked failed", stale)
         except Exception:
             LOG.exception("Checking for interrupted voice separation failed")
-        if self.service.config.behavior.sound_cues:
+        if self.service.config.behavior.sound_cues or self.service.config.behavior.spoken_cues:
             self.service.speakers.prepare()
         shell_command.refresh()  # the app may have been moved since the command was put there
         LOG.info("Talkies listening at %s", path)

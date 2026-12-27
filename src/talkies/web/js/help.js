@@ -47,8 +47,9 @@ function helpChecks() {
       ? { ok: false, name: talk.works === false ? "Talkies isn’t listening to your keys" : "Talkies has to start again once", how: mac() ? "Nothing is missing. It only has to start again, which takes a few seconds and loses nothing." : "Run talkies restart in a terminal.", act: mac() ? restartButton(true) : "" }
       : { ok: !keysRefused, name: `Talkies hears your talk key, ${key.replace(/^the /, "")}`, act: stepButton("key", "Test it") };
   return [
-    { ok: model.state === "ready", ...(model.state === "ready"
+    { ok: model.usable, ...(model.usable
       ? { name: `The part that turns speech into text is on ${where()}`, act: "" }
+      : model.loadFailed ? { name: "The speech model couldn’t load", how: "Try loading the downloaded files again.", act: stepButton("model", "Review and retry", true) }
       : { name: "The part that turns speech into text isn’t here yet", how: ["downloading", "loading"].includes(model.state) ? `It is being downloaded: ${model.percent}% so far. Talking works once it is here.` : `It is downloaded once${model.size ? `, ${model.size}` : ""}, and then works without the internet.`, act: stepButton("model", "Open the download", true) }) },
     ...(setupSteps().some(([step]) => step === "access")
       ? [onlyMicLeft(S.setup.access)

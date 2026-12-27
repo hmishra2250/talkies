@@ -245,6 +245,9 @@ def test_a_download_reports_progress_then_loads(monkeypatch) -> None:
         "error": None,
     }
     assert download.running and not download.start(PARAKEET, loaded.set)  # one at a time
+    assert not download.report_load_failure("small.en", RuntimeError("Old warm-up"))
+    assert download.snapshot()["model"] == PARAKEET
+    assert download.snapshot()["state"] == "downloading"
     go.set()
     download.wait(5)
     assert loaded.is_set()
@@ -261,6 +264,7 @@ def test_a_failed_download_says_why_and_can_be_tried_again(monkeypatch) -> None:
     snapshot = download.snapshot()
     assert snapshot["state"] == "failed"
     assert snapshot["error"] == "There isn’t enough disk space for the model"
+    assert not snapshot.get("load_failed")
     assert not download.running
     halfway, go = _fake_download(monkeypatch)
     assert download.start(PARAKEET, lambda: None)  # Retry
@@ -407,6 +411,215 @@ def test_the_download_command_shows_progress_then_loads_without_a_restart(
     assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
+def test_a_downloaded_model_that_cannot_load_is_not_ready_and_retries_locally(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    halfway, go = _fake_download(monkeypatch)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: MissingTranscriber())
+    assert instance.download_model()["started"]
+    assert halfway.wait(5)
+    _have(monkeypatch, PARAKEET)
+    go.set()
+    instance.download.wait(5)
+    assert instance.download.snapshot()["state"] == "failed"
+    assert instance.download.snapshot()["load_failed"] is True
+    assert instance.status()["model_ready"] is False
+    assert instance.model_ready(now=time.monotonic() + daemon.MODEL_CHECK_SECONDS * 2) is False
+
+    # The files are already here. Retry loads them even when downloads are prohibited.
+    assert instance.handle({"command": "set_option", "key": "never_send", "value": True})["ok"]
+    monkeypatch.setattr(speech_model, "plan", lambda name: pytest.fail("Retry planned a download"))
+    monkeypatch.setattr(speech_model, "fetch", lambda *args: pytest.fail("Retry used the network"))
+    assert instance.download_model()["started"]
+    instance.download.wait(5)
+    assert instance.download.snapshot()["load_failed"] is True
+    assert instance.status()["model_ready"] is False
+
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+    assert instance.download_model()["started"]
+    instance.download.wait(5)
+    assert instance.download.snapshot()["state"] == "done"
+    assert not instance.download.snapshot().get("load_failed")
+    assert instance.status()["model_ready"] is True
+    assert instance.transcriber.loaded
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
+def test_readiness_waits_for_the_downloaded_model_to_finish_loading(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    halfway, go = _fake_download(monkeypatch)
+    loading, finish = threading.Event(), threading.Event()
+
+    class LoadingTranscriber(NewTranscriber):
+        def load(self) -> None:
+            loading.set()
+            assert finish.wait(5)
+            super().load()
+
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: LoadingTranscriber(config))
+    assert instance.download_model()["started"]
+    assert halfway.wait(5)
+    _have(monkeypatch, PARAKEET)
+    go.set()
+    try:
+        assert loading.wait(5)
+        assert instance.download.snapshot()["state"] == "loading"
+        assert instance.model_ready(now=time.monotonic() + daemon.MODEL_CHECK_SECONDS * 2) is False
+    finally:
+        finish.set()
+        instance.download.wait(5)
+    assert instance.status()["model_ready"] is True
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
+@pytest.mark.parametrize("fail", [False, True])
+def test_a_model_loading_during_a_language_change_does_not_replace_the_new_choice(
+    tmp_path: Path, monkeypatch, fail: bool
+) -> None:
+    published: list[dict] = []
+    instance = _first_run(tmp_path, monkeypatch, published=published)
+    halfway, go = _fake_download(monkeypatch)
+    loading, finish = threading.Event(), threading.Event()
+    made: list[NewTranscriber] = []
+
+    class LoadingTranscriber(NewTranscriber):
+        closed = False
+
+        def load(self) -> None:
+            loading.set()
+            assert finish.wait(5)
+            if fail:
+                raise RuntimeError("Outdated model could not load")
+            super().load()
+
+        def close(self) -> None:
+            self.closed = True
+
+    def build(config, **_kwargs):
+        candidate = LoadingTranscriber(config) if not made else NewTranscriber(config)
+        made.append(candidate)
+        return candidate
+
+    monkeypatch.setattr(daemon, "make_transcriber", build)
+    assert instance.download_model()["started"]
+    assert halfway.wait(5)
+    _have(monkeypatch, PARAKEET)
+    go.set()
+    try:
+        assert loading.wait(5)
+        instance.config.transcription.language = "fr"
+        instance._speech_changed()
+        current = instance.transcriber
+        assert current is made[1]
+    finally:
+        finish.set()
+        instance.download.wait(5)
+    assert instance.transcriber is current
+    assert instance._built_for == instance._speech_key()
+    assert eventually(lambda: made[0].closed)
+    assert not current.loaded
+    assert instance._model_ready is None
+    assert instance.download.snapshot()["state"] == "done"
+    assert instance._model_load_failed_for is None
+    assert not any(event.get("message") == "Speech model ready" for event in published)
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
+def test_a_cached_model_warmup_failure_is_reported_and_can_be_retried(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    _have(monkeypatch, PARAKEET)
+    monkeypatch.setattr(daemon, "notify", lambda *args, **kwargs: None)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: MissingTranscriber())
+    instance._use_new_model()
+    instance.warm_model()
+    status = instance.status()
+    assert status["model_ready"] is False
+    assert status["model_download"]["load_failed"] is True
+    assert status["model_download"]["model"] == PARAKEET
+    failure = RuntimeError("The cached model could not load")
+    assert instance._model_missing(failure) is failure
+    monkeypatch.setattr(speech_model, "plan", lambda name: pytest.fail("Retry planned a download"))
+    monkeypatch.setattr(speech_model, "fetch", lambda *args: pytest.fail("Retry used the network"))
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+    assert instance.download_model()["started"]
+    instance.download.wait(5)
+    assert instance.status()["model_ready"] is True
+    assert instance.download.snapshot()["state"] == "done"
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
+@pytest.mark.parametrize("setting,value", [("language", "fr"), ("compute_type", "float32")])
+def test_changing_settings_clears_the_previous_cached_load_failure_and_warms_again(
+    tmp_path: Path, monkeypatch, setting: str, value: str
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    _have(monkeypatch, PARAKEET)
+    monkeypatch.setattr(daemon, "notify", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        daemon, "make_transcriber", lambda config, **_: MissingTranscriber(PARAKEET)
+    )
+    instance._use_new_model()
+    instance.warm_model()
+    assert instance.status()["model_download"]["load_failed"] is True
+
+    warmed: list[tuple] = []
+
+    def warm() -> None:
+        warmed.append(instance._built_for)
+        instance.warm_model()
+
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+    monkeypatch.setattr(instance, "warm_model_in_background", warm)
+    setattr(instance.config.transcription, setting, value)
+    instance._speech_changed()
+    assert instance.status()["model_download"] is None
+    assert instance._model_load_failed_for is None
+    assert warmed == [instance._speech_key()]
+    assert instance.transcriber.loaded
+    assert instance.status()["model_ready"] is True
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
+@pytest.mark.parametrize("setting,value", [("language", "fr"), ("model", "whisper:small")])
+def test_changing_settings_during_file_transfer_does_not_load_an_unrelated_selection(
+    tmp_path: Path, monkeypatch, setting: str, value: str
+) -> None:
+    published: list[dict] = []
+    instance = _first_run(tmp_path, monkeypatch, published=published)
+    halfway, go = _fake_download(monkeypatch)
+    made: list[NewTranscriber] = []
+
+    def build(config, **_kwargs):
+        candidate = NewTranscriber(config)
+        made.append(candidate)
+        return candidate
+
+    monkeypatch.setattr(daemon, "make_transcriber", build)
+    assert instance.download_model()["started"]
+    assert halfway.wait(5)
+    setattr(instance.config.transcription, setting, value)
+    instance._speech_changed()
+    current = instance.transcriber
+    built = instance._built_for
+    count = len(made)
+    _have(monkeypatch, PARAKEET)
+    go.set()
+    instance.download.wait(5)
+    assert instance.transcriber is current
+    assert instance._built_for == built
+    assert len(made) == count
+    assert not current.loaded
+    assert instance._model_load_failed_for is None
+    assert instance.download.snapshot()["state"] == "done"
+    assert not any(event.get("message") == "Speech model ready" for event in published)
+
+
 def test_a_model_downloaded_in_a_terminal_is_used_without_a_restart(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -498,6 +711,35 @@ def test_downloading_v3_from_the_window_replaces_v2(tmp_path: Path, monkeypatch)
     assert eventually(lambda: old.closed)  # v2's memory is let go
     assert instance._resolved_model == PARAKEET
     assert instance.handle({"command": "status"})["model_upgrade"] is None
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
+def test_a_failed_upgrade_keeps_the_working_model_and_does_not_block_other_settings(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, resolved = _with_v2(tmp_path, monkeypatch)
+    old = instance.transcriber
+    halfway, go = _fake_download(monkeypatch)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: MissingTranscriber())
+    assert instance.download_model()["started"]
+    assert halfway.wait(5)
+    _have(monkeypatch, V2, PARAKEET)
+    resolved[0] = PARAKEET
+    go.set()
+    instance.download.wait(5)
+    assert instance.download.snapshot()["state"] == "failed"
+    assert instance.transcriber is old
+    assert not old.closed
+    assert instance.status()["model_ready"] is True
+    assert instance.status()["model_upgrade"] == PARAKEET
+    instance.switch_to_downloaded_model(now=time.monotonic() + daemon.MODEL_CHECK_SECONDS * 2)
+    assert instance.transcriber is old
+
+    # A failure of the previous choice must not hide a different usable model.
+    instance.transcriber = NewTranscriber(instance.config.transcription)
+    instance.config.transcription.language = "fr"
+    instance._model_ready = None
+    assert instance.model_ready() is True
 
 
 def test_v2_in_use_is_let_go_only_once_the_dictation_ends(tmp_path: Path, monkeypatch) -> None:

@@ -191,14 +191,14 @@ function speechDownloadRow(download, retry = "model-download") {
   const name = modelName(download.model);
   if (download.state === "failed") {
     const why = String(download.error || "Something went wrong").replace(/\.$/, "");
-    return `<div class="fr"><span><b>Couldn’t download ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="${retry}">Try again</button></div>`;
+    return `<div class="fr"><span><b>Couldn’t ${download.load_failed ? "load" : "download"} ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="${retry}">Try again</button></div>`;
   }
   const percent = download.state === "loading" ? 100 : Math.max(0, Math.min(100, Number(download.percent) || 0));
   const detail =
     download.state === "loading"
       ? "Downloaded. Getting it ready…"
       : `${fmt(megabytes(download.done))}${download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB"}, ${percent}%`;
-  return `<div class="fr"><span><b>Downloading ${esc(name)}</b><span class="s">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
+  return `<div class="fr"><span><b>${download.state === "loading" ? "Loading" : "Downloading"} ${esc(name)}</b><span class="s">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
 }
 
 function speechStatusRows(id = "speech_status") {
@@ -224,6 +224,15 @@ async function loadSpeech() {
 
 function chooseSpeech(key, value) {
   if (!S.speech) return;
+  if (region("setup") && S.step === "model") {
+    if (S.setupSavingSpeech || S.modelAsked || fetchingModel()) return;
+    S.modelRefused = "";
+    if (value === S.speech[key]) {
+      S.speechPending = null;
+      updatePage();
+      return;
+    }
+  }
   // A choice whose model isn't here changes nothing until the download is asked for.
   if (key !== "microphone" && speechNeeds(S.speech, { key, value })) {
     S.speechPending = { key, value };
@@ -244,7 +253,13 @@ function modelsChanged(was) {
 }
 
 async function saveSpeech(key, value, { download = false } = {}) {
+  const setup = Boolean(region("setup") && S.step === "model");
+  if (setup && (S.setupSavingSpeech || S.modelAsked || fetchingModel())) return;
   S.speechPending = null;
+  if (setup) {
+    S.setupSavingSpeech = true;
+    updatePage();
+  }
   if (key === "microphone") Object.assign(S, { meter: null, micHeard: false }); // setup tests it afresh
   const was = optionNow(key);
   // A language brings its own models where the ones chosen don't know it.
@@ -254,6 +269,7 @@ async function saveSpeech(key, value, { download = false } = {}) {
     didOption(key, was, value, { quiet: true, also });
     if (download) await downloadModel(key === "meeting_model" ? { for: "meetings" } : {});
     if (download) await loadSpeech();
+    else if (setup) await loadHealth();
     const changed = key === "language" ? modelsChanged(also) : "";
     if (changed) showToast(changed, "ok", "undo");
     else if (key === "meeting_model") showToast(response.settings?.pending ? "Saved. It applies at the next meeting" : "Saved", "ok", "undo");
@@ -261,5 +277,10 @@ async function saveSpeech(key, value, { download = false } = {}) {
   } catch (error) {
     showToast(error.message, "error");
     await loadSpeech();
+  } finally {
+    if (setup) {
+      S.setupSavingSpeech = false;
+      updatePage();
+    }
   }
 }

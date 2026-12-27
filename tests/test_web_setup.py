@@ -1912,7 +1912,7 @@ def test_start_stop_feedback_is_optional_and_saved_before_rehearsal(tmp_path, sk
         SETUP
         + f'root.dataset.skin = "{skin}";'
         + """
-const switches = { sound_cues: false, meeting_prompts: true };
+const switches = { sound_cues: false, spoken_cues: false, meeting_prompts: true };
 H.routes["/api/settings"] = () => ({ ok: true, settings: { switches: { ...switches } } });
 H.routes["/api/options"] = ({ body }) => {
   switches[body.key] = body.value;
@@ -1923,7 +1923,7 @@ await step("key");
 const before = part("step-main");
 const changes = () => H.sent("/api/options").map((r) => r.body);
 const initial = changes();
-for (const key of ["sound_cues", "meeting_prompts"]) {
+for (const key of ["sound_cues", "spoken_cues", "meeting_prompts"]) {
   const button = { dataset: { action: "option", key }, setAttribute() {},
     getAttribute: () => String(switches[key]) };
   await onClick({ target: { closest: (sel) => sel === "[data-action]" ? button : null } });
@@ -1940,7 +1940,136 @@ return { initial, before, changes: changes(), after: part("step-main"),
     assert 'aria-checked="true" data-action="option" data-key="meeting_prompts"' in result["before"]
     assert result["changes"] == [
         {"key": "sound_cues", "value": True},
+        {"key": "spoken_cues", "value": True},
         {"key": "meeting_prompts", "value": False},
     ]
     assert 'aria-checked="true" data-action="option" data-key="sound_cues"' in result["after"]
     assert 'aria-checked="false" data-action="option" data-key="meeting_prompts"' in result["after"]
+
+
+def test_setup_offers_the_chosen_language_before_downloading_any_model(tmp_path):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_size: 2508532829 };
+const speech = { language: "auto", model: "auto",
+  languages: [
+    { value: "auto", label: "Auto", ready: false, needs: "Parakeet v3", size: 2508532829 },
+    { value: "hi", label: "Hindi", ready: false, needs: "Qwen3-ASR", size: 1890000000 },
+  ],
+  models: [
+    { value: "auto", label: "Automatic", speaks: true, downloaded: false },
+    { value: "whisper:small", label: "Whisper small", speaks: true,
+      downloaded: false, size: 486e6 },
+    { value: "whisper:small.en", label: "English only", speaks: false, downloaded: false },
+  ] };
+H.routes["/api/speech"] = () => ({ ok: true, ...speech });
+H.routes["/api/options"] = ({body}) => {
+  speech.language = body.value;
+  speech.model = "qwen3-asr";
+  service.model_needed = speech.model;
+  return { ok: true, settings: {} };
+};
+const downloads = [];
+H.routes["/api/model/download"] = () => {
+  downloads.push(service.model_needed);
+  service.model_download = { state: "downloading", model: speech.model, percent: 23 };
+  return { ok: true, started: true, ...service };
+};
+await open();
+const first = part("step-main");
+chooseSpeech("model", "whisper:small");
+const smaller = part("step-main");
+await click({action:"speech-cancel"});
+const cancelled = part("step-main");
+chooseSpeech("language", "hi");
+const preview = { main: part("step-main"), status: part("status-model"), on: part("step-on"),
+  posts: H.sent("/api/options").length + downloads.length };
+await click({ action: "speech-confirm" });
+return { first, smaller, cancelled, preview, downloads, main: part("step-main"),
+  changes: H.sent("/api/options").map((r) => r.body) };
+""",
+    )
+    assert 'data-input="speech-language"' in result["first"]
+    assert "English only" not in result["first"]
+    assert "486 MB" in result["smaller"] and "Download and use" in result["smaller"]
+    assert "speech-confirm" not in result["cancelled"]
+    preview = result["preview"]
+    assert "Qwen3-ASR" in preview["main"] and "1.9 GB" in preview["main"]
+    assert "2.5 GB" not in preview["main"] + preview["status"]
+    assert "model-download" not in preview["main"] and "Continue" not in preview["on"]
+    assert not preview["posts"]
+    assert result["changes"] == [{"key": "language", "value": "hi"}]
+    assert result["downloads"] == ["qwen3-asr"]
+    assert 'aria-valuenow="23"' in result["main"]
+
+
+def test_setup_shows_load_error_and_uses_only_a_working_fallback(tmp_path):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+const preferred = "parakeet-tdt-0.6b-v3";
+service = { state: "idle", model_ready: false, model_needed: preferred, model_size: 2508532829,
+  model_download: { state: "failed", model: preferred, load_failed: true, error: "Bad <model>" } };
+await open();
+const failed = { main: part("step-main"), status: S.status, done: stepDone("model") };
+await step("try");
+const blocked = part("step-state");
+service = { ...service, model_ready: true, model: "parakeet-tdt-0.6b-v2",
+  model_upgrade: preferred };
+await loadHealth();
+await step("model");
+const fallback = { main: part("step-main"), done: stepDone("model") };
+service.model_download = { state: "loading", model: preferred };
+await loadHealth();
+const loading = { main: part("step-main"), done: stepDone("model") };
+service.model_download = { state: "failed", model: "small", error: "Older failure" };
+await loadHealth();
+const unrelated = part("step-main");
+service.model_download_for = "meetings";
+service.model_download = { state: "downloading", model: "small", percent: 90 };
+await loadHealth();
+return { failed, blocked, fallback, loading, unrelated, meetings: part("step-main") };
+""",
+    )
+    failed = result["failed"]
+    assert not failed["done"] and "Bad &lt;model&gt;" in failed["main"]
+    assert "Try again" in failed["main"] and "couldn’t load" in failed["main"]
+    assert "Download the speech model" not in failed["status"]["detail"]
+    assert "Review and retry" in result["blocked"]
+    assert result["fallback"]["done"] and "Parakeet v2 is ready" in result["fallback"]["main"]
+    assert "Try again" in result["fallback"]["main"]
+    assert (
+        result["loading"]["done"] and "keep dictating with Parakeet v2" in result["loading"]["main"]
+    )
+    assert "Older failure" not in result["unrelated"]
+    assert "Optional upgrade" in result["unrelated"] and "2.5 GB" in result["unrelated"]
+    assert "meeting model is downloading" in result["meetings"]
+    assert "model-download" not in result["meetings"]
+
+
+def test_preview_plays_once_on_request_and_does_not_change_preferences(tmp_path):
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+H.routes["/api/settings"] = () => ({ok:true, settings:{switches:{spoken_cues:false}}});
+let busy;
+H.routes["/api/setup/prompts"] = () => {
+  busy = part("step-main");
+  return {ok: true};
+};
+await open();
+await step("key");
+const before = H.sent("/api/setup/prompts").length;
+await click({action:"setup-prompts"});
+return { before, busy, after: part("step-main"), count: H.sent("/api/setup/prompts").length,
+  saves: H.sent("/api/options").length, recordings: H.sent("/api/meeting/start").length };
+""",
+    )
+    assert result["before"] == result["saves"] == result["recordings"] == 0
+    assert result["count"] == 1 and "disabled>Playing…" in result["busy"]
+    assert "Hear voice prompts" in result["after"] and "No recording" in result["after"]

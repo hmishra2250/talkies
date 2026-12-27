@@ -251,6 +251,9 @@ class BehaviorConfig:
     other_sound: str = "leave"
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
+    # Spoken before hands-free dictation or a voice note starts, and after it stops.
+    # Held dictation and commands use short tones, so key release never waits for speech.
+    spoken_cues: bool = False
     # Spoken locally before opening a meeting and after closing it. Others may hear the speakers.
     meeting_prompts: bool = False
     # The pill shows the words heard so far while you dictate (the pasted text is still the
@@ -405,6 +408,7 @@ SWITCHES = (
     "learn_from_edits",
     "screen_ocr",
     "sound_cues",
+    "spoken_cues",
     "meeting_prompts",
     "keep_dictation_audio",
     "keep_note_audio",
@@ -766,6 +770,8 @@ screen_ocr = false
 other_sound = "leave"
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
+# Say the start and stop of hands-free dictation and voice notes. Held dictation uses tones.
+spoken_cues = false
 # Say "Starting recording" before opening meeting inputs and "Recording stopped" after closing.
 meeting_prompts = false
 # Show the words heard so far in the pill while you dictate.

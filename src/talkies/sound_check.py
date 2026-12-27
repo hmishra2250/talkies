@@ -17,7 +17,6 @@ from typing import Any
 
 from . import systap
 from .audio import SYSTEM_AUDIO_PIPE, AudioError, AudioRecorder, recorder_kind
-from .capture import LateSource
 from .mic_meter import UNASKED_SECONDS, MicMeter, Source, _FfmpegSource, open_microphone
 from .platform import IS_MACOS
 
@@ -61,6 +60,7 @@ class SoundCheck:
         self._id = ""
         self._state = "idle"
         self._meters: dict[str, MicMeter] = {}
+        self._closing: list[MicMeter] = []
         self._sources: dict[str, str] = {}
         self._permissions: dict[str, str] = {}
         self._last: dict[str, Any] = {}
@@ -68,8 +68,13 @@ class SoundCheck:
         self._timer: threading.Timer | None = None
 
     def start(self) -> dict[str, Any]:
-        with self._lock:
+        with self.service._capture_lock, self._lock:
+            if self.service.first_run.previewing:
+                raise RuntimeError("Wait until the recording prompts have finished playing.")
             self.stop()
+            self._closing = [
+                meter for meter in [*self._closing, *self._meters.values()] if meter.in_use
+            ]
             self.service.first_run.meter.stop()
             # Resolve the microphone just as a recording does. Keep both selections fixed for
             # this check, even if Settings changes while the inputs are opening.
@@ -84,13 +89,11 @@ class SoundCheck:
             permissions = self._permissions
             self._meters = {
                 "microphone": MicMeter(
-                    lambda _device: LateSource(lambda: _open_input(microphone, config)),
+                    lambda _device: _open_input(microphone, config),
                     clock=self.clock,
                 ),
                 "call": MicMeter(
-                    lambda _device: LateSource(
-                        lambda: self._open_call(config, sources, permissions)
-                    ),
+                    lambda _device: self._open_call(config, sources, permissions),
                     clock=self.clock,
                 ),
             }
@@ -129,6 +132,16 @@ class SoundCheck:
         assert device is not None
         sources["call"] = device
         return _open_input(device, config)
+
+    @property
+    def running(self) -> bool:
+        with self._lock:
+            self._closing = [meter for meter in self._closing if meter.in_use]
+            return (
+                self._state == "checking"
+                or bool(self._closing)
+                or any(meter.in_use for meter in self._meters.values())
+            )
 
     def read(self, token: str) -> dict[str, Any]:
         with self._lock:

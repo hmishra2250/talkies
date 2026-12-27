@@ -33,9 +33,13 @@ window and carry on later: it opens where you left off. **Go through setup again
 under General, opens it.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
-- **Speech model.** You can continue setup during the download. If an installed model can
-  handle your language, Speech shows which one is running while the preferred model is
-  missing. Download it there or retry a failed download.
+- **Speech model.** Choose your language before downloading. For Hindi or Hinglish, choose
+  **Hindi**. Leave the model on **Automatic** or choose one of the models that can handle
+  your language. Check the model name and size, then choose **Download** or **Download and
+  use**. You can set up permissions and your microphone while it downloads. Wait for the
+  model to be ready before **Try it**. If an installed model already works, the upgrade
+  is optional. If the files arrived but the model failed to load, **Try again** uses the
+  files on this computer.
 - **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
   is ticked within a few seconds of being allowed, and Talkies starts hearing the talk key without
   a restart where the system lets it. Where macOS only tells an app when it starts, Talkies starts
@@ -44,10 +48,19 @@ under General, opens it.
 - **Microphone.** Choose one, and a line moves as you talk. The microphone is open only while this
   step is on screen, three minutes at most, and the sound is measured and dropped: nothing is
   recorded or saved.
-- **Talk key.** Press it to light up the keycap. This step records nothing. You can turn on
-  **Start and stop tones** here and hear them during **Try it**. The rising tone means the mic
-  is ready and the falling tone means capture ended. Check the result to see whether your words
-  were pasted or saved. **Spoken meeting prompts** are a separate choice. Both start off.
+- **Talk key.** Press it to light up the keycap. Choose **Hear voice prompts** to preview
+  the two English phrases without recording or changing a setting. All three feedback
+  options start off.
+  - **Start and stop tones** gives you a rising tone when the mic is ready and a falling
+    tone when capture ends. Try these during **Try it**.
+  - **Spoken recording prompts** says “Starting recording” before opening the mic for a
+    voice note or a dictation started hands-free. Wait for the recording indicator or the
+    rising tone before speaking. “Recording stopped” replaces the falling tone. Check the
+    result to see whether your words were pasted or saved. Held dictation and commands use
+    short tones so you can speak right away. Locking an existing dictation hands-free or
+    turning it into a note keeps the original cues.
+  - **Spoken meeting prompts** controls the same phrases separately for meetings. People
+    nearby may hear your speakers.
 - **What to keep.** See [below](#what-talkies-keeps).
 - **Connect your assistants.** Lists which of Claude Code, Claude Desktop, Codex and Cursor are on
   this computer, with what each would then read, and connects one with a press ([more](mcp.md)).
@@ -2763,7 +2776,9 @@ Useful defaults:
 | `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
-| `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
+| `behavior.sound_cues` | `false` | Short tones when the microphone is ready and when capture ends for dictation, commands and voice notes. A spoken stop replaces the falling tone |
+| `behavior.spoken_cues` | `false` | Spoken start and stop for voice notes and dictation started hands-free. Held dictation and commands use short tones |
+| `behavior.meeting_prompts` | `false` | Spoken start and stop for meetings, including automatic recordings |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |

@@ -152,7 +152,9 @@ class Hearing:
             self._hush()
             self._publish(service._recording_state())
             return
-        if active.mode != "meeting" and behavior.sound_cues:
+        if active.mode != "meeting" and (
+            behavior.sound_cues or (behavior.spoken_cues and not active.spoken_prompt)
+        ):
             # In order on one thread: the cue is heard before the speakers go quiet.
             service.speakers.play("start")
         self._hush()

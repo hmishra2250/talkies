@@ -364,7 +364,9 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         if active.mode == "meeting":
             if service.config.behavior.meeting_prompts:
                 service.speakers.meeting_prompt("stopped")
-        elif service.config.behavior.sound_cues:
+        elif active.spoken_prompt:
+            service.speakers.meeting_prompt("stopped")
+        elif service.config.behavior.sound_cues or service.config.behavior.spoken_cues:
             with contextlib.suppress(RuntimeError):
                 service.speakers.play("stop")
         captured = _wav_seconds(path)

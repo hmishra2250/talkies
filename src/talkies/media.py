@@ -127,7 +127,7 @@ class Speakers:
         return self._worker.submit(self._guard, lambda: self._play(cue))
 
     def meeting_prompt(self, word: Literal["starting", "stopped"]) -> None:
-        """Play a fixed phrase with the capture lock held and both inputs closed.
+        """Play a fixed phrase with the capture lock held and all recording inputs closed.
 
         Do not queue speech on the tone worker: it could play during the meeting or the
         next dictation. A broken player must never prevent recording or saving.
@@ -148,7 +148,7 @@ class Speakers:
                 # PulseAudio can take two seconds to drain even a one-second clip.
                 subprocess.run([*command, str(path)], capture_output=True, timeout=2.5, check=True)
         except Exception:
-            LOG.warning("Could not play the meeting prompt", exc_info=True)
+            LOG.warning("Could not play the recording prompt", exc_info=True)
 
     def _play(self, cue: str) -> None:
         command = None if IS_MACOS else player()

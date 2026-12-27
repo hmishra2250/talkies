@@ -119,6 +119,8 @@ const S = {
   toolsSig: "",
   meaningAsked: false, // finding by meaning was switched on, and waits for its download's button
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  setupSavingSpeech: false, // wait for the chosen model and its size before offering Download again
+  previewingPrompts: false,
   modelRefused: "", // why it answered no: setup's step says so until the next press
   update: null, // Settings' Updates: this build and what the last check found (/api/update)
   updateSig: "",

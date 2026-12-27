@@ -568,8 +568,9 @@ function modelMissing() {
 function modelStep(service, ok) {
   // A download of the model for meetings is shown under Settings, Meetings, not here.
   const download = service.model_download_for === "meetings" ? {} : service.model_download || {};
-  const name = modelName(download.model || service.model_needed);
-  const size = sizeLabel(download.total || service.model_size);
+  const current = modelState(service);
+  const name = current.target;
+  const size = current.size;
   const better = Boolean(service.model_ready && service.model_upgrade);
   let detail = better
     ? `${name}${size ? `, ${size}` : ""}: fewer mistakes than ${modelName(service.model)}, which you dictate with until it’s here.`
@@ -586,14 +587,15 @@ function modelStep(service, ok) {
   } else if (download.state === "loading") {
     detail = "Downloaded. Getting it ready…";
     extra = '<span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i style="width:100%"></i></span>';
-  } else if (download.state === "failed") {
-    detail = `Couldn’t download it. ${String(download.error || "Something went wrong").replace(/\.$/, "")}.`;
+  } else if (current.failed) {
+    detail = `Couldn’t ${current.loadFailed ? "load" : "download"} it. ${current.error}.`;
     action = '<button type="button" class="btn pri" data-action="model-download">Try again</button>';
   } else {
     action = `<button type="button" class="btn pri" data-action="model-download"${S.modelAsked ? " disabled" : ""}>Download</button>`;
   }
-  const tone = download.state === "failed" && !ok ? " err" : "";
-  return `<div class="row model-step" data-region="model-step"><span class="row-i"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span></span><span class="step"><span>${better ? "Download the better speech model" : "Download the speech model"}</span><span class="s${tone}">${esc(detail)}</span>${extra}</span>${action}</div>`;
+  const tone = current.failed && !ok ? " err" : "";
+  const title = current.loadFailed ? "Load the speech model" : better ? "Download the better speech model" : "Download the speech model";
+  return `<div class="row model-step" data-region="model-step"><span class="row-i"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span></span><span class="step"><span>${title}</span><span class="s${tone}">${esc(detail)}</span>${extra}</span>${action}</div>`;
 }
 
 function megabytes(bytes) {
@@ -608,7 +610,9 @@ function sizeLabel(bytes) {
 }
 
 async function downloadModel(body = {}) {
+  if (S.modelAsked) return;
   S.modelAsked = true;
+  S.fetched = null;
   S.modelRefused = "";
   updatePage();
   try {

@@ -1,4 +1,4 @@
-"""Feedback must stay outside meeting audio, including on failed or overlapping starts."""
+"""Spoken feedback stays outside captured audio and held shortcuts never wait for it."""
 
 import subprocess
 import wave
@@ -62,11 +62,77 @@ def test_stop_tone_follows_recorder_shutdown_without_meeting_speech(tmp_path, mo
     assert events == ["open", "start", "closed", "stop"]
 
 
-def test_failed_shutdown_never_says_stopped(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["dictation", "note"])
+@pytest.mark.parametrize("tones", [False, True])
+def test_spoken_dictation_and_notes_frame_capture(tmp_path, monkeypatch, mode, tones):
+    instance = service(tmp_path, monkeypatch)
+    events = track_capture(instance, monkeypatch)
+    assert not instance.config.behavior.spoken_cues
+    monkeypatch.setattr(media, "player", lambda: ["pw-play"])
+    instance.set_option("spoken_cues", True)
+    assert load_config(config_dir() / "config.toml").behavior.spoken_cues
+    instance.config.behavior.sound_cues = tones
+    instance.start(mode, hands_free=True)
+    with pytest.raises(RuntimeError, match="Already recording"):
+        instance.start(mode, hands_free=True)
+    instance.stop(cancelled=True)
+    expected = ["starting", "open", *(["start"] if tones else []), "closed", "stopped"]
+    assert events == expected
+
+
+@pytest.mark.parametrize("mode", ["dictation", "command"])
+@pytest.mark.parametrize("tones", [False, True])
+def test_spoken_cues_use_fast_tones_for_held_shortcuts(tmp_path, monkeypatch, mode, tones):
+    instance = service(tmp_path, monkeypatch)
+    events = track_capture(instance, monkeypatch)
+    instance.config.behavior.spoken_cues = True
+    instance.config.behavior.sound_cues = tones
+    instance.start(mode)
+    instance.stop(cancelled=True)
+    assert events == ["open", "start", "closed", "stop"]
+
+
+@pytest.mark.parametrize("becomes_note", [False, True])
+def test_locking_held_dictation_never_adds_spoken_audio(tmp_path, monkeypatch, becomes_note):
+    instance = service(tmp_path, monkeypatch)
+    events = track_capture(instance, monkeypatch)
+    instance.config.behavior.spoken_cues = True
+    instance.start("dictation")
+    if becomes_note:
+        instance._dictation_to_note(instance.active)
+    else:
+        instance.set_hands_free()
+    instance.stop(cancelled=True)
+    assert events == ["open", "start", "closed", "stop"]
+
+
+def test_spoken_pair_uses_start_choice_when_switch_changes(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    events = track_capture(instance, monkeypatch)
+    instance.config.behavior.spoken_cues = True
+    instance.start("dictation", hands_free=True)
+    instance.config.behavior.spoken_cues = False
+    instance.stop(cancelled=True)
+    assert events == ["starting", "open", "closed", "stopped"]
+
+
+def test_dictation_speech_does_not_enable_meeting_prompts(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    events = track_capture(instance, monkeypatch)
+    instance.config.behavior.spoken_cues = True
+    instance.config.behavior.sound_cues = True
+    instance.start("meeting")
+    instance.stop()
+    assert events == ["open", "closed"]
+
+
+@pytest.mark.parametrize("mode", ["meeting", "dictation", "note"])
+def test_failed_shutdown_never_says_stopped(tmp_path, monkeypatch, mode):
     instance = service(tmp_path, monkeypatch)
     events = track_capture(instance, monkeypatch)
     instance.config.behavior.meeting_prompts = True
-    instance.start("meeting")
+    instance.config.behavior.spoken_cues = True
+    instance.start(mode, hands_free=True)
     with monkeypatch.context() as patch:
 
         def failed():
@@ -81,17 +147,19 @@ def test_failed_shutdown_never_says_stopped(tmp_path, monkeypatch):
     assert events[-2:] == ["closed", "stopped"]
 
 
-def test_failed_open_never_claims_success(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["meeting", "dictation", "note"])
+def test_failed_open_never_claims_success(tmp_path, monkeypatch, mode):
     instance = service(tmp_path, monkeypatch)
     events = track_capture(instance, monkeypatch)
     instance.config.behavior.meeting_prompts = True
+    instance.config.behavior.spoken_cues = True
 
     def fail(*args, **kwargs):
         raise RuntimeError("cannot open")
 
     monkeypatch.setattr(instance.recorder, "start", fail)
     with pytest.raises(RuntimeError, match="cannot open"):
-        instance.start("meeting")
+        instance.start(mode, hands_free=True)
     assert events == ["starting"]
 
 
@@ -101,6 +169,8 @@ def test_missing_playback_does_not_break_meeting_capture(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "player", lambda: None)
     with pytest.raises(ValueError, match="player"):
         instance.set_option("meeting_prompts", True)
+    with pytest.raises(ValueError, match="player"):
+        instance.set_option("spoken_cues", True)
     instance.config.behavior.meeting_prompts = True
     instance.start("meeting")
     assert instance.stop()["ok"]

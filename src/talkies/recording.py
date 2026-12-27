@@ -47,6 +47,8 @@ class ActiveRecording:
     target_window_id: str | None = None
     app_name: str | None = None
     hands_free: bool = False
+    # Paired at start, even when held dictation later becomes hands-free or a voice note.
+    spoken_prompt: bool = False
     live: LiveTranscript | None = None  # transcribes meetings and notes while they record
     # Tells the people on the call apart while a meeting records (live_speakers.py).
     speakers: live_speakers.LiveSpeakers | None = None
