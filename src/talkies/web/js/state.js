@@ -179,9 +179,10 @@ const draftOf = (item) => S.drafts.get(item?.id)?.text ?? null;
 
 function keepDraft(item, text) {
   if (!item) return;
-  const from = S.drafts.get(item.id)?.from ?? item.text;
+  const draft = S.drafts.get(item.id);
+  const from = draft?.from ?? item.text;
   if (text === from) S.drafts.delete(item.id);
-  else S.drafts.set(item.id, { from, text });
+  else S.drafts.set(item.id, { from, text, shown: draft?.shown ?? item.shown });
 }
 
 function startEditing(item) {

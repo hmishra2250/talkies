@@ -6425,8 +6425,15 @@ class TalkiesService:
             # labelling none would leave the note's transcript empty.
             raise ValueError("This meeting has no timed lines to label by voice")
         # A long meeting takes minutes: done in the background, as after a meeting.
-        self.store.update_metadata(transcript_id, {"voices_status": "working"})
-        self._separate_voices_later(transcript_id, path, delete_audio=False)
+        with self._writing_lock:
+            if transcript_id in self._deleting:
+                raise RuntimeError("It is being deleted or redacted")
+            if problem := _changed_since(row, self.store.get(transcript_id)):
+                raise RuntimeError(problem)
+            if transcript_id in self._separating:
+                raise ValueError("Already telling the voices in this meeting apart")
+            self.store.update_metadata(transcript_id, {"voices_status": "working"})
+            self._separate_voices_later(transcript_id, path, delete_audio=False)
         return {"ok": True, "transcript_id": transcript_id, "working": True}
 
     def _separate_voices(self, transcript_id: int, path: Path) -> dict[str, Any]:
@@ -6845,7 +6852,14 @@ class TalkiesService:
         started = time.perf_counter()
         raw_text, metadata = self._transcribe_with(model, path, item)
         seconds = time.perf_counter() - started
-        self._keep_compared(transcript_id, model, (raw_text, metadata))
+        # A comparison can outlive the audio it read. Never return or cache a
+        # second transcript after the recording was removed or redacted.
+        with self._writing_lock:
+            if transcript_id in self._deleting:
+                raise RuntimeError("It is being deleted or redacted")
+            if problem := _changed_since(item, self.store.get(transcript_id)):
+                raise RuntimeError(problem)
+            self._keep_compared(transcript_id, model, (raw_text, metadata))
         return {
             "ok": True,
             "transcript_id": transcript_id,
@@ -7560,12 +7574,16 @@ class TalkiesService:
                 transcript_id=transcript_id,
                 max_chars=WRITE_UP_HANDOFF_CHARS,
             )
-        row = self._saved_meeting(transcript_id)
-        meeting_id = int(row["id"])
         with self._writing_lock:
+            # Read the transcript and reserve it together. Redaction cannot
+            # finish between reading the old words and starting the write-up.
+            row = self._saved_meeting(transcript_id)
+            meeting_id = int(row["id"])
+            if meeting_id in self._deleting:
+                raise RuntimeError("It is being deleted or redacted")
             if meeting_id in self._writing_up:
                 raise RuntimeError("Already writing up this meeting")
-            now = earlier_text.metadata_of(self.store.get(meeting_id) or {})
+            now = earlier_text.metadata_of(row)
             if now.get("corrected") and not replace_corrected:
                 raise ValueError(
                     "You have corrected these notes by hand, and new ones would replace that. "
@@ -8002,18 +8020,23 @@ class TalkiesService:
                 )
         return ""
 
-    def correct_text(self, transcript_id: int, text: str) -> dict[str, Any] | None:
+    def correct_text(
+        self, transcript_id: int, text: str, *, shown: str = ""
+    ) -> dict[str, Any] | None:
         """The user's correction in History, kept in History and in the meeting's or voice
         note's Markdown file alike. None if there is no such transcript."""
 
-        row = self.store.get(transcript_id)
-        if row is None:
-            return None
-        metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        # A write-up from before Talkies kept track of all it was made from: of what is here now.
-        if basis := notefile.summary_before_change(row, metadata):
-            self.store.update_metadata(transcript_id, basis)
-        with self._voices_lock:  # which may be putting other voices on the lines just now
+        with self._voices_lock:  # also held when a meeting is redacted
+            row = self.store.get(transcript_id)
+            if row is None:
+                return None
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            # Older windows have no revision. They can never overwrite a redaction.
+            if metadata.get("redacted") and not shown:
+                raise ValueError(earlier_text.CHANGED)
+            earlier_text.check_shown(row, shown)
+            if basis := notefile.summary_before_change(row, metadata):
+                self.store.update_metadata(transcript_id, basis)
             updated = self.store.update_text(transcript_id, text)
         if updated is None:
             return None
@@ -8169,7 +8192,16 @@ class TalkiesService:
 
         if not create:
             return current()
-        with self._chat_create:  # two first questions at once make one thread, not two
+        # A new saved chat must be visible to a redaction before it starts
+        # clearing sessions. A live chat still only needs the creation lock.
+        saved = isinstance(target, dict)
+        with self._chat_create, self._writing_lock if saved else contextlib.nullcontext():
+            if saved:
+                key = int(target["id"])
+                if key in self._deleting:
+                    raise RuntimeError("It is being deleted or redacted")
+                if problem := _changed_since(target, self.store.get(key)):
+                    raise RuntimeError(problem)
             found = current()
             if found:
                 return found

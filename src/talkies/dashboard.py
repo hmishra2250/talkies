@@ -472,7 +472,7 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return word_times.for_window(_parse_metadata(row))
 
-    def update_text(self, transcript_id: int, text: str) -> dict[str, object]:
+    def update_text(self, transcript_id: int, text: str, *, shown: str = "") -> dict[str, object]:
         if not text.strip():
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Transcript text cannot be empty")
         if not hasattr(self.store, "update_text"):
@@ -481,7 +481,10 @@ class _DashboardContext:
         # The service keeps a meeting's or voice note's Markdown file in step (correct_text).
         correct = getattr(self.target, "correct_text", None)
         if callable(correct):
-            result = correct(transcript_id, text)
+            try:
+                result = correct(transcript_id, text, shown=shown)
+            except ValueError as exc:
+                raise DashboardError(HTTPStatus.CONFLICT, str(exc)) from exc
             if not result:
                 raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
             item = self._with_way_back(before, self.get(transcript_id))
@@ -1349,7 +1352,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             payload = self._read_json()
             text = str(payload.get("text", ""))
             before = str(self.server.context.get(transcript_id).get("text") or "")
-            item = self.server.context.update_text(transcript_id, text)
+            item = self.server.context.update_text(
+                transcript_id, text, shown=str(payload.get("shown") or "")
+            )
             learned = self.server.context.learned(transcript_id, before, text)
             self._send_json({"ok": True, "item": item, "learned": learned})
         except DashboardError as exc:
