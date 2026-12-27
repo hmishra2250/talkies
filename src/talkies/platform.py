@@ -5,6 +5,7 @@ import errno
 import os
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 IS_MACOS = sys.platform == "darwin"
@@ -17,7 +18,24 @@ def disk_full(exc: BaseException | None) -> bool:
     if isinstance(exc, OSError) and exc.errno in {errno.ENOSPC, errno.EDQUOT}:
         return True
     said = str(exc).casefold()
-    return "disk is full" in said or "no space left" in said
+    if "disk is full" in said or "no space left" in said:
+        return True
+    # With no room even for the journal beside the history, SQLite says that it can't open it.
+    code = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF
+    return code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR} and _no_room_for_history()
+
+
+def _no_room_for_history() -> bool:
+    """Tried, not looked up: a Mac's full disk still says that it has a megabyte free."""
+
+    from .config import state_dir
+
+    try:
+        with tempfile.TemporaryFile(dir=state_dir()) as tried:
+            tried.write(bytes(16384))
+    except OSError as exc:
+        return exc.errno in {errno.ENOSPC, errno.EDQUOT}
+    return False
 
 
 def in_words(exc: BaseException) -> str:
