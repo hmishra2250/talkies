@@ -89,6 +89,8 @@ class TranscriptionConfig:
     # model when the user asks (the window's Download button, the menu bar, or
     # `talkies download-model`); nothing downloads it on its own.
     offline: bool = True
+    # Explicitly reused cached model. Its loader stays offline even if offline is false.
+    local_model: str = ""
     # Keep the model loaded this long after the last use; releasing it restarts the service.
     model_idle_timeout_seconds: int = 1800
     # CPU threads for transcription; 0 picks the fastest for this machine.
@@ -259,6 +261,8 @@ class BehaviorConfig:
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
+    # Cached Parakeet live words on Apple silicon. Finals keep whole-file recognition.
+    streaming_dictation: bool = False
     # A hands-free dictation ends, and is pasted, once nothing has been said for a while
     # (stopping.py): "off", "short" (2.5 s), "normal" (3.5 s) or "long" (6 s).
     finish_when_quiet: str = "off"
@@ -415,6 +419,7 @@ SWITCHES = (
     "keep_meeting_audio",
     "live_transcription",
     "live_words",
+    "streaming_dictation",
     "copy_while_talking",
     "separate_channels",
     "stop_with_call",
@@ -776,6 +781,8 @@ spoken_cues = false
 meeting_prompts = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
+# Experimental cached Parakeet live words on Apple silicon; final recognition is unchanged.
+streaming_dictation = false
 # End a hands-free dictation, and paste it, once you have stopped talking: "off", or after a
 # "short" (2.5 seconds), "normal" (3.5) or "long" (6) silence.
 finish_when_quiet = "off"

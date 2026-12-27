@@ -24,7 +24,7 @@ from talkies.transcriber import ModelUnavailableError, TranscriptionError
 CHILD = """
 import os, socket, sys, time
 from dataclasses import replace
-from talkies import engine_process, outbound, own_words, transcriber
+from talkies import chunks, engine_process, outbound, own_words, transcriber
 
 class Engine:
     backend = "made/up"
@@ -58,6 +58,11 @@ class Told(Engine):  # a Whisper for many languages
 
 class Timed(Engine):
     def transcribe_words(self, samples, *, careful=False):
+        if self.how == "untimed-fallback":
+            return [(0.0, 1.0, "fallback")]
+        if self.how in {"inner", "empty-inner"}:
+            inner = [0.5, 0.75] if self.how == "inner" else []
+            return [(0.0, 1.0, "ABC-123", chunks.WordStarts([0.25], inner)), (1.0, 2.0, "b", None)]
         return [(0.0, 1.0, "careful" if careful else "quick", [0.25]), (1.0, 2.0, "b", None)]
 
 class Scoped(Timed):
@@ -111,6 +116,33 @@ def test_it_answers_as_the_engine_in_the_child_does(engine) -> None:
     assert one.transcribe_samples(np.ones(8000)) == [(0.0, 0.5, "float32 8000.0")]
     assert one.transcribe_words(np.ones(8)) == [(0.0, 1.0, "quick", [0.25]), (1.0, 2.0, "b", None)]
     assert one.transcribe_words(np.ones(8), careful=True)[0][2] == "careful"
+
+
+@pytest.mark.parametrize("how", ["inner", "empty-inner"])
+def test_identifier_evidence_survives_the_child_json_pipe(engine, how) -> None:
+    one = engine(how)
+    one.load()
+    result = one.transcribe_words(np.ones(8))
+    assert result == [(0.0, 1.0, "ABC-123", [0.25]), (1.0, 2.0, "b", None)]
+    assert all(len(segment) == 4 for segment in result)
+    assert isinstance(result[0][3], chunks.WordStarts)
+    assert result[0][3].inner == ([0.5, 0.75] if how == "inner" else [])
+    assert one.loaded
+
+
+def test_untimed_fallback_keeps_three_fields_on_a_word_request(engine) -> None:
+    one = engine("untimed-fallback")
+    one.load()
+    assert one.transcribe_words(np.ones(8)) == [(0.0, 1.0, "fallback")]
+
+
+def test_plain_word_starts_stay_plain_across_the_child_json_pipe(engine) -> None:
+    one = engine()
+    one.load()
+    result = one.transcribe_words(np.ones(8))
+    assert type(result[0][3]) is list
+    assert result[0][3] == [0.25]
+    assert result[1] == (1.0, 2.0, "b", None)
 
 
 def _vowels(seconds: float) -> np.ndarray:

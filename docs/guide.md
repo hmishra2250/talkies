@@ -79,6 +79,19 @@ Coming from another dictation app? The link under the steps opens
 
 How far you got is in `~/.local/state/talkies/setup.json`.
 
+### Reuse a downloaded speech model
+
+In setup’s speech model step, or in Settings under Speech, **Already on this computer**
+shows compatible models whose complete, supported files Talkies found in the shared model
+cache. Choose **Use this model** to select one without downloading it again. The size shown
+is the model files already here. Reusing a model keeps its speech loader offline, including
+after restarting Talkies, and preserves your general download preference. Talkies leaves files in place, so another app can keep using
+them. Only models that support your selected language appear.
+
+Talkies checks the copy again when you choose it. If it has disappeared or is incomplete,
+choose another model or download the recommended one. Loading can still fail if files are
+corrupt; setup reports that failure and offers the existing local retry.
+
 ## Home
 
 Home leads with what is waiting for you. A meeting in your calendar within the hour comes first (if
@@ -311,7 +324,8 @@ transcribed in full, quiet and whispered speech too: audio over 25 s goes in pie
 pause. Whisper still skips what its voice detector doesn't hear as speech, which can be quiet or
 whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (Settings, "Shows
 words as you speak"; off by default) the pill shows the last few words heard, about once a
-second; what is pasted is still the final transcription.
+second. On Apple silicon, you can try [streaming live words](streaming-preview.md) with
+Parakeet. Drafts may miss words. The normal final pass supplies the text you paste.
 
 The pill says "Listening", and the start sound plays, when the microphone's first sound arrives.
 Until then it says "Opening the microphone": a Bluetooth headset can take a second or more, and
@@ -777,6 +791,9 @@ Code said aloud is written as code in the Exact cleanup, and in your own cleanup
 | Say | Get |
 | --- | --- |
 | "camel case user id", "snake case user id" | `userId`, `user_id` (also kebab, pascal and constant case) |
+| "all caps server underscore key" | `SERVER_KEY` |
+| "lib slash v3 underscore one underscore zero dot json" | `lib/v3_1_0.json` |
+| "run with double dash log dash level equals info" | `run with --log-level=info` |
 | "npm test dash dash dry run", "python dash m pytest" | `npm test --dry-run`, `python -m pytest` |
 | "slash src slash index dot ts", "dot env" | `/src/index.ts`, `.env` |
 | "backtick git status backtick" | `` `git status` `` |
@@ -1106,7 +1123,12 @@ your default.
   restart forgets it.
 
 Each mode's card shows one sentence before and after, cleaned by the same code as your dictations.
-A model's part isn't shown there. To make a mode of your own, copy one and change its name, apps,
+Type up to 1,000 characters in **Try your words** and choose **Try sample** to compare your
+saved modes. **Reset sample** brings back the example. This local preview skips recognition,
+app and website styles, project context and model rewrites. It leaves your clipboard and History
+alone. Leaving Modes clears your sample.
+
+To make a mode of your own, copy one and change its name, apps,
 shortcut, cleanup level, any one switch, its [cue words](#cue-words), or its rewrite: an instruction for the model under [Edit
 text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. Keep it short
 all the same: a model on your computer may miss rules in a long one, and has 4 seconds before your
@@ -1359,6 +1381,7 @@ talkies transcribe interview.m4a                 # text on stdout
 talkies transcribe talk.mp4 -o talk.srt          # SRT subtitles (or .vtt, .json, .txt)
 talkies transcribe *.mp3 -f vtt                  # several: writes each FILE.vtt beside it
 talkies transcribe call.wav --model whisper:small.en
+talkies transcribe instructions.wav --written   # write spoken paths and developer numbers
 ```
 
 With several files, one whose text or subtitles file is there already is left out, and you are told;
@@ -1366,7 +1389,11 @@ With several files, one whose text or subtitles file is there already is left ou
 
 Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
 84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
-Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.
+Fillers, replacements and dictionary spellings apply as in meetings. Add **`--written`** to
+format spoken code and developer numbers locally, for example “src slash index dot ts” becomes
+“src/index.ts” and “port eighty eighty” becomes “port 8080”. It works with `--speakers` and each
+output format. Other spoken commands, such as “new paragraph”, stay as words. Review the result
+before using a path, identifier or number. Without `--written`, this formatting stays off.
 On a 10-core Apple Silicon Mac with Parakeet v2, one 30-minute file took 32 s and at most 2.9 GB;
 in a 3-minute test of 24 sentences every cue fell inside the sentence it belongs to, and each
 sentence's first cue started within 0.2 s of it.
@@ -1435,6 +1462,24 @@ it. It can be CSV (what is heard, what to write), one word on each line, or JSON
 an entry that begins with `=`, `+`, `-` or `@` has an apostrophe before it, so that a spreadsheet
 doesn't work it out as a formula. What came from files is taken out with
 `talkies import file --undo`.
+
+### Coming from Hex
+
+Export a Hex words file. In **Settings › Connections › Move from another app**, select **Choose file…**
+and review what will be added before pressing **Import**. Existing entries keep their current
+spelling, and the preview explains conflicts and unsupported rules. Replacements apply across
+apps. **Remove…** covers every dictionary file imported so far and keeps entries changed since.
+
+You can also preview with `talkies import names.hexwords`. Talkies reads
+version 1 vocabulary and replacements. A Hex vocabulary CSV also works if you keep the
+**Term (required)** and **Sounds like** headings. The term is the spelling you want.
+For example, a term of “Talkies” with “talk keys, talk ease” adds the word “Talkies” and two
+replacements that both write “Talkies”. These replacements apply across apps.
+
+Check the preview before adding `--apply`. Use `--only words` to take just the spellings.
+Talkies keeps existing entries and skips rules that would delete words. The preview lists
+what stays behind. `talkies import file --undo` covers all dictionary files imported so far.
+It keeps entries you have since changed. The original Hex file stays untouched.
 
 ### Coming from Wispr Flow
 
@@ -1784,6 +1829,10 @@ pressed and no app is touched. Private and discarded items don't have the button
 - **The text before is kept.** **Put it back** restores it, with its mode and your corrections, and
   then the new one can be put back in turn. However many modes you try, the text kept is the one
   from before the first try, or the last one you corrected yourself.
+- **Earlier versions** lists up to five saved transcripts with the model, mode and time they were
+  kept. Choose **Restore version** to use one. Your current text becomes available to restore in
+  turn. Versions stay locally with this History item and are removed with it. They do not appear
+  in assistant reads or searches. Meetings keep no earlier versions.
 - **Your own corrections** are replaced only after you confirm it on the page. If you correct or
   discard the item while it is being transcribed, it stays as you left it. It also stays if its
   recording is deleted meanwhile, because the time you keep dictations for is over.
@@ -2785,6 +2834,7 @@ Useful defaults:
 | `behavior.spoken_cues` | `false` | Spoken start and stop for voice notes and dictation started hands-free. Held dictation and commands use short tones |
 | `behavior.meeting_prompts` | `false` | Spoken start and stop for meetings, including automatic recordings |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.streaming_dictation` | `false` | Experimental incremental preview for Parakeet on Apple silicon when live words and the pill are enabled |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
@@ -3045,3 +3095,24 @@ So do `talkies stop` and `talkies cancel`, as there is nothing to end.
 it says so and exits with status 1. Run it again when that is done. To restart it all the same, use
 `talkies restart --force` on Linux, or quit Talkies from its menu and open it again on a Mac. A
 recording ends there; its audio is kept.
+
+
+### Meeting chapters
+
+In a saved meeting’s Transcript tab, expand **Chapters** to skim suggested topics.
+Choose a chapter’s timestamp to listen from its beginning. Decisions and open actions
+with a matching passage appear underneath, with their own source timestamps. Without
+an audio file the index still reads as text. **Find in this meeting** locates the words
+used for a title in the transcript.
+
+Chapter titles quote the transcript. Boundaries follow topic cues, silences or changes
+in vocabulary, with a new section at about four minutes in a continuous discussion.
+They are navigation suggestions. Check the linked passage before acting on an item.
+Outcomes inferred from speech without a write-up say **unconfirmed**. A stale write-up
+contributes no outcomes. Chapters are rebuilt locally when you open the meeting and
+never sent to a writing provider. Replacing the transcript without valid word times
+removes the index. Deleting the meeting removes its source.
+
+Connected assistants can use `get_chapters` to read the same index, optionally filtered
+by words in its titles or linked outcomes. Private, discarded and inaccessible meetings
+remain unavailable to them.

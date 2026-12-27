@@ -28,7 +28,9 @@ def add_parsers(subparsers: Any) -> None:
         "written to the other app or sent anywhere.",
     )
     parser.add_argument(
-        "app", nargs="?", help=f"{keys}, or a dictionary file (.csv, .json or one word a line)"
+        "app",
+        nargs="?",
+        help=f"{keys}, or a dictionary file (.csv, .json, .hexwords or one word a line)",
     )
     act = parser.add_mutually_exclusive_group()
     act.add_argument("--apply", action="store_true", help="import it")
@@ -111,9 +113,10 @@ def _which(args: argparse.Namespace) -> tuple[str, Path | None]:
     if name in move.APPS or (args.undo and name == move.FILE.key):
         return name, folder
     path = Path(name).expanduser()
-    if folder is None and not args.undo and (path.is_file() or path.suffix in (".csv", ".json")):
+    dictionary = path.suffix.casefold() in (".csv", ".json", ".hexwords")
+    if folder is None and not args.undo and (path.is_file() or dictionary):
         return move.FILE.key, path.resolve()
-    if args.undo and path.suffix in (".csv", ".json"):
+    if args.undo and dictionary:
         raise ImportProblem("Dictionary files are undone together: talkies import file --undo")
     return name, folder
 

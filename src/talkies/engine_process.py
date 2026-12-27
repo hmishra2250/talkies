@@ -162,7 +162,10 @@ class EngineProcess:
 
     def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         return [
-            tuple(segment) for segment in self._ask({"op": "words", "careful": careful}, samples)
+            (*segment[:3], chunks.WordStarts(segment[3], segment[4]))
+            if len(segment) == 5
+            else tuple(segment)
+            for segment in self._ask({"op": "words", "careful": careful}, samples)
         ]
 
     def close(self) -> threading.Thread:
@@ -402,7 +405,14 @@ def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
             return chunks.speech_chances(samples).tolist()
         words = getattr(engine, "transcribe_words", None)
         if request["op"] == "words" and words is not None:
-            return words(samples, careful=request["careful"])
+            # List subclasses lose attributes in JSON. Keep decoder evidence
+            # inside this private pipe, restoring the four-field result on receipt.
+            return [
+                (*segment, segment[3].inner)
+                if len(segment) == 4 and isinstance(segment[3], chunks.WordStarts)
+                else segment
+                for segment in words(samples, careful=request["careful"])
+            ]
         return engine.transcribe_samples(samples)
 
 

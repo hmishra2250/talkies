@@ -430,6 +430,7 @@ SPEECH_SETTINGS = (
     "vad_filter",
     "initial_prompt",
     "offline",
+    "local_model",
 )
 
 
@@ -3636,14 +3637,26 @@ class TalkiesService:
         def show(text: str) -> None:
             publish({"kind": PARTIAL_KIND, "text": partial_tail(text)})
 
-        active.words = LiveWords(
-            active.path,
-            transcribe,
-            show,
-            # Never loads the model itself: warm_model_in_background does, and a partial
-            # waiting on it would only hold up the final transcription.
-            ready=lambda: bool(transcriber.loaded),
+        # Only the in-process MLX engine owns a streaming cache. Keep the
+        # normal transcriber (including its Whisper fallback) for final text.
+        preview = (
+            getattr(transcriber, "engine", transcriber)
+            if self.config.behavior.streaming_dictation
+            else None
         )
+        if getattr(preview, "streaming_supported", False):
+            from .streaming import StreamWords
+
+            active.words = StreamWords(active.path, preview, show)
+        else:
+            active.words = LiveWords(
+                active.path,
+                transcribe,
+                show,
+                # Never loads the model itself: warm_model_in_background does, and a partial
+                # waiting on it would only hold up the final transcription.
+                ready=lambda: bool(transcriber.loaded),
+            )
         active.words.start()
 
     @staticmethod
@@ -5944,7 +5957,12 @@ class TalkiesService:
         }
 
     def put_back_transcript(
-        self, transcript_id: int, *, replace_corrected: bool = False, shown: str = ""
+        self,
+        transcript_id: int,
+        *,
+        replace_corrected: bool = False,
+        shown: str = "",
+        version: str = "",
     ) -> dict[str, Any]:
         """The text from before a recording was transcribed again, in History and in a voice note's
         file; the one it has now is kept in its place (earlier_text.py)."""
@@ -5958,7 +5976,7 @@ class TalkiesService:
         if row["status"] == "cancelled":
             raise RuntimeError("It was discarded: restore it first")
         earlier_text.check_shown(row, shown)
-        back = earlier_text.put_back(row, KEPT_ON_RETRY)
+        back = earlier_text.put_back(row, KEPT_ON_RETRY, version)
         if not replace_corrected and earlier_text.corrected(row):
             raise ValueError(earlier_text.CORRECTED)
         updated = self.store.update_transcription(
@@ -9204,6 +9222,15 @@ class TalkiesService:
             "meeting_reminder",
         }:
             return self._set_calendar(key, value)
+        if key == "reuse_model":
+            available = {
+                item["value"] for item in speech_model.cached_models(self.config.transcription)
+            }
+            if not isinstance(value, str) or value not in available:
+                raise ValueError(
+                    "That local model is no longer available. Choose another model or download it."
+                )
+            return self._set_speech("model", value, local=True)
         if key in {"language", "model"}:
             return self._set_speech(key, value)
         if key == "meeting_model":
@@ -9421,7 +9448,7 @@ class TalkiesService:
             "dictation_text": whole.choices(),
         }
 
-    def _set_speech(self, key: str, value: object) -> dict[str, Any]:
+    def _set_speech(self, key: str, value: object, *, local: bool = False) -> dict[str, Any]:
         """The language or speech model from Settings: checked against what is offered here,
         saved, and in use from the next recording. A language the chosen model doesn't know
         puts the model back to Automatic, which finds one that does, until a language it knows
@@ -9431,6 +9458,8 @@ class TalkiesService:
         if not isinstance(value, str):
             raise ValueError(f"The {key} is a name")
         changes: dict[str, str] = {key: value}
+        if key == "model":
+            changes["local_model"] = speech_model.disk_name(value) if local else ""
         if key == "language":
             now = {name: getattr(config, name) for name in ("model", "meeting_model")}
             chosen = {
@@ -9551,6 +9580,7 @@ class TalkiesService:
             "languages": speech_model.language_choices(config),
             "model": config.model,
             "models": speech_model.model_choices(config),
+            "cached_models": speech_model.cached_models(config),
             "in_use": self._model_name,
             # Settings, Meetings: "" is the same model as dictation.
             "meeting_model": config.meeting_model,
@@ -9924,6 +9954,7 @@ class TalkiesService:
         if command == "put_back_transcript":
             return self.put_back_transcript(
                 int(request["transcript_id"]),
+                version=str(request.get("version") or ""),
                 replace_corrected=request.get("replace_corrected") is True,
                 shown=str(request.get("shown") or ""),
             )
@@ -10002,6 +10033,11 @@ class TalkiesService:
             return {"ok": True}
         if command == "modes":
             return self.modes.view()
+        if command == "preview_modes":
+            example = request.get("example")
+            if not isinstance(example, str) or len(example) > 1000:
+                return {"ok": False, "error": "Use a text sample of at most 1,000 characters"}
+            return self.modes.view(example)
         if command == "pick_mode":
             # Outside the lock: picked for the next while the last is still being transcribed.
             try:

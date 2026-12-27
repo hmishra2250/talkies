@@ -63,13 +63,14 @@ function spokenCard(item, busy) {
 // Transcribed again: the text before is kept, and can be put back; then the new one is.
 function earlierNote(item, busy) {
   const before = item.metadata?.before;
-  if (!before || item.status === "cancelled") return "";
+  if (!before || item.mode === "meeting" || item.metadata?.redacted || item.status === "cancelled") return "";
   const made = before.mode ? `, made in ${esc(before.mode)},` : "";
   const yours = before.corrected ? " with your corrections" : "";
   const said = before.newer
     ? "This is the text from before the recording was transcribed again."
     : `The recording was transcribed again. The text before${made} is kept${yours}.`;
-  return `<p class="why">${said} <button type="button" class="link" data-action="put-back"${busy ? " disabled" : ""}>${before.newer ? "Use the new text" : "Put it back"}</button></p>${replaceCard(item, "put-back")}`;
+  const versions = Array.isArray(before.versions) ? `<details class="earlier-versions"><summary>Earlier versions (${before.versions.length})</summary><p class="why">Kept locally with this recording. Restoring replaces the current text. Up to five versions are kept.</p>${before.versions.map((v, i) => `<p class="why"><span>${esc(v.saved_at ? new Date(v.saved_at).toLocaleString() : "Earlier text")} · ${esc(v.model || "Model not recorded")}${v.mode ? ` · ${esc(v.mode)}` : ""}${v.corrected ? " · Your corrections" : ""}</span> <button type="button" class="link" data-action="put-back-version" data-version="${esc(v.key)}"${busy ? " disabled" : ""}>Restore version ${i + 1}</button></p>`).join("")}</details>` : "";
+  return `<p class="why">${said} <button type="button" class="link" data-action="put-back"${busy ? " disabled" : ""}>${before.newer ? "Use the new text" : "Put it back"}</button></p>${versions}${replaceCard(item, "put-back")}`;
 }
 
 // Asked in the page before a text the user corrected is replaced.
@@ -81,9 +82,9 @@ function replaceCard(item, action) {
 
 // What replaces an item's text: "again", "as-spoken", "compare-use" (another model's words) or
 // "put-back" (the text before). One the user corrected is replaced only once ``agreed``.
-async function replaceText(item, action, agreed = false) {
+async function replaceText(item, action, agreed = false, version = "") {
   if (corrected(item) && !agreed) {
-    S.replacing = { id: item.id, action };
+    S.replacing = { id: item.id, action, version };
     updateHistory();
     return;
   }
@@ -93,6 +94,7 @@ async function replaceText(item, action, agreed = false) {
   const mode = S.spoken?.id === item.id && action === "as-spoken" ? S.spoken.mode : picked?.mode;
   // What the page shows of it: if it has changed since, nothing is replaced.
   const body = { shown: item.shown, ...(agreed ? { replace_corrected: true } : {}) };
+  if (action === "put-back" && version) body.version = version;
   if (action === "compare-use") body.model = model;
   else if (action !== "put-back" && mode) {
     body.mode = mode;

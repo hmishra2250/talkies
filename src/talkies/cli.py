@@ -708,13 +708,15 @@ def _transcribe_files(args: argparse.Namespace) -> int:
     )
 
     def clean(text: str) -> str:
-        # As a meeting is cleaned: what was said, spelled the user's way, nothing reformatted.
+        # By default, keep the meeting transcript. Written output opts into local formatting.
         return normalize_text(
             text,
             replacements=config.replacements,
             spoken_commands=False,
             fillers=behavior.remove_fillers,
             vocabulary=vocabulary,
+            code=args.written,
+            numbers=args.written,
         )
 
     failed = 0
@@ -1589,6 +1591,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--replace", action="store_true", help="with several files, write over a FILE.<format>"
     )
     transcribe.add_argument("--model", help="a speech model other than the configured one")
+    transcribe.add_argument(
+        "--written",
+        action="store_true",
+        help="format spoken code and numbers locally, keeping other spoken commands as words",
+    )
     transcribe.add_argument(
         "--speakers", action="store_true", help="label speakers using downloaded local models"
     )

@@ -1,6 +1,7 @@
 """The text a new transcription replaced, kept so that it can be put back.
 
-A dictation or a voice note keeps one earlier text, under ``before`` in its metadata, with all that
+A dictation or a voice note keeps up to five earlier texts, under ``before`` in its metadata.
+The primary text preserves the original recovery behavior. Each version keeps all that
 belonged to that text and not to the item: the words as heard, the mark of a correction, the model,
 its rewrite, its mode. Saved with the new text in one transaction, so a crash leaves either the item
 as it was or the new text with the old one beside it.
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from . import notefile
@@ -23,6 +25,7 @@ from .store import TEXT_COLUMNS
 # Kept through a new transcription in the same mode, but another mode has its own.
 WITH_THE_MODE = ("dictation_mode",)
 CORRECTED = "You corrected this text: Talkies replaces it only when you say so"
+MAX_VERSIONS = 5
 NONE_KEPT = "There is no earlier text of this one"
 CHANGED = "It has changed since this page showed it. Look at it again, then press the button"
 
@@ -56,7 +59,7 @@ def corrected(row: Mapping[str, Any]) -> bool:
 def _corrected(before: Mapping[str, Any]) -> bool:
     """``corrected``, of an earlier text."""
 
-    return corrected({**before, "metadata_json": json.dumps(before.get("metadata") or {})})
+    return corrected({**before, "metadata_json": json.dumps(_snapshot_metadata(before))})
 
 
 def shown(row: Mapping[str, Any]) -> str:
@@ -78,38 +81,52 @@ def replaced(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any] | 
     """What to keep as ``before`` when a new transcription replaces ``row``'s text. ``kept``: the
     metadata that stays with the item whatever its text is."""
 
-    if row["mode"] == "meeting" or row["status"] == "failed":
+    if row["mode"] == "meeting" or row["status"] == "failed" or metadata_of(row).get("redacted"):
         return None
     older = metadata_of(row).get("before")
     if isinstance(older, dict) and not corrected(row):
         if not older.get("newer"):
-            return older
+            return _candidates(older, [_of(row, kept), *_versions(older)])
         if _corrected(older):  # put back, and never asked about: the text shown isn't that one
-            return {key: value for key, value in older.items() if key != "newer"}
-    return _of(row, kept)
+            return _candidates(
+                {key: value for key, value in older.items() if key != "newer"},
+                [_of(row, kept), *_versions(older)],
+            )
+    return _candidates(_of(row, kept), [older, *_versions(older)])
 
 
-def put_back(row: Mapping[str, Any], kept: Collection[str]) -> Text:
+def put_back(row: Mapping[str, Any], kept: Collection[str], version: str = "") -> Text:
     """The earlier text of ``row``, which keeps the one it has now in its place, so that it can be
     put back in turn (``newer`` then)."""
 
-    before = metadata_of(row).get("before")
+    about = metadata_of(row)
+    before = about.get("before")
+    if row.get("mode") == "meeting" or about.get("redacted"):
+        raise ValueError(NONE_KEPT)
     if not isinstance(before, dict) or not isinstance(before.get("text"), str):
         raise ValueError(NONE_KEPT)
-    now = _of(row, kept)
+    choices = [before, *_versions(before)]
+    if version:
+        selected = next((value for value in choices if _key(value) == version), None)
+        if selected is None:
+            raise ValueError(CHANGED)
+    else:
+        selected = before
+    now = _candidates(_of(row, kept), [value for value in choices if _key(value) != _key(selected)])
     if not before.get("newer"):
         now["newer"] = True
     return Text(
-        before["text"],
-        str(before.get("raw_text") or ""),
-        before.get("edited_at"),
-        {**(before.get("metadata") or {}), "before": now},
+        selected["text"],
+        str(selected.get("raw_text") or ""),
+        selected.get("edited_at"),
+        {**(_snapshot_metadata(selected)), "before": now},
     )
 
 
 def _of(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any]:
     stays = {*kept, "before"} - {*WITH_THE_MODE}
     return {
+        "saved_at": datetime.now(UTC).isoformat(),
         "text": row["text"],
         "raw_text": row["raw_text"],
         "edited_at": row["edited_at"],
@@ -122,9 +139,75 @@ def for_window(before: Any) -> dict[str, Any] | None:
 
     if not isinstance(before, dict):
         return None
-    mode = (before.get("metadata") or {}).get("dictation_mode")
-    return {
+    mode = (_snapshot_metadata(before)).get("dictation_mode")
+    out = {
         "newer": bool(before.get("newer")),
         "corrected": _corrected(before),
         "mode": mode.get("name") if isinstance(mode, dict) else None,
     }
+    versions = _versions(before)
+    if versions:
+        out["versions"] = [
+            {
+                "key": _key(v),
+                "saved_at": v.get("saved_at"),
+                "model": _snapshot_metadata(v).get("model"),
+                "mode": _mode_name(_snapshot_metadata(v).get("dictation_mode")),
+                "corrected": _corrected(v),
+            }
+            for v in [before, *versions]
+        ]
+    return out
+
+
+def _versions(before: Any) -> list[dict[str, Any]]:
+    if not isinstance(before, dict) or not isinstance(before.get("versions"), list):
+        return []
+    return [
+        v
+        for v in before["versions"][: MAX_VERSIONS - 1]
+        if isinstance(v, dict) and isinstance(v.get("text"), str)
+    ]
+
+
+def _key(value: Mapping[str, Any]) -> str:
+    return notefile.fingerprint(
+        json.dumps(
+            [
+                value.get("text"),
+                value.get("raw_text"),
+                value.get("edited_at"),
+                value.get("metadata"),
+            ],
+            sort_keys=True,
+        )
+    )
+
+
+def _candidates(primary: dict[str, Any], values: list[Any]) -> dict[str, Any]:
+    # One metadata tree, no nested transcript histories or copies outside the item's lifetime.
+    out = {key: value for key, value in primary.items() if key != "versions"}
+    seen = {_key(out)}
+    choices = []
+    for value in values:
+        if not isinstance(value, dict) or not isinstance(value.get("text"), str):
+            continue
+        key = _key(value)
+        if key in seen:
+            continue
+        seen.add(key)
+        choices.append({key: val for key, val in value.items() if key not in {"versions", "newer"}})
+        if len(choices) == MAX_VERSIONS - 1:
+            break
+    if choices:
+        out["versions"] = choices
+    return out
+
+
+def _snapshot_metadata(value: Mapping[str, Any]) -> dict[str, Any]:
+    metadata = value.get("metadata")
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def _mode_name(value: Any) -> str | None:
+    return value.get("name") if isinstance(value, dict) else None

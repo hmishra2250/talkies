@@ -142,6 +142,8 @@ const S = {
   // its switches show, and what the last change to it said.
   modes: null,
   modeOpen: "",
+  modeExample: undefined,
+  modePreview: null,
   modeDraft: {},
   modeSwitches: false,
   modeState: "",
@@ -233,6 +235,13 @@ function route() {
   const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
   const looked = key.match(/^look-(\d+)$/); // a dictation to look over, from the pill (Linux)
   S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
+  if (from === "settings" && S.page !== "settings" && S.move) {
+    Object.assign(S.move, { upload: null, fileRequest: null, found: null, on: {}, error: "" });
+  }
+  if (from === "modes" && S.page !== "modes") {
+    S.modeExample = undefined;
+    S.modePreview = null;
+  }
   if (S.page !== "meetings") stopSoundCheck();
   if (opened) meetingAt(Number(opened[1]));
   if (looked) openLook(Number(looked[1]));

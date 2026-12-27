@@ -252,7 +252,7 @@ class ServiceModes:
 
     # ---- the window and the terminal ----------------------------------------------------------
 
-    def view(self) -> dict[str, Any]:
+    def view(self, example: str = EXAMPLE) -> dict[str, Any]:
         """Every mode as the Modes page and ``talkies mode`` show it."""
 
         service = self._service
@@ -273,14 +273,14 @@ class ServiceModes:
             "language_note": heard,
             "meeting_languages": meeting,
             "meeting_language_note": note,
-            "example": EXAMPLE,
+            "example": example,
             # Lists of cue words to begin from (cues.py).
             "dictionaries": dict(config.dictionaries),
             "cue_lists": [{"name": k, "cues": list(v)} for k, v in modes.CUE_LISTS.items()],
-            "modes": [self._shown(mode, config) for mode in self.all().values()],
+            "modes": [self._shown(mode, config, example) for mode in self.all().values()],
         }
 
-    def _shown(self, mode: Mode, config: Any) -> dict[str, Any]:
+    def _shown(self, mode: Mode, config: Any, example: str = EXAMPLE) -> dict[str, Any]:
         profile = mode.profile(config)
         return {
             "name": mode.name,
@@ -315,7 +315,7 @@ class ServiceModes:
                 )
             ),
             # What the cleanup makes of the example, before any model has it.
-            "after": self._service._cleaned(EXAMPLE, profile, app_name=None),
+            "after": self._service._cleaned(example, profile, app_name=None),
             "model": _model_part(profile),
             # The apps whose own rewrite in Settings (Rewrite by app) applies in this mode.
             "rewrites": sorted(profile.transforms, key=str.casefold),

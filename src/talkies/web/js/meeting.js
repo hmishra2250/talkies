@@ -314,7 +314,7 @@ function wordsTab(item) {
   }
   const telling = ["working", "failed"].includes(item.metadata?.voices_status) ? voicesNote(item) : "";
   paint("mt-names", `${draftNote(item)}${telling}${compareCard(item)}${learnedCard(item)}${whoAreThese(item)}`);
-  paint("mt-lanes", segments.length ? lanesHtml(item) : "");
+  paint("mt-lanes", `${chaptersCard(item)}${segments.length ? lanesHtml(item) : ""}`);
   drawLines(item, segments);
   const model = item.metadata?.model;
   const facts = [`${fmt(item.words)} ${plural(item.words, "word")}`, model ? esc(modelName(model)) : ""].filter(Boolean).join(" · ");
@@ -713,3 +713,25 @@ nodes.page.addEventListener("scroll", () => {
 window.addEventListener("resize", () => {
   if (S.page === "meeting") updateMeeting();
 });
+
+
+// Chapter labels quote the transcript. They are suggestions and use the same seek controls.
+function chaptersCard(item) {
+  if (!item.chapters?.length || item.text_only) return "";
+  const outcome = (entry, kind) => {
+    const words = entry.text || entry.quote || "";
+    const note = entry.source === "transcript" ? " · unconfirmed" : "";
+    const at = typeof entry.at === "string" ? entry.at.split(":").reduce((total, part) => total * 60 + Number(part), 0) : NaN;
+    const time = item.audio_path && Number.isFinite(at)
+      ? ` <button type="button" class="link" data-action="play-at" data-start="${at}" aria-label="${esc("Play source at " + entry.at)}">${esc(entry.at)}</button>` : "";
+    return `<li>${esc(kind)}${note}${time}: ${esc(entry.owner ? entry.owner + " — " : "")}${esc(words)}${entry.due ? ` · ${esc(entry.due)}` : ""}</li>`;
+  };
+  return `<details class="why"><summary>Chapters · ${item.chapters.length}</summary><p class="note">Suggested topics, titled with words from the transcript. Use Find in this meeting to locate a phrase.</p><ol>${item.chapters.map(chapter => {
+    const label = `${chapter.time} · ${chapter.title}`;
+    const jump = item.audio_path
+      ? `<button type="button" class="link" data-action="play-at" data-start="${Number(chapter.start)}" aria-label="${esc("Play chapter " + label)}">${esc(label)}</button>`
+      : esc(label);
+    const outcomes = [...(chapter.decisions || []).map(entry => outcome(entry, "Decision")), ...(chapter.actions || []).map(entry => outcome(entry, "Action"))];
+    return `<li>${jump}${outcomes.length ? `<ul>${outcomes.join("")}</ul>` : ""}</li>`;
+  }).join("")}</ol></details>`;
+}

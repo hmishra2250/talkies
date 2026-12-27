@@ -21,6 +21,7 @@ _WORDS = (
     " sixteen seventeen eighteen nineteen"
 )
 _ONES = {word: value for value, word in enumerate(_WORDS.split())}
+SPOKEN_DIGITS = {w: str(n) for w, n in _ONES.items() if n < 10} | {"oh": "0"}
 _ROUND = "twenty thirty forty fifty sixty seventy eighty ninety"
 _TENS = {word: 10 * value for value, word in enumerate(_ROUND.split(), start=2)}
 _SCALES = {"thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}

@@ -23,6 +23,7 @@ const SWITCHES = [
   ["file_mentions", "Writes files as @ mentions", "“At file auth provider” becomes @src/AuthProvider.tsx, which coding agents open", "code", "For files in the folders allowed in Dictionary."],
   ["learn_from_edits", "Learns from your fixes", "Fix a word where you dictated it, and Talkies offers to add it to your dictionary", "names", "Only the dictation is compared."],
   ["screen_ocr", "Reads the screen when an app shows no text", "For names, in apps Talkies can’t read otherwise. Needs Screen Recording", "names", "The picture is read on this Mac and never kept."],
+  ["streaming_dictation", "Uses streaming for live words (experimental)", "Apple silicon with Parakeet. Turn on Shows words as you speak to try it", "dictate", "Processes new audio while you talk. Live words may miss speech. The final transcription still reads the recording normally, including your vocabulary checks. Other models keep their usual live words."],
   ["live_words", "Shows words as you speak", "In the pill, the small bar on screen while you talk. What’s pasted is the final transcription", "dictate"],
   ["copy_while_talking", "Adds what you copy while you talk", "Say “what does this mean”, copy something, and it goes in below your words, as [1]", "dictate", "Each copy shows above the pill: click it to leave it out. Text and files only, never pictures or what a password manager copies. If a model rewrites your words as you dictate, it gets your sentence and not the copies."],
   ["sound_cues", "Start and stop tones", "A rising tone when the mic is ready. A falling tone when it stops, unless you hear a spoken prompt.", "dictate"],
@@ -56,7 +57,7 @@ const SWITCHES = [
 // Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py), and its
 // clipboard doesn't say that it has changed without being read (while_talking.py); nor can
 // Talkies keep a key from the app there (return_key.py).
-const MAC_SWITCHES = new Set(["screen_ocr", "copy_while_talking", "return_finishes"]);
+const MAC_SWITCHES = new Set(["streaming_dictation", "screen_ocr", "copy_while_talking", "return_finishes"]);
 // On the Mac one listener hears the talk key and the Control+Command shortcuts alike.
 const MAC_DETAILS = {
   hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill",

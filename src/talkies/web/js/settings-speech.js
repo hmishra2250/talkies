@@ -48,6 +48,7 @@ function speechRows(speech, service, loaded) {
     settingRow("language", "Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
     settingRow("model", "Speech model", modelDetail, pick("speech-model", "Speech model", modelChoices, model)),
   ];
+  if (!pending && !["downloading", "loading"].includes(service.model_download?.state)) rows.push(cachedModelChoices(speech));
   // A choice for meetings waits under Meetings (meetingModelRows), not here.
   const waiting = pending && pending.key !== "meeting_model" && speechNeeds(speech, pending);
   if (waiting) {
@@ -282,5 +283,35 @@ async function saveSpeech(key, value, { download = false } = {}) {
       S.setupSavingSpeech = false;
       updatePage();
     }
+  }
+}
+
+// Known snapshots are checked again by the service before choosing one.
+function availableCachedModels(speech) {
+  return (speech?.cached_models || []).filter(m => m.value !== speech.model);
+}
+
+function cachedModelChoices(speech) {
+  const models = availableCachedModels(speech);
+  if (!models.length) return "";
+  return `<div class="grp"><div class="fr"><span><b>Already on this computer</b><span class="s">Use an existing speech model without a download. Its files stay where they are.</span></span></div>${models.map(m => `<div class="fr"><span><b>${esc(m.label)}</b><span class="s">${esc(sizeLabel(m.bytes))} already here · no download</span></span><button type="button" class="btn" data-action="speech-reuse" data-model="${esc(m.value)}"${S.setupSavingSpeech ? " disabled" : ""}>Use this model</button></div>`).join("")}</div>`;
+}
+
+async function reuseSpeechModel(value) {
+  if (S.setupSavingSpeech || S.modelAsked || fetchingModel()) return;
+  S.setupSavingSpeech = true;
+  updatePage();
+  try {
+    await saveOption("reuse_model", value);
+    S.speechPending = null;
+    await loadSpeech();
+    await loadHealth();
+    showToast("Using the local model. No download needed", "ok");
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadSpeech();
+  } finally {
+    S.setupSavingSpeech = false;
+    updatePage();
   }
 }

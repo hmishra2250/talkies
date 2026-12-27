@@ -23,6 +23,7 @@ import re
 from collections.abc import Container
 
 from .spoken_marks import KEEP, release
+from .spoken_numbers import SPOKEN_DIGITS
 
 
 def _one_of(*words: str) -> frozenset[str]:
@@ -206,6 +207,8 @@ _SCHEMES = _one_of(
     "http https ws wss ftp file ssh git redis postgres postgresql mysql mongodb amqp s3 gs"
 )
 
+# "All caps" only applies to a bounded identifier, never to the rest of a sentence.
+_CAPS_NAME = re.compile(r"\ball caps (?P<name>[a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", re.IGNORECASE)
 _TRIGGER = re.compile(
     r"\b(?:dot|slash|dash|hyphen|underscore|dunder|back ?tick|colon|equals|pipe|ampersand"
     r"|(?:open|close) (?:brace|curly|bracket|square|angle)|fat arrow|[a-z]+[ -]?case)\b",
@@ -213,7 +216,8 @@ _TRIGGER = re.compile(
 )
 _LITERAL = re.compile(
     r"\bliteral ((?:(?:dot|slash|dash|hyphen|underscore|dunder|back ?tick|colon|equals|pipe"
-    r"|ampersand|(?:open|close) (?:brace|curly|bracket|square|angle)|fat arrow"
+    r"|all caps|double[ -]dash|ampersand|(?:open|close) (?:brace|curly|bracket|square|angle)"
+    r"|fat arrow"
     r"|(?:camel|pascal|snake|kebab|constant)[ -]?case)(?:[ ]|\b))+)",
     re.IGNORECASE,
 )
@@ -239,7 +243,7 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
     """spoken_code, with signs left around marks that text.py must not close up ("git add .")."""
 
     text = _GET_IGNORE.sub(".gitignore", text)
-    if not _TRIGGER.search(text):
+    if not _TRIGGER.search(text) and not _CAPS_NAME.search(text):
         return text
     text = _LITERAL.sub(
         lambda match: re.sub(r"\b(\w)", lambda m: m.group(1) + KEEP, match.group(1)), text
@@ -247,6 +251,7 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
     text = _cased(text, names)
     text = _flags(text)
     text = _joined(text)
+    text = _CAPS_NAME.sub(lambda m: m["name"].upper(), text)
     return _symbols(text)
 
 
@@ -372,7 +377,7 @@ def _belongs(words: list[str], at: int, following: str, announced: bool) -> bool
 
 # ---- flags ---------------------------------------------------------------------------------------
 
-_DASHES = re.compile(r"\b(?:dash dash|double dash)(?P<bare>(?: dash dash)?) ", re.IGNORECASE)
+_DASHES = re.compile(r"\b(?:dash dash|double[ -]dash)(?P<bare>(?: dash dash)?) ", re.IGNORECASE)
 _VALUE = re.compile(r" equals (?P<value>[\w./:@-]+)", re.IGNORECASE)
 _DASH = re.compile(r"\bdash (?P<letters>[A-Za-z]{1,3})(?=$|[ .,;:!?\n])", re.IGNORECASE)
 _LETTER_GROUPS = _one_of("la al rf fr xe xzf czf zxf it lah aux nr ri rn pr av avz sl fl")
@@ -384,15 +389,39 @@ def _flags(text: str) -> str:
     for match in _DASHES.finditer(text):
         if match.start() < position:
             continue
-        run = _run(text, match.end(), 5)
+        run = _run(text, match.end(), 9)
         words = [word.group().casefold() for word in run]
         count = _flag_length(words)
         double = match.group().casefold().startswith("double")
-        if double and not set(_clause_words(text, match.start())) & (_COMMAND_LINES | _BEFORE_FLAG):
-            count = 0  # "double dash cocktails"
+        if double:
+            context = set(_clause_words(text, match.start()))
+            cues = _BEFORE_FLAG - {"the"} if "-" in match.group() else _BEFORE_FLAG
+            if not context & (_COMMAND_LINES | cues):
+                count = 0  # "double dash cocktails", "the double-dash punctuation"
         if not count:
             continue
-        flag = "--" + "-".join(words[:count])
+        parts = words[:count]
+        # Resolve known names before applying prose stop words. A spoken
+        # "force dash with dash lease" must never be shortened to "--force".
+        name = [words[0]]
+        for i in range(1, len(words)):
+            if words[i] in {"dash", "hyphen"}:
+                if words[i - 1] in {"dash", "hyphen"}:
+                    break  # another flag
+                continue
+            name.append(words[i])
+            if "-".join(name) in _LONGER_FLAGS:
+                parts, count = name.copy(), i + 1
+        # With explicit separators the name continues even for a value-taking
+        # flag, e.g. "double dash log dash level equals info".
+        while (
+            count + 1 < len(words)
+            and words[count] in {"dash", "hyphen"}
+            and words[count + 1] not in _TRIGGERS | _FLAG_ENDS
+        ):
+            parts.append(words[count + 1])
+            count += 2
+        flag = "--" + "-".join(parts)
         end = run[count - 1].end()
         if value := _VALUE.match(text, end):
             flag, end = f"{flag}={value['value']}", value.end()
@@ -473,7 +502,23 @@ def _joined(text: str) -> str:
         return f"dot {name}" if name in _EXTENSIONS | _DOT_FILES else match.group()
 
     text = _APART.sub(together, text)
-    pieces = [_Piece(match) for match in _PIECE.finditer(text)]
+    # Keep consecutive spoken digits together only after a connector. The
+    # original text survives unless the entire stretch becomes a path.
+    pieces: list[_Piece] = []
+    for match in _PIECE.finditer(text):
+        piece = _Piece(match)
+        if (
+            len(pieces) >= 2
+            and pieces[-2].joint in {"/", "-", "_"}
+            and pieces[-1].key in SPOKEN_DIGITS
+            and piece.key in SPOKEN_DIGITS
+            and text[pieces[-1].end : piece.start] == " "
+        ):
+            pieces[-1].end = piece.end
+        else:
+            pieces.append(piece)
+    for piece in pieces:
+        piece.text = text[piece.start : piece.end]
 
     def tight(index: int) -> bool:
         """Whether nothing but a space parts this piece from the next."""
@@ -673,6 +718,13 @@ def _segment(piece: _Piece, at: int, keys: list[str], joints: list[str | None]) 
         return "*"
     if piece.key == "tilde":
         return "~"
+    if (
+        at
+        and joints[at - 1] in {"/", "-", "_"}
+        and piece.key in SPOKEN_DIGITS
+        and ("/" in joints or ("_" in joints and "." in joints))
+    ):
+        return "".join(SPOKEN_DIGITS[w] for w in piece.text.casefold().split())
     after_dot = at and joints[at - 1] == "."
     if after_dot and piece.key in _EXTENSIONS | _DOMAINS | _DOT_FILES:
         return piece.key

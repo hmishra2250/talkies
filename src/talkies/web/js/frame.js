@@ -329,7 +329,8 @@ function renderStatus() {
     state = "busy"; // not green yet: nothing is transcribed without it
     const failed = modelState(service).loadFailed;
     title = failed ? "Couldn’t load the speech model" : "Almost ready";
-    detail = failed ? "Try loading it again" : "Download the speech model";
+    detail = failed ? "Try loading it again" : availableCachedModels(S.speech).length
+      ? "Choose a speech model" : "Download the speech model";
   } else if (settingUp() && !stepDone("access")) {
     state = "busy"; // the key it would name isn't heard yet
     title = "Almost ready";

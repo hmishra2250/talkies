@@ -233,7 +233,7 @@ const COMMANDS = [
   // Talkies itself.
   { id: "updates", group: ABOUT_APP, name: "Check for updates", also: ["new version", "upgrade", "release", "what’s new"], icon: "again", rare: true, when: () => !S.offline, here: () => S.page === "settings", run: () => { goSetting({ id: "check_for_updates", key: "check_for_updates", group: "Updates" }); return updateStep("check"); } },
   { id: "setup", group: ABOUT_APP, name: "Go through setup again", also: ["permissions", "missing permission", "first run", "welcome", "onboarding"], icon: "check", rare: true, when: () => !S.offline, run: () => press("setup-open") },
-  { id: "import", group: ABOUT_APP, name: "Move from another app", also: ["import", "wispr flow", "superwhisper", "macwhisper"], icon: "save", rare: true, when: () => !S.offline, run: () => press("move-open") },
+  { id: "import", group: ABOUT_APP, name: "Move from another app", also: ["import", "wispr flow", "superwhisper", "macwhisper", "hex", "hexwords", "dictionary file", "csv"], icon: "save", rare: true, when: () => !S.offline, run: () => press("move-open") },
   { id: "bigger", group: ABOUT_APP, name: "Bigger text", also: ["text size", "font", "zoom in", "larger letters"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: 1 }) },
   { id: "smaller", group: ABOUT_APP, name: "Smaller text", also: ["text size", "font", "zoom out"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: -1 }) },
   { id: "keys", group: ABOUT_APP, name: "Show keyboard shortcuts", also: ["keys", "hotkeys", "cheat sheet"], icon: "kbd", keys: ["?", "mod+/"], rare: true, here: () => S.page === "shortcuts", run: () => openKeySheet() },

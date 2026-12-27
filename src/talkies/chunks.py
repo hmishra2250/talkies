@@ -19,9 +19,11 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
+
+from .spoken_numbers import SPOKEN_DIGITS
 
 LOG = logging.getLogger(__name__)
 
@@ -55,6 +57,23 @@ HOLE_DIP_SECONDS = 1.0  # quieter moments this short (between words, a breath) a
 
 # A recognizer result: (start, end, text, when each word starts or None), in seconds.
 Result = tuple[float, float, str, "list[float] | None"]
+
+
+class WordStarts(list[float]):
+    """One timestamp per word, plus decoder evidence inside a word for gap detection.
+
+    Only word starts go into alignment, subtitles and the saved transcript.
+    """
+
+    def __init__(self, starts: Iterable[float], inner: Iterable[float] = ()):
+        super().__init__(starts)
+        self.inner = list(inner)
+
+
+def _kept_times(starts: list[float] | None, kept: list[float], end: float) -> list[float]:
+    if kept and isinstance(starts, WordStarts):
+        return WordStarts(kept, (t for t in starts.inner if kept[0] <= t < end))
+    return kept
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,9 +129,11 @@ def hear(
             continue
         begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
         found = _from(begin, recognise(part, careful))
-        gaps = holes(samples, begin, end, found) if timed() else []
+        gaps = holes(samples, begin, end, found, chances=chances) if timed() else []
         for gap in gaps:
-            found += _heard_again(samples, recognise, *gap, chances)
+            extra = _heard_again(samples, recognise, *gap, chances)
+            if extra and not _repeats_code(found, extra):
+                found += extra
         if overlap and not timed():
             return hear(samples, recognise, timed, careful=careful, chances=chances)
         if gaps:
@@ -157,6 +178,8 @@ def _from(offset: float, results: list[Any]) -> list[Result]:
     for start, end, text, *more in results:
         if text.strip():
             starts = [offset + time for time in more[0]] if more and more[0] else None
+            if starts and isinstance(more[0], WordStarts):
+                starts = WordStarts(starts, [offset + t for t in more[0].inner])
             moved.append((offset + start, offset + end, text.strip(), starts))
     return moved
 
@@ -280,22 +303,70 @@ def loud_windows(samples: Any) -> Any:
     return np.sqrt(power) >= SILENCE_RMS
 
 
+def _repeats_code(results: list[Result], extra: list[Result]) -> bool:
+    """A long identifier has only one word start. Retrying the apparent gap
+    inside it can add the very same letters or digits spelled out. Keep a
+    retry with any other words, or a repetition outside the original timing.
+    """
+
+    letters = []
+    for _, _, text, _ in extra:
+        for word in text.split():
+            part = _bare(word)
+            if part in {"dash", "hyphen"}:
+                continue
+            part = SPOKEN_DIGITS.get(part, part)
+            if len(part) != 1 and not (
+                part.isdigit() or (any(c.isdigit() for c in part) and "-" in word)
+            ):
+                return False
+            letters.append(part)
+    if len("".join(letters)) < 4:
+        return False
+    # A spoken O inside a code can be the letter or a zero. Match either only
+    # against a known identifier in the same audio span.
+    spelling = "".join("[o0]" if part == "o" else re.escape(part) for part in letters)
+    first, last = extra[0][0], extra[-1][1]
+    words = extra[-1][2].split()
+    starts = extra[-1][3]
+    if starts and len(starts) == len(words):
+        # Decoder padding can put the segment end beyond the next word even
+        # when the last recovered token starts inside the original identifier.
+        last = starts[-1]
+    for _, end, text, starts in results:
+        words = text.split()
+        if not starts or len(starts) != len(words):
+            continue
+        for word, begin, stop in zip(words, starts, [*starts[1:], end], strict=True):
+            if (
+                begin <= first
+                and last <= stop + SAME_WORD_SECONDS
+                and ("-" in word or any(c.isdigit() for c in word))
+                and re.search(spelling + "$", _bare(word)) is not None
+            ):
+                return True
+    return False
+
+
 def holes(
-    samples: Any, start: float, end: float, results: list[Result]
+    samples: Any, start: float, end: float, results: list[Result], *, chances: Chances | None = None
 ) -> list[tuple[float, float]]:
     """The stretches of ``samples`` (the whole audio) from ``start`` to ``end`` that a piece's
     ``results`` leave without a word for HOLE_SECONDS or more, though they are about as loud as
-    where it heard words: (from, to) in seconds, the words to take from them when transcribed
-    again. None are found without word times."""
+    where it heard words or the detector confirms quieter speech. The times are those to take
+    from them when transcribed again. None are found without word times."""
 
     import numpy as np
 
     times: list[float] = []
+    inner: list[float] = []
     for _start, _end, text, starts in results:
-        if str(text).split() and not (starts and len(starts) == len(str(text).split())):
+        words = str(text).split()
+        if words and not (starts and len(starts) == len(words)):
             return []
         times += [float(t) for t in starts or []]
-    times.sort()
+        if isinstance(starts, WordStarts):
+            inner.extend(t for t in starts.inner if start <= t < end)
     window = int(SILENCE_WINDOW_SECONDS * SAMPLE_RATE)
     first, last = max(0, int(start * SAMPLE_RATE)), min(len(samples), int(end * SAMPLE_RATE))
     count = (last - first) // window
@@ -312,16 +383,27 @@ def holes(
     loud = rms >= max(SILENCE_RMS, HOLE_LEVEL * speech)
     dip = round(HOLE_DIP_SECONDS / SILENCE_WINDOW_SECONDS)
     found = []
-    edges = [None, *times, None]
+    # A long ID or amount can have several seconds of tokens after its only
+    # word start. Retry only uncovered speech, keeping the word-based level.
+    edges = [None, *sorted(times + inner), None]
     for before, after in zip(edges, edges[1:], strict=False):
         # From half a second after the word before it (that word's own sound) to the next word.
         lo = start if before is None else before + 2 * SILENCE_WINDOW_SECONDS
         hi = end if after is None else after
         if hi - lo < HOLE_SECONDS:
             continue
+        # A quieter person may be below half the first speaker's level. Only
+        # add windows above the silence floor that the detector hears as speech.
+        a, b = index(lo), index(hi)
+        present = loud[a:b].copy()
+        quiet = ~present & (rms[a:b] >= SILENCE_RMS)
+        if quiet.any():
+            region = audio[a * window : b * window]
+            centres = np.flatnonzero(quiet) * window + window // 2
+            present[quiet] = _speech_near(region, centres, window // 2, chances) >= 0.7
         runs: list[list[int]] = []
-        for number in range(index(lo), index(hi)):
-            if not loud[number]:
+        for number, heard_here in enumerate(present, start=a):
+            if not heard_here:
                 continue
             if runs and number - runs[-1][1] <= dip:  # a short pause doesn't end it
                 runs[-1][1] = number + 1
@@ -358,12 +440,13 @@ def split_at(results: list[Result], times: list[float]) -> list[Result]:
                 bounds.append(k)
         bounds.append(len(texts))
         for number, (a, b) in enumerate(zip(bounds, bounds[1:], strict=False)):
+            stop = end if b == len(texts) else starts[b]
             out.append(
                 (
                     start if number == 0 else starts[a],
-                    end if b == len(texts) else starts[b],
+                    stop,
                     " ".join(texts[a:b]),
-                    list(starts[a:b]),
+                    _kept_times(starts, starts[a:b], stop),
                 )
             )
     return out
@@ -560,12 +643,13 @@ def _rebuild(found: list[Result], heard: list[_Word], first: int, last: int) -> 
             out.append((start, end, text, starts))
             continue
         after = [w for w in heard if w.segment == number and w.index > mine[-1].index]
+        stop = after[0].time if after else end
         out.append(
             (
                 start if mine[0].index == 0 else mine[0].time,
-                after[0].time if after else end,
+                stop,
                 " ".join(word.text for word in mine),
-                [word.time for word in mine],
+                _kept_times(starts, [word.time for word in mine], stop),
             )
         )
     return out

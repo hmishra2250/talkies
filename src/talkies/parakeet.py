@@ -299,6 +299,16 @@ class ParakeetTranscriber:
         _release_memory()
         LOG.info("Parakeet ready in %.1f s", time.perf_counter() - started)
 
+    @property
+    def streaming_supported(self) -> bool:
+        return use_mlx() and not self._pcmm
+
+    def open_stream(self) -> Any:
+        """A separate cache on the model's existing worker, without changing its attention."""
+        if not self.loaded or not self.streaming_supported:
+            raise RuntimeError("Streaming needs a ready Parakeet model on Apple silicon")
+        return _Stream(self)
+
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
         from faster_whisper.audio import decode_audio
 
@@ -396,7 +406,15 @@ class ParakeetTranscriber:
         for start, end, text, times in heard:
             start, end = chunks.within_audio(start, end, duration)
             if times:
-                times = [min(duration, max(0.0, t)) for t in times]
+                clamped = [min(duration, max(0.0, t)) for t in times]
+                # The desktop app can pass these pieces through InTurns, which
+                # checks for gaps again before joining a long recording.
+                if isinstance(times, chunks.WordStarts):
+                    times = chunks.WordStarts(
+                        clamped, (t for t in times.inner if 0 <= t < duration)
+                    )
+                else:
+                    times = clamped
             results.append((start, end, text, times))
         return results
 
@@ -561,14 +579,62 @@ def _word_starts(tokens: list[Any]) -> list[float] | None:
     """
 
     starts = []
+    inner = []
     space = True  # a word starts at the first token, and after a space
     for token in tokens:
         text = str(token.text)
         if (space or text.startswith(" ")) and text.strip():
             starts.append(round(float(token.start), 2))
+        elif any(c.isalnum() for c in text):
+            # Spelling out a single code may take longer than a whole sentence.
+            # A late punctuation mark alone is no evidence of speech.
+            inner.append(float(token.start))
         if text.strip():
             space = text.endswith(" ")
         elif text:
             space = True
     text = "".join(str(token.text) for token in tokens)
-    return starts if starts and len(starts) == len(text.split()) else None
+    if not starts or len(starts) != len(text.split()):
+        return None
+    return chunks.WordStarts(starts, inner) if inner else starts
+
+
+class _Stream:
+    """Every MLX operation stays on the thread which loaded this model."""
+
+    def __init__(self, engine: ParakeetTranscriber) -> None:
+        self.engine = engine
+        self.context = None
+        self.closed = False
+        try:
+            self.engine._worker.submit(self._open).result(timeout=10)
+        except Exception:
+            self.close()
+            raise
+
+    def _open(self) -> None:
+        self.context = self.engine._model.transcribe_stream(
+            context_size=(256, 32), keep_original_attention=True
+        )
+        self.context.__enter__()
+
+    def _add(self, samples: Any) -> str:
+        import mlx.core as mx
+
+        self.context.add_audio(mx.array(samples))
+        return self.context.result.text.strip()
+
+    def add(self, samples: Any) -> str:
+        if self.closed:
+            raise RuntimeError("The stream has ended")
+        return self.engine._worker.submit(self._add, samples).result(timeout=10)
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.engine._worker.submit(self._close)
+
+    def _close(self) -> None:
+        if self.context is not None:
+            self.context.__exit__(None, None, None)
+            self.context = None

@@ -540,3 +540,117 @@ def test_text_without_token_times_counts_as_no_word_times(monkeypatch) -> None:
     transcriber._model = Model()
     found = transcriber.transcribe_samples(steady)
     assert transcriber._untimed and len(found) == 2  # one "hello" per piece, pieces only meeting
+
+
+def test_quieter_second_voice_in_a_gap_is_checked_but_background_is_left_alone() -> None:
+    from talkies import chunks
+
+    samples = np.full(12 * RATE, 0.09, dtype=np.float32)
+    samples[int(4.75 * RATE) : 6 * RATE] = 0
+    samples[6 * RATE :] = 0.014
+    words = [(0.0, 4.8, "the louder voice", [0.2, 2.0, 4.2])]
+    assert chunks.holes(samples, 0, 12, words, chances=lambda _: np.ones(256)) == [(5.7, 12)]
+    assert not chunks.holes(samples, 0, 12, words, chances=lambda _: np.zeros(256))
+    assert not chunks.holes(samples, 0, 12, words, chances=lambda _: 1 / 0)
+    samples[6 * RATE :] = 0
+    assert not chunks.holes(samples, 0, 12, words, chances=lambda _: np.ones(256))
+
+
+@pytest.mark.parametrize(
+    ("identifier", "letters"),
+    [
+        ("JX-3578-65", "dash three five seven eight dash six five"),
+        ("P-E-R-R-Y.", "E R R Y."),
+        ("3885728", "8 5 7 2 8"),
+    ],
+)
+def test_recovery_inside_a_spelled_code_only_skips_a_matching_spelling(identifier, letters) -> None:
+    from talkies import chunks
+
+    words = [(0.0, 9.0, f"Code {identifier} today", [0.0, 1.0, 6.0])]
+    assert chunks._repeats_code(words, [(1.5, 5.8, letters, None)])
+    assert not chunks._repeats_code(words, [(1.5, 5.8, letters + " is wrong", None)])
+    assert not chunks._repeats_code(words, [(6.3, 10.0, letters, None)])
+    assert not chunks._repeats_code(words, [(1.5, 5.8, "five six seven nine", None)])
+
+
+@pytest.mark.parametrize(
+    ("identifier", "spelling"),
+    [
+        ("ZX-820-Z", "X dash eight two O dash Z."),
+        ("527-550-0184", "two seven dash five five oh dash zero one eight four"),
+        ("ABC-7281D", "BC-7281D."),
+    ],
+)
+def test_retried_code_uses_last_word_start_and_zero_variants(identifier, spelling) -> None:
+    from talkies import chunks
+
+    words = [(0.0, 9.0, f"Code {identifier} today", [0.0, 1.0, 6.0])]
+    times = np.linspace(1.6, 5.7, len(spelling.split())).tolist()
+    # Segment ends include decoder padding. Its last token still starts inside the code.
+    retried = [(1.6, 6.5, spelling, times)]
+    assert chunks._repeats_code(words, retried)
+    assert not chunks._repeats_code(words, [(6.4, 11, spelling, [t + 5 for t in times])])
+    assert not chunks._repeats_code(words, [(1.6, 6.5, spelling + " is incorrect", None)])
+    assert not chunks._repeats_code(words, [(1.6, 6.5, "AB-9148F.", times[:1])])
+
+
+def test_subword_starts_cover_long_identifiers_without_hiding_real_skipped_speech():
+    from talkies import chunks
+    from talkies.parakeet import _Token, _word_starts
+
+    # A single spoken identifier occupies six seconds. Word timing still needs
+    # exactly one entry per word for seeking and aligning overlapping pieces.
+    samples = np.full(32 * RATE, 0.08, dtype=np.float32)
+    tokens = [_Token(" AZ", 0), _Token("-", 0.1), _Token("239", 2), _Token("016", 4)]
+    times = _word_starts([*tokens, _Token(" next", 6)])
+    assert times == [0, 6]
+    found = chunks._from(20, [(0, 7, "AZ-239016 next", times)])
+    assert found[0][3] == [20, 26]
+    assert chunks.holes(samples, 20, 27, found) == []
+    assert chunks.holes(samples, 20, 32, found) == [(26.3, 32)]
+
+
+def test_delayed_punctuation_does_not_count_as_heard_speech():
+    from talkies import chunks
+    from talkies.parakeet import _Token, _word_starts
+
+    samples = np.full(6 * RATE, 0.08, dtype=np.float32)
+    times = _word_starts([_Token(" Yes", 0), _Token(".", 3), _Token(" no", 5.5)])
+    assert chunks.holes(samples, 0, 6, [(0, 6, "Yes. no", times)]) == [(0.3, 5.2)]
+
+
+def test_app_retry_keeps_evidence_inside_spelled_words(monkeypatch):
+    from contextlib import nullcontext
+
+    from talkies import chunks, model_turns
+
+    engine = parakeet.ParakeetTranscriber(TranscriptionConfig(model=parakeet.DEFAULT))
+    engine._model = object()
+    calls = []
+
+    def hear(piece, **_options):
+        calls.append(len(piece))
+        duration = len(piece) / RATE
+        starts = chunks.WordStarts([0.0], [float(t) for t in range(1, int(duration))])
+        return [(0.0, duration, "1234567890", starts)]
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(parakeet, "_release_memory", lambda: None)
+    monkeypatch.setattr(engine, "_recognise", hear)
+    samples = np.full(40 * RATE, 0.07, dtype=np.float32)
+    try:
+        model_turns.InTurns(engine, nullcontext).transcribe_words(samples)
+        assert len(calls) == 2
+    finally:
+        engine.close()
+
+
+def test_split_words_carry_only_their_own_token_evidence():
+    from talkies import chunks
+
+    words = chunks.WordStarts([0, 5, 10], [1, 3, 6, 8, 12])
+    results = [(0, 15, "first second third", words)]
+    parts = chunks.split_at(results, [4, 9])
+    assert [part[3].inner for part in parts] == [[1, 3], [6, 8], [12]]
+    assert chunks.within(results, 4, 9)[0][3].inner == [6, 8]

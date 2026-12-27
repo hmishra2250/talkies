@@ -343,6 +343,9 @@ async function onClick(event) {
     case "compare-use":
       if (item && S.compare?.model) await replaceText(item, action);
       break;
+    case "put-back-version":
+      if (item) await replaceText(item, "put-back", false, target.dataset.version || "");
+      break;
     case "put-back":
     case "again":
     case "as-spoken":
@@ -353,7 +356,7 @@ async function onClick(event) {
       updateHistory();
       break;
     case "replace-confirm":
-      if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true);
+      if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true, S.replacing.version || "");
       break;
     case "replace-cancel":
       S.replacing = null;
@@ -449,6 +452,9 @@ async function onClick(event) {
     case "calendar-remove":
       await setCalendar("calendar_ics", ""); // the service deletes its copy too
       break;
+    case "speech-reuse":
+      await reuseSpeechModel(target.dataset.model);
+      break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
       break;
@@ -495,6 +501,14 @@ async function onClick(event) {
       break;
     case "tx-capture":
       await captureTransformKey(target);
+      break;
+    case "mode-try":
+      await tryModeSample();
+      break;
+    case "mode-sample-reset":
+      S.modeExample = undefined;
+      S.modePreview = null;
+      updatePage();
       break;
     case "mode-open":
       openMode(target.dataset.name);
@@ -792,6 +806,8 @@ function onInput(event) {
     if (S.titleEdit) S.titleEdit.text = event.target.value;
   } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
     S.tpl[kind.slice(4)] = event.target.value;
+  } else if (kind === "mode-example") {
+    S.modeExample = event.target.value;
   } else if (kind === "mode-text") {
     S.modeDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "word-set") {
@@ -821,6 +837,10 @@ function onInput(event) {
 
 function onChange(event) {
   if (keepChange(event.target)) return;
+  if (event.target.dataset.input === "move-file") {
+    moveFile(event.target);
+    return;
+  }
   if (event.target.dataset.input?.startsWith("things-")) {
     thingsChange(event.target);
     return;

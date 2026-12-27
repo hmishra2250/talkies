@@ -218,3 +218,110 @@ def test_the_earlier_text_goes_to_no_one(talkies, one) -> None:
     assert found("first") == [] and found("second") == [one]
     put_back(talkies, one)
     assert found("first") == [one] and found("second") == []
+
+
+def test_versions_are_bounded_and_each_can_be_restored_without_losing_the_original(talkies, one):
+    from talkies.dashboard import _normalise_transcript
+
+    for number in range(2, 10):
+        again(talkies, one, f"Candidate {number}.")
+    before = meta(talkies, one)["before"]
+    assert before["text"] == "First text."
+    assert [v["text"] for v in before["versions"]] == [
+        "Candidate 8.",
+        "Candidate 7.",
+        "Candidate 6.",
+        "Candidate 5.",
+    ]
+    assert not any("versions" in v or "before" in v.get("metadata", {}) for v in before["versions"])
+    visible = _normalise_transcript(talkies.store.get(one))
+    versions = visible["metadata"]["before"]["versions"]
+    assert len(versions) == earlier_text.MAX_VERSIONS
+    assert "Candidate 8" not in json.dumps(visible)
+    assert versions[1]["model"] == "new" and versions[1]["saved_at"]
+    answer = put_back(talkies, one, version=versions[1]["key"], shown=visible["shown"])
+    assert answer["text"] == "Candidate 8."
+    assert put_back(talkies, one)["text"] == "Candidate 9."
+    assert any(v["text"] == "First text." for v in meta(talkies, one)["before"]["versions"])
+    assert put_back(talkies, one, version="not-a-version")["error"] == earlier_text.CHANGED
+
+
+def test_selecting_a_version_still_requires_permission_to_replace_a_correction(talkies, one):
+    again(talkies, one, "Second text.")
+    again(talkies, one, "Third text.")
+    versions = earlier_text.for_window(meta(talkies, one)["before"])["versions"]
+    talkies.correct_text(one, "My correction.")
+    assert put_back(talkies, one, version=versions[1]["key"])["error"] == earlier_text.CORRECTED
+    answer = put_back(talkies, one, version=versions[1]["key"], replace_corrected=True)
+    assert answer["text"] == "Second text."
+    assert put_back(talkies, one)["text"] == "My correction."
+
+
+def test_version_text_is_not_exposed_to_assistants_and_private_stays_private(talkies, one):
+    from test_mcp import call
+
+    again(talkies, one, "Secret intermediate.")
+    again(talkies, one, "Public final.")
+    read = json.dumps(call("get_transcript", {"id": one}, store=talkies.store))
+    assert "Public final." in read and "Secret intermediate" not in read
+    search = call("search_transcripts", {"query": "intermediate"}, store=talkies.store)
+    assert search["structuredContent"]["items"] == []
+    versions = earlier_text.for_window(meta(talkies, one)["before"])["versions"]
+    talkies.store.update_metadata(one, {"private": True})
+    assert put_back(talkies, one, version=versions[1]["key"])["text"] == "Secret intermediate."
+    assert meta(talkies, one)["private"] is True
+    assert call("get_transcript", {"id": one}, store=talkies.store)["isError"] is True
+
+
+def test_redaction_removes_all_versions_and_cannot_restore_from_an_old_token(talkies, one):
+    again(talkies, one, "Secret intermediate.")
+    again(talkies, one, "Public final.")
+    version = earlier_text.for_window(meta(talkies, one)["before"])["versions"][1]["key"]
+    row = talkies.store.get(one)
+    talkies.store.redact_text(one, "Public", was=row, revision="redacted", files=[])
+    assert "before" not in meta(talkies, one)
+    assert put_back(talkies, one, version=version)["error"] == earlier_text.NONE_KEPT
+    # Even damaged or legacy metadata cannot resurrect a version after redaction.
+    talkies.store.update_metadata(one, {"before": {"text": "Secret intermediate."}})
+    assert put_back(talkies, one)["error"] == earlier_text.NONE_KEPT
+
+
+def test_meetings_never_restore_versions_even_if_metadata_contains_them(talkies, tmp_path):
+    key = saved(talkies, tmp_path, seconds=2, mode="meeting", metadata={"before": {"text": "Old"}})
+    assert put_back(talkies, key)["error"] == earlier_text.NONE_KEPT
+
+
+def test_deleted_recording_cannot_restore_any_version(talkies, one):
+    again(talkies, one, "Second text.")
+    again(talkies, one, "Third text.")
+    version = earlier_text.for_window(meta(talkies, one)["before"])["versions"][1]["key"]
+    talkies.store.set_status(one, "cancelled")
+    result = talkies.delete_permanently(one)
+    assert result["ok"] and talkies.store.get(one) is None
+    assert put_back(talkies, one, version=version)["error"] == "Transcript not found"
+
+
+def test_selected_version_restores_through_the_dashboard_and_rejects_a_stale_page(talkies, one):
+    from talkies.dashboard import DashboardError, _DashboardContext
+
+    again(talkies, one, "Second text.")
+    again(talkies, one, "Third text.")
+    context = _DashboardContext(talkies, talkies.store)
+    item = context.get(one)
+    version = item["metadata"]["before"]["versions"][1]["key"]
+    result = context.retry("put_back_transcript", one, {"version": version, "shown": item["shown"]})
+    assert result["text"] == "Second text."
+    with pytest.raises(DashboardError, match="changed since"):
+        context.retry("put_back_transcript", one, {"version": version, "shown": item["shown"]})
+
+
+def test_damaged_version_details_do_not_break_history():
+    before = {
+        "text": "Original",
+        "metadata": [],
+        "versions": [{"text": "Other", "metadata": {"dictation_mode": "damaged"}}],
+    }
+    shown = earlier_text.for_window(before)
+    assert shown["versions"][0]["model"] is None
+    assert shown["versions"][1]["mode"] is None
+    assert "text" not in shown["versions"][0]
