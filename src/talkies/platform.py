@@ -26,8 +26,10 @@ def in_words(exc: BaseException) -> str:
 
     if disk_full(exc):
         return "The disk is full. Make room on it, then try again."
-    if isinstance(exc, sqlite3.OperationalError):
+    if isinstance(exc, sqlite3.DatabaseError):
         code = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF
+        if code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:  # history_rescue does it
+            return "Talkies’ history is damaged. Restart Talkies: it keeps all it can still read."
         if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
             return "Another program is using Talkies’ history. Close it, then try again."
         if code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM}:

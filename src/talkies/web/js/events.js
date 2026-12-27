@@ -52,7 +52,13 @@ async function onClick(event) {
       await refreshAll();
       break;
     case "trouble-seen": {
-      const { troubles } = await sendJson("/api/troubles/seen", "POST", { short: target.dataset.short });
+      let troubles;
+      try {
+        ({ troubles } = await sendJson("/api/troubles/seen", "POST", { short: target.dataset.short }));
+      } catch (error) {
+        showToast(error.message, "error"); // it stays, to be pressed again
+        break;
+      }
       S.service = { ...S.service, troubles };
       renderBanner();
       // The next one's OK, or, where there is none, the page's own link, or the button for the

@@ -203,3 +203,117 @@ return { first, second, last: await look(), seen };
     assert "Correct line 12." in result["second"]["says"]
     assert result["last"]["says"] == ""
     assert result["seen"] == ["Your history was damaged", "config.toml can’t be read at line 12"]
+
+
+def test_ok_on_a_message_says_when_talkies_isnt_answering(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+service.troubles = [{ short: "Your history was damaged", text: "The old file is kept." }];
+await look();
+H.routes["/api/troubles/seen"] = () => { throw new Error("no answer"); };
+const button = { dataset: { action: "trouble-seen", short: "Your history was damaged" } };
+await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+return { said: nodes.toast.textContent, still: (await look()).says };
+""",
+    )
+    assert result["said"] == "Talkies isn’t answering"
+    assert "The old file is kept." in result["still"]
+
+
+def test_history_opened_while_talkies_was_away_is_there_once_it_is_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+const row = { id: 5, mode: "dictation", status: "pasted", text: "hello there", words: 2,
+  created_at: new Date().toISOString(), metadata: {} };
+H.routes["/api/history"] = () => {
+  if (!there) throw new TypeError("refused");
+  return { ok: true, items: [row] };
+};
+const says = () => region("list").innerHTML;
+const shown = () => says().includes("hello there");
+there = false;
+await loadHealth();
+go("history");
+await H.advance(0);
+const away = [says().includes("Couldn’t load history"), shown()];
+there = true;
+await poll();
+await H.settle();
+const back = shown();
+// One request that failed, with Talkies there all the time.
+H.routes["/api/history"] = () => ({ ok: false, error: "busy" });
+await load("history", { fresh: true });
+const failed = shown();
+H.routes["/api/history"] = () => ({ ok: true, items: [row] });
+await poll();
+return { away, back, failed, again: shown() };
+""",
+    )
+    assert result == {"away": [True, False], "back": True, "failed": False, "again": True}
+
+
+def test_meetings_that_could_not_be_loaded_are_not_said_to_be_none(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+H.routes["/api/history"] = () => ({ ok: false, error: "busy" });
+go("meetings");
+await H.advance(0);
+const failed = region("mtg-past").innerHTML;
+H.routes["/api/history"] = () => ({ ok: true, items: [] });
+await poll();
+return { failed, none: region("mtg-past").innerHTML };
+""",
+    )
+    assert "Couldn’t load your meetings: busy" in result["failed"]
+    assert "No meetings yet" not in result["failed"] and "No meetings yet" in result["none"]
+
+
+def test_a_model_that_could_not_be_asked_about_is_not_said_to_be_missing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/notes-model"] = () => ({ ok: false, error: "busy" });
+await loadNotesModel({ fresh: true });
+const failed = nobodyAnswers();
+H.routes["/api/notes-model"] = () => ({ ok: true, model: null, templates: [] });
+await loadNotesModel({ fresh: true });
+return [failed, nobodyAnswers()];
+""",
+    )
+    assert result == [False, True]
+
+
+def test_what_nobody_answered_is_said_in_the_windows_own_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/anything"] = () => { throw new TypeError("Failed to fetch"); };
+const why = (asked) => asked.then(() => "", (error) => [error.message, Boolean(error.body)]);
+return [await why(getJson("/api/anything")), await why(sendJson("/api/anything", "POST", {}))];
+""",
+    )
+    assert result == [["Talkies isn’t answering", False]] * 2
+
+
+def test_a_service_that_takes_the_question_and_never_answers_is_away_too(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+H.routes["/api/health"] = () => new Promise(() => {});
+const asked = loadHealth();
+await H.advance(7000);
+const waits = S.offline;
+await H.advance(2000);
+await asked;
+return { waits, offline: S.offline, says: nodes.banner.innerHTML };
+""",
+    )
+    assert result["waits"] is False and result["offline"] is True
+    assert "Talkies isn’t answering" in result["says"]

@@ -215,6 +215,7 @@ async function saveClip() {
   if (x.busy || x.noTime || clipProblem()) return;
   Object.assign(x, { busy: true, error: "" });
   drawClip();
+  clipSheet.focus(); // its button can't have the keys while it works
   try {
     x.saved = await sendJson("/api/clip", "POST", { id: x.id, start: x.from, end: Math.min(x.to, x.about.seconds), folder: x.place || x.folder, private: x.sure });
   } catch (error) {
@@ -226,7 +227,7 @@ async function saveClip() {
     return;
   }
   drawClip();
-  if (x.saved) clipSheet.querySelector('[data-clip="show"]')?.focus();
+  if (x.saved || document.activeElement === clipSheet) clipSheet.querySelector(`[data-clip="${x.saved ? "show" : "save"}"]`)?.focus();
 }
 
 async function showClip() {

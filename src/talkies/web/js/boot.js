@@ -2,7 +2,23 @@
 
 /* ---------- boot (last, so every table above is initialised) ---------- */
 
+/* A sheet that lies over the page has all the keys, also while nothing in it has the focus: none of
+   the page's own may do something to what is behind it. Asked here, before any of them is told. */
+const SHEETS = [shareSheet, clipSheet, answererSheet, callSheet];
+function keyForSheet(event) {
+  const over = SHEETS.find((sheet) => sheet.open);
+  if (over && !over.contains(event.target)) event.stopPropagation(); // Escape still closes it: the browser does that
+}
+
+let beforeToast = null; // what had the keyboard before a message's button did
+function closeToast() {
+  const had = nodes.toast.contains(document.activeElement);
+  nodes.toast.hidden = true;
+  if (had) giveBack(beforeToast);
+}
+
 function boot() {
+  window.addEventListener("keydown", keyForSheet, true);
   nodes.menuButton.innerHTML = svg("menu");
   nodes.menuButton.addEventListener("click", () => go("settings"));
   nodes.nav.addEventListener("click", (event) => {
@@ -34,14 +50,24 @@ function boot() {
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.page.addEventListener("paste", pasteWords);
+  nodes.page.addEventListener("focusout", (event) => event.target === nodes.page && nodes.page.removeAttribute("tabindex"));
   nodes.banner.addEventListener("click", onClick);
   // These two lie over the page, and have links to a setting and to earlier meetings.
   for (const sheet of [answererSheet, callSheet]) sheet.addEventListener("click", onClick);
   nodes.toast.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    nodes.toast.hidden = true;
-    if (button.dataset?.action) takeBack(button.dataset.action);
+    if (button.dataset?.action) {
+      nodes.toast.hidden = true;
+      takeBack(button.dataset.action).then(() => document.activeElement === document.body && focusPage());
+    } else closeToast();
+  });
+  nodes.toast.addEventListener("focusin", (event) => {
+    if (!nodes.toast.contains(event.relatedTarget)) beforeToast = event.relatedTarget;
+  });
+  // Escape, once nothing on the page had a use for it, is for the error that stays until it is read.
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !nodes.toast.hidden && nodes.toast.dataset.tone === "error") closeToast();
   });
   listenForFiles();
   listenForItems();
@@ -51,7 +77,7 @@ function boot() {
   window.addEventListener("hashchange", () => {
     if (takeKey()) {
       // A new key: everything the old one was refused is asked for again. A refusal still
-      // marks History loaded (showing it) and the notes model as none, so those are forgotten.
+      // marks History loaded (showing it), so that is forgotten.
       forgetLoaded();
       route();
       refreshAll();

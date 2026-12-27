@@ -118,6 +118,40 @@ return first;
     }
 
 
+def test_heard_and_meant_with_an_arrow_teach_a_word_at_once(tmp_path: Path) -> None:
+    result = palette(
+        tmp_path,
+        """
+const sent = [];
+H.routes["/api/replacements"] = ({ body }) => {
+  sent.push(body);
+  return { ok: true, settings: { ...S.settings, replacements: [body] } };
+};
+S.settings = { replacements: [], snippets: [], switches: {} };
+S.notesModel = { model: "llama3.2" };
+mod("k");
+await H.advance(0);
+typed("plim see ->"); // half of it: nothing to add yet
+const half = ids();
+typed("plim see -> Plimsy");
+await H.advance(1000);
+const [first, last] = [PALETTE.rows()[0].name, ids().at(-1)];
+key("Enter");
+await H.advance(0);
+mod("k");
+S.offline = true;
+typed("plim see → Plimsy");
+return { half, first, last, sent, words: S.settings.replacements, offline: ids()[0] };
+""",
+    )
+    assert result["half"] == ["ask"]
+    assert result["first"] == "When it hears “plim see”, write “Plimsy”"
+    assert result["last"] == "ask"
+    assert result["sent"] == [{"phrase": "plim see", "replacement": "Plimsy"}]
+    assert result["words"] == result["sent"]
+    assert result["offline"] != "teach"
+
+
 def test_a_page_s_exact_name_comes_before_a_command_that_mentions_it(tmp_path: Path) -> None:
     result = palette(
         tmp_path,

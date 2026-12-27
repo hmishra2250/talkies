@@ -473,7 +473,9 @@ def test_written_again_only_once_asked_and_the_corrections_come_back(
     assert "All new" in now["summary"] and "corrected" not in now and "reworded" not in now
     key = _ask(instance, "/api/notes/rewritten", id=ident)["undo"]
     context.take_back(key)
-    assert _about(instance, ident) == mine
+    # As they were, and what they were made from, which nobody had noted before.
+    made_from = notefile.summary_fingerprint(instance.store.get(ident))
+    assert _about(instance, ident) == {**mine, "summary_basis": made_from}
     assert _ask(instance, "/api/notes/rewritten", id=ident)["undo"] == ""
 
 

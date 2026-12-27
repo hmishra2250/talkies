@@ -140,6 +140,7 @@ html[data-skin="mac"] button, html[data-skin="mac"] select { cursor: default; }
 svg { width: 16px; height: 16px; flex: none; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accInk); outline-offset: 2px; }
+#page:focus-visible { outline: none; } /* where a new page begins, and nothing to press */
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 code { font: 600 0.92em ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -2817,3 +2818,13 @@ html[data-skin="gnome"] .mtg-in .chip { height: 32px; border-radius: 16px; font-
 html[data-skin="gnome"] .mem > .own-x { width: 32px; height: 32px; margin: 0 2px 2px 0; }
 html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .own-add, .ln-todo { animation: none; } .turn .ln-more { transition: none; } }
+
+/* Forced colors (a system's high contrast, in a browser): no background, shadow or tint is drawn, so
+   what is on, and what is chosen, is said with the system's own colors and lines. */
+@media (forced-colors: active) {
+  html[data-skin] .sw { border: 1px solid ButtonText; background: ButtonFace; }
+  html[data-skin] .sw span { top: 1px; left: 1px; background: ButtonText; }
+  html[data-skin] .sw[aria-checked="true"] { border-color: Highlight; background: Highlight; }
+  html[data-skin] .sw[aria-checked="true"] span { background: HighlightText; }
+  :is([aria-current="page"], [role="option"][aria-selected="true"], [role="tab"][aria-selected="true"], [aria-pressed="true"]):not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+}

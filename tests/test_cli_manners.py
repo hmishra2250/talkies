@@ -168,8 +168,30 @@ def test_settings_that_cant_be_read_dont_keep_a_command_from_running(home, capsy
     assert "a.wav" in one_line(capsys)  # what it was asked for; `talkies status` names the file
 
 
+def test_a_file_that_isnt_there_or_isnt_sound_is_said_in_words(home, capsys) -> None:
+    gone, notes, away = home / "gone.wav", home / "notes.txt", home / "nope" / "words.csv"
+    notes.write_text("not a recording")
+    assert cli.main(["transcribe", str(gone)]) == 1
+    assert one_line(capsys) == f"talkies: {gone} isn’t there"
+    assert cli.main(["transcribe", str(notes)]) == 1
+    assert one_line(capsys) == f"talkies: {notes}: Invalid data found when processing input"
+    assert cli.main(["benchmark", str(home / "gone.json")]) == 1
+    assert one_line(capsys) == f"talkies: benchmark failed: {home / 'gone.json'} isn’t there"
+    assert cli.main(["export-dictionary", str(away)]) == 1
+    assert one_line(capsys) == f"talkies: There is no folder at {away.parent}"
+
+
+def test_a_report_with_no_folder_to_go_in_is_refused_before_the_checks(
+    home, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(cli, "_checks", lambda: pytest.fail("checked first"))
+    assert cli.main(["doctor", "--report", str(home / "nope" / "report.txt")]) == 1
+    said = capsys.readouterr()
+    assert said.out == "" and said.err == f"talkies: There is no folder at {home / 'nope'}\n"
+
+
 def test_the_service_keeps_its_errors_whole(monkeypatch) -> None:
-    def broken():
+    def broken(**_folders):
         raise OSError("no room")
 
     monkeypatch.setattr(mcp, "serve", broken)
@@ -270,6 +292,21 @@ def test_history_shows_titles_and_what_is_private(capsys) -> None:
     assert rows[kept].endswith("Prices: My price is ten.  (private)")
     assert rows[plain].endswith("meeting    Hello there.")
     assert rows[spoken].endswith("dictation  Just a dictation.")
+
+
+def test_history_marks_what_was_discarded(capsys) -> None:
+    gone = save("My price is ten.", mode="meeting", title="Prices", private=True)
+    TranscriptStore().set_status(gone, "cancelled")
+    assert cli.main(["history"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("(discarded)  (private)")
+
+
+def test_the_modes_are_listed_with_their_websites(monkeypatch, capsys) -> None:
+    entry = {"name": "Acme", "apps": ["Slack"], "sites": ["acme.example.com"], "key": "ctrl+1"}
+    answer = {"ok": True, "modes": [entry], "default": "Acme"}
+    monkeypatch.setattr(cli, "ask_running", lambda _request: answer)
+    assert cli.main(["mode"]) == 0
+    assert "  Acme  (default, Slack, acme.example.com, ctrl+1)\n" in capsys.readouterr().out
 
 
 def test_history_says_so_when_nothing_matches(capsys) -> None:

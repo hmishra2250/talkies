@@ -145,6 +145,14 @@ def test_crm_with_no_options_shows_what_is_attached(linked):
     assert code == 0 and json.loads(out)["crm"] == {"deal_id": "D1", "contact_id": "C1"}
 
 
+def test_a_preview_is_shown_not_obeyed_by_the_terminal(monkeypatch, capsys):
+    preview = {"destination": {"kind": "webhook"}, "body": "Pri\x9b2J \u202eRaman"}
+    monkeypatch.setattr(cli, "ask_running", lambda _request: {"ok": True, "preview": preview})
+    assert cli.main(["crm", "12", "--preview", "abc"]) == 0
+    out = capsys.readouterr().out
+    assert not set("\x9b\u202e") & set(out) and json.loads(out) == preview
+
+
 def test_a_private_meetings_links_can_be_seen_and_cleared_but_not_added(linked):
     instance, meeting, run = linked
     run("--deal", "D1")

@@ -23,7 +23,7 @@ models (about 3.4 GB on Apple Silicon; on Linux 1.6 GB, or 2.5 GB with an NVIDIA
      Settings › Privacy & Security. Talkies takes them up within a few seconds, and starts again by
      itself if it has to. If `talkies doctor` shows `✗` for one whose switch is on, it is from before
      an update: turn it off and on again. Don't try to grant these from a script.
-   - **Linux on Wayland:** `sudo usermod -aG input $USER`, then log out and in, for the hold key.
+   - **Linux on Wayland:** `sudo usermod -aG input $USER`, then log out and in, for the talk key.
 5. Run `talkies doctor` again and read its lines to the user. `✗` marks what is missing.
 
 Then let them try it: click into a text field, hold **fn** (Mac) or **Right Ctrl** (Linux), speak,
@@ -41,6 +41,8 @@ Run by you, the first only shows the exact change and stops, as there is no term
 user in. Show the user that change, and add `--yes` when they agree. It adds one entry to that
 client's own configuration, keeps a dated copy of a file it edits, and does nothing if Talkies is
 already there. The user can do the same with a button in Settings › Connections.
+For work under a client's confidentiality, run `talkies mcp install claude-code --folder Atlas` in
+that project instead: you then get only what the user filed in that folder.
 If it can't read the file, it stops and prints what to add. Don't edit the file
 yourself then: show the user. The tools appear in the next session.
 
@@ -57,7 +59,7 @@ above, not both: `/plugin marketplace add hmishra2250/talkies`, then
 | The latest meetings | `list_meetings` |
 | What was decided, who does what | `get_decisions`, `get_action_items` (`days`, `folder` or `id`) |
 | What was decided about one subject | `get_decisions` with `about`, one to three telling words ("launch date"); add `days` for a period |
-| Names spelled right from now on ("add our repo's names to Talkies") | `add_words`, if it is among your tools: names and terms only, and show the user the list first |
+| Names spelled right from now on ("add our repo's names to Talkies") | `add_words`, if it is among your tools: names and terms only, each heard as something that sounds like it, and show the user the list first. Commands with options, links and other phrases are refused: the user adds those on the Dictionary page |
 | What they promised or have to do | `get_action_items` with `mine: true` and `days`; for one person or client, `about` |
 
 If you can run commands on the user's computer, these do what the tools don't. Run one only when the
@@ -74,7 +76,9 @@ user asks for it, and read `talkies <command> --help` first.
 | To follow a call in two languages, or a voice note as they speak | `talkies captions --to French` and `talkies draft`, in a terminal of their own |
 
 Read meetings with the tools, not with `talkies history` or `talkies format`. The tools leave private
-meetings out, and the user's record of what left this computer names what they gave you.
+meetings out, and the user's record of what left this computer names what they gave you. If yours
+say they have only some folders, the user wants it so: don't look for the rest with a command or in
+Talkies' files.
 
 When you need a decision from the user in the middle of a task, and `ask_user_by_voice` is among
 your tools, ask one short question with a clear choice in it. Never use it to get approval for a

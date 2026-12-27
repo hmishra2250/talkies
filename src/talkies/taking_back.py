@@ -129,6 +129,9 @@ class Replaced:
         the next words typed in the same field do: one step back is then both."""
 
         changed = [key for key in NOTES if before.get(key) != after.get(key)]
+        if "summary" not in changed and "summary_basis" in changed:
+            # What the write-up was made from, noted as something else changed: still so after it.
+            changed.remove("summary_basis")
         was = {key: before.get(key) for key in changed}
         now = {key: after.get(key) for key in changed}
         with self._lock:

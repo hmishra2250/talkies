@@ -183,7 +183,8 @@ def answer(
         says = str((item.get("due") or {}).get("says") or "")
         when = f", {says[0].lower()}{says[1:]}" if says else ""
         origin = _uncited(item["title"]) or "added by you"
-        said.append(f"- {_plain(item['text'])} ({origin}{when}) {cites}".rstrip())
+        old = ", notes out of date" if item.get("stale") else ""
+        said.append(f"- {_plain(item['text'])} ({origin}{when}{old}) {cites}".rstrip())
     return {
         "ok": True,
         "question": question,

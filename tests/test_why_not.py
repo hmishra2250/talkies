@@ -11,6 +11,7 @@ from test_service import service
 
 from talkies import cli, macos_app, platform, why_not
 from talkies.linux_tray import linux_menu_items
+from talkies.store import TranscriptStore
 
 TROUBLE = {
     "kind": "settings",
@@ -60,6 +61,18 @@ def test_a_history_in_use_is_said_so(tmp_path) -> None:
         sqlite3.connect(tmp_path / "one.sqlite3", timeout=0).execute("CREATE TABLE a (b)")
     holder.close()
     assert "Another program is using" in platform.in_words(held.value)
+
+
+def test_a_damaged_history_is_said_so_in_the_terminal_with_what_to_do(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    database = tmp_path / "state/talkies/history.sqlite3"
+    TranscriptStore(database)
+    database.write_bytes(b"not a history" * 1000)
+    assert cli.main(["export-benchmark", str(tmp_path / "out.json")]) == 1
+    said = capsys.readouterr().err
+    assert "history is damaged. Restart Talkies" in said and "file is not" not in said
 
 
 def test_a_service_that_gives_up_leaves_the_reason_and_the_next_removes_it(monkeypatch) -> None:

@@ -29,6 +29,14 @@ function sendRecords(item) {
     .join("");
 }
 
+// Private or discarded, and on a page published for others all the same (collections.py).
+const pagesSaid = (pages) => (pages ? ` ${pages.said}` : "");
+
+function pagesShown(item) {
+  const pages = item.pages;
+  return pages ? `<p class="why">${esc(pages.said)}${pages.do ? ` ${esc(pages.do)}` : ""} ${helpLink("more-collection", "About such pages")}</p>` : "";
+}
+
 function sendRow(item) {
   return sendButton(item) + sendShown(item);
 }
@@ -114,7 +122,7 @@ async function saveCrm(id, typed) {
 
 // What was sent, or couldn't be, and what is about to go.
 function sendShown(item) {
-  return `${sendRecords(item)}${crmShown(item)}${S.send?.id === item.id && !item.metadata?.private ? sendPanel(item) : ""}`;
+  return `${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${S.send?.id === item.id && !item.metadata?.private ? sendPanel(item) : ""}`;
 }
 
 function sendPanel(item) {

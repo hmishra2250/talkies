@@ -137,6 +137,41 @@ return seen;
 
 
 @needs_node
+def test_several_discarded_name_each_page_that_still_shows_one_of_them(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LIST
+        + """
+const on = { 5: "~/a.html still shows it.", 4: "~/a.html still shows it.",
+  3: "~/b.html still shows it." };
+for (const id of [5, 4, 3]) {
+  const answer = H.routes[`/api/transcripts/${id}/status`];
+  // A private one is on it still once it is restored, which is nothing new to say then.
+  H.routes[`/api/transcripts/${id}/status`] = (request) => {
+    const { item } = answer(request);
+    return { ok: true, item: { ...item, pages: { said: on[id] } } };
+  };
+}
+const said = [];
+const step = async (what) => {
+  await what();
+  await H.settle();
+  said.push(nodes.toast.textContent);
+};
+S.multi = new Set([5, 4, 3]);
+await step(() => discardAction("bulk-discard"));
+await step(() => takeBack("undo"));
+await step(() => takeBack("redo"));
+await step(() => setStatus({ id: 3, status: "cancelled" }, "saved"));
+return said;
+""",
+    )
+    many = "Discarded 3 dictations. They are under Discarded until you delete them."
+    named = f"{many} ~/a.html still shows it. ~/b.html still shows it."
+    assert result == [named, "Restored 3 dictations", named, "Restored"]
+
+
+@needs_node
 def test_todays_dictations_are_discarded_and_older_ones_stay(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

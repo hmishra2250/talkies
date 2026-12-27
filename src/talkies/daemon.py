@@ -37,6 +37,8 @@ from . import (
     callwatch,
     chunks,
     cleanup,
+    collections,
+    command_key,
     context,
     crm,
     cues,
@@ -294,6 +296,7 @@ from .transforms import (
     run_cancellable,
     timeout_seconds,
 )
+from .wall import Walled
 from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
@@ -1052,6 +1055,8 @@ class TalkiesService:
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._retrying: set[int] = set()  # recordings being transcribed again
         self._clock = retention.Clock(state_dir() / "last-seen.json")
+        # First: what is too old is deleted where it is now, and what is known isn't recovered.
+        self._at_start("Finding recordings that were moved", self._find_moved)
         self._at_start("Deleting old audio", self._prune_audio)
         self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
@@ -1748,6 +1753,10 @@ class TalkiesService:
             step()
         except Exception:
             LOG.exception("%s failed as Talkies started", what)
+
+    def _find_moved(self) -> None:
+        if moved := self.store.find_moved(data_dir()):
+            LOG.info("Found the files of %d item(s) of a history moved here", moved)
 
     def _recover_audio(self) -> None:
         recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
@@ -3261,9 +3270,12 @@ class TalkiesService:
                 due = joining and calendars.join_link(event)
                 if due and self._offer_key("join", event) not in self._offered:
                     return "join", event
-            elif calendars.people(event) and event.start <= now < event.start + IN_PERSON_WINDOW:
-                if self._offer_key("record", event) not in self._offered:
-                    return "record", event
+            elif (
+                calendars.people(event)
+                and event.start <= now < event.start + IN_PERSON_WINDOW
+                and self._offer_key("record", event) not in self._offered
+            ):
+                return "record", event
         return None
 
     @staticmethod
@@ -3705,7 +3717,7 @@ class TalkiesService:
                         "No sound from the call",
                         f"Talkies hears only your microphone. {elsewhere}If others are talking, "
                         f"check the speaker volume in {app} itself: at zero there, nothing reaches "
-                        "Talkies. Your Mac’s own volume doesn’t matter.",
+                        "Talkies." + (" Your Mac’s own volume doesn’t matter." if IS_MACOS else ""),
                         urgency="critical",
                     )
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
@@ -4606,6 +4618,13 @@ class TalkiesService:
             edit=edit,
             cloud=cloud is not None,
         ) as edit:
+
+            def gate(kill: Callable[[], None]) -> Callable[[], None]:
+                # Asked as it leaves: it may have been made private since the button was pressed.
+                if item and item[0] is not None and is_private(self.store.get(item[0])):
+                    raise ProviderError(f"Not sent: {in_words(shapes.PRIVATE)}")
+                return edit.gate(kill)
+
             result = rewrite(
                 text,
                 app,
@@ -4619,7 +4638,7 @@ class TalkiesService:
                 cloud=cloud,
                 cancel=edit.cancel,
                 gate=outbound.about(
-                    edit.gate,
+                    gate,
                     "shape" if contract else "rewrite",
                     words=outbound.words(text),
                     items=[item] if item else [],
@@ -4903,6 +4922,8 @@ class TalkiesService:
             record = {key: value for key, value in record.items() if key != "fallback"}
             record = {**record, "used": True, "undone": False}
         elif action == "retry":
+            if self._rewriter()["to"] and is_private(row):  # and again as it would leave
+                raise ValueError(shapes.PRIVATE)
             kind = record.get("kind")
             held = own = None
             if kind == "mode":
@@ -4949,6 +4970,8 @@ class TalkiesService:
                 return {"ok": True, "transcript_id": transcript_id, "text": original + copied}
             if result.fallback:
                 # The row keeps what it had: a failed retry changes nothing.
+                if self._rewriter()["to"] and is_private(self.store.get(transcript_id)):
+                    raise ValueError(shapes.PRIVATE)  # made so meanwhile: that is why
                 return {"ok": False, "error": f"Not rewritten: {result.fallback}"}
             text, record = result.text, result.metadata
         else:
@@ -5092,23 +5115,31 @@ class TalkiesService:
         self.config.transform_keys = accepted
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
-            setter({**self._read_shortcut(accepted), **accepted, **self.modes.shortcuts(accepted)})
+            given = {**accepted, **self.modes.shortcuts(accepted)}
+            behavior = self.config.behavior
+            for name, what, key in (
+                (command_key.KEY_NAME, command_key.NAME, behavior.command_key),
+                (readback.KEY_NAME, "Read aloud", behavior.read_key),
+            ):
+                given |= self._setting_shortcut(name, what, key, given)
+            setter(given)
         for name, letter in (("pause", self.pause_letter()), ("agent", self.agent_letter())):
             if (use := getattr(self.hotkeys, f"set_{name}_key", None)) is not None:
                 use(letter or None)
         self.panel.apply_key()
 
-    def _read_shortcut(self, accepted: dict[str, str]) -> dict[str, str]:
-        """Read aloud's for the listener, unless a transform or a mode had that one before."""
+    def _setting_shortcut(
+        self, name: str, what: str, key: str, others: dict[str, str]
+    ) -> dict[str, str]:
+        """Command Mode's or Read aloud's for the listener, unless a transform, a mode or the one
+        before it has that one already."""
 
-        key = self.config.behavior.read_key
         if not key:
             return {}
-        others = {**accepted, **self.modes.shortcuts(accepted)}
         try:
-            return {readback.KEY_NAME: self._transform_key(key, others=others)}
+            return {name: self._transform_key(key, others=others)}
         except ValueError as exc:
-            LOG.warning("Read aloud: shortcut %s not used: %s", key, exc)
+            LOG.warning("%s: shortcut %s not used: %s", what, key, exc)
             return {}
 
     def selected_text(self) -> str | None:
@@ -6086,7 +6117,7 @@ class TalkiesService:
         """Add to a saved meeting's or voice note's typed notes: in History and at the end of
         "## My notes" in its Markdown note (notefile), whatever else the user wrote there."""
 
-        added = str(text or "").strip()
+        added = notefile.without_pictures(str(text or "").strip())  # it is an assistant's
         if not added:
             raise ValueError("There is no note to add")
         row = self.store.get(transcript_id) if transcript_id > 0 else None
@@ -6127,7 +6158,6 @@ class TalkiesService:
                     if not notefile.update(
                         path,
                         add_notes=added,
-                        summary=str(metadata.get("summary") or "") or None,
                         stale=notefile.summary_is_stale(row, metadata),
                     ):
                         note_error = (
@@ -6644,9 +6674,15 @@ class TalkiesService:
             if "local model" in message or "cloud model" in message:
                 # None running, or one that would not run on this computer (an Ollama cloud
                 # model, say).
+                pill, detail = "Not a local model", message[:60]
+                if "running" in message:
+                    pill, detail = "No local model", "Start Ollama or LM Studio"
+                    message = (
+                        f"No local model is running. {detail}, or choose another way to edit "
+                        f"text in {settings_page()}"
+                    )
                 notify("Command Mode needs a local model", message, urgency="critical")
-                pill = "No local model" if "running" in message else "Not a local model"
-                self._say({"kind": "error", "message": pill, "detail": message[:60]})
+                self._say({"kind": "error", "message": pill, "detail": detail})
             else:
                 self._say(
                     {"kind": "error", "message": "The model didn’t answer", "detail": message[:60]}
@@ -6872,8 +6908,10 @@ class TalkiesService:
             # Off a Mac nothing in front may only mean that it can't be told (Wayland).
             paste = bool(found.target or not IS_MACOS) and not shown
         self._typed = None  # spoken edits act on a fresh dictation only
-        self.injector.inject(text, paste=paste)
-        if not paste:
+        if paste:
+            self.injector.inject(text, paste=True)
+        else:
+            self._copy(item, text)
             self._say_now({"kind": "done", "message": "Copied", "detail": "Copied"})
         return {
             "ok": True,
@@ -6885,7 +6923,10 @@ class TalkiesService:
         """Deliver the most recent non-empty dictation, cancelled or not, to the focused app."""
         item = self._last_dictation()
         self._typed = None  # spoken edits act on a fresh dictation only
-        self.injector.inject(str(item["text"]), paste=paste)
+        if paste:
+            self.injector.inject(str(item["text"]), paste=True)
+        else:
+            self._copy(item, str(item["text"]))
         return {
             "ok": True,
             "transcript_id": item["id"],
@@ -7228,8 +7269,8 @@ class TalkiesService:
                         cancel()
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
-        if not row or row["mode"] not in {"meeting", "note"}:
-            raise ValueError("Only meetings and voice notes can be private")
+        if not row:
+            raise ValueError("That recording no longer exists")
         with self._privacy_lock:
             self.store.update_metadata(transcript_id, {"private": private})
             metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -7237,7 +7278,13 @@ class TalkiesService:
             # A send already handed to a CLI is stopped before the change is acknowledged.
             for cancel in self._sending.pop(transcript_id, set()) if private else ():
                 cancel()
-        return {"ok": True, "private": private, "transcript_id": transcript_id}
+        pages = collections.showing(transcript_id) if private else {}
+        return {
+            "ok": True,
+            "private": private,
+            "transcript_id": transcript_id,
+            **({"pages": pages} if pages else {}),
+        }
 
     def _mark_chat_private(self, thread_id: object, private: bool) -> None:
         """Under the privacy lock: a meeting's chat follows it to private, and its turn handed
@@ -7290,6 +7337,8 @@ class TalkiesService:
         kept = self._drop_meeting_chat(deleted)
         LOG.info("Deleted #%s permanently", transcript_id)
         chat = f" {' and '.join(kept)} still has a copy of its chat." if kept else ""
+        pages = collections.showing(transcript_id)
+        chat += "".join(f" {part}" for part in pages.values() if part)
         if left:
             names = ", ".join(str(path) for path in left)
             return {
@@ -7297,6 +7346,7 @@ class TalkiesService:
                 "deleted": True,
                 "left": [str(path) for path in left],
                 **({"kept": kept} if kept else {}),
+                **({"pages": pages} if pages else {}),
                 "message": f"Deleted from History, but couldn’t remove {names}: delete it "
                 f"yourself.{chat}",
             }
@@ -7304,7 +7354,8 @@ class TalkiesService:
             "ok": True,
             "deleted": True,
             **({"kept": kept} if kept else {}),
-            "message": f"Deleted permanently.{chat}" if kept else "Deleted permanently",
+            **({"pages": pages} if pages else {}),
+            "message": f"Deleted permanently.{chat}" if chat else "Deleted permanently",
         }
 
     def _remove_imported(self, source: str, worked_on: bool = False) -> int:
@@ -7569,7 +7620,9 @@ class TalkiesService:
                     if partial:
                         summary = PARTIAL_WRITE_UP + summary
                 # Read now: a tick can come between ``row`` and the lock above, not since.
-                earlier = earlier_text.metadata_of(self.store.get(meeting_id) or {})
+                replaced = self.store.get(meeting_id) or {}
+                earlier = earlier_text.metadata_of(replaced)
+                earlier |= notefile.summary_before_change(replaced, earlier)  # put back, it knows
                 summary = keep_ticks(summary, str(earlier.get("summary") or ""))
                 self.store.update_metadata(
                     meeting_id,
@@ -7892,7 +7945,6 @@ class TalkiesService:
                 notefile.update(
                     path,
                     my_notes=(before, after),
-                    summary=str(metadata.get("summary") or "") or None,
                     stale=notefile.summary_is_stale(row, metadata),
                 )
             except notefile.NoteWriteError as exc:
@@ -7911,11 +7963,9 @@ class TalkiesService:
         if row is None:
             return None
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        if metadata.get("summary") and not metadata.get("summary_basis"):
-            # A write-up from before Talkies kept track: made from the text being corrected.
-            self.store.update_metadata(
-                transcript_id, {"summary_basis": notefile.fingerprint(row.get("text"))}
-            )
+        # A write-up from before Talkies kept track of all it was made from: of what is here now.
+        if basis := notefile.summary_before_change(row, metadata):
+            self.store.update_metadata(transcript_id, basis)
         with self._voices_lock:  # which may be putting other voices on the lines just now
             updated = self.store.update_text(transcript_id, text)
         if updated is None:
@@ -7931,19 +7981,30 @@ class TalkiesService:
         segments = self._shown_segments(row, metadata)
         return format_segments(segments, metadata.get("voices")) if segments else str(row["text"])
 
-    def ask_meetings(self, question: str, *, preview: bool = False) -> dict[str, Any]:
+    def ask_meetings(
+        self, question: str, *, preview: bool = False, folder: Any = None
+    ) -> dict[str, Any]:
         """Answer a question from the lines of past meetings that bear on it (see ask.py), with
         the model that writes up notes. Private meetings are never searched. ``preview`` stops
         before the model: which lines were found, and to whom they would be sent. What the user
         promised or has to do is answered from the to-dos of the write-ups first, with no model
-        (ask_todos.py)."""
+        (ask_todos.py). ``folder``: its number, for what is in it and nothing else (wall.py)."""
 
-        if own := ask_todos.answer(self.store, question):
-            return own
+        store, near, where = self.store, self.meaning.near, {}
+        if folder:
+            chosen_folder = self.store.folder(str(folder))
+            if chosen_folder is None:
+                raise ValueError("That folder no longer exists")
+            number = int(str(chosen_folder["id"]))
+            store = Walled(self.store.database, number=number)
+            near = functools.partial(near, among=self.store.in_folder(number))
+            where = {"folder": chosen_folder["name"]}
+        if own := ask_todos.answer(store, question):
+            return {**own, **where}
         chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
         may_leave = self._notes_may_leave()
-        return ask.ask_meetings(
-            self.store,
+        answer = ask.ask_meetings(
+            store,
             question,
             self._notes_provider(),
             preview=preview,
@@ -7956,8 +8017,10 @@ class TalkiesService:
             ),
             timeout=ASK_TIMEOUT,
             gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
-            meaning=self.meaning.near,
+            meaning=near,
+            within=str(where.get("folder") or ""),
         )
+        return {**answer, **where}
 
     def _ask_gate(
         self, meeting_ids: list[int], may_leave: Callable[[], None], refusal: str
@@ -8559,14 +8622,18 @@ class TalkiesService:
             if not item or not str(item["text"]):
                 raise ValueError("Transcript is unavailable or empty")
             text = str(item["text"])
-        if IS_MACOS and item is not None and is_private(item):
-            # Not through pbcopy: Universal Clipboard would offer it to the user's other
-            # devices. On this Mac alone, or not at all.
-            if not macos_pasteboard.copy_this_mac_only(text):
-                raise ValueError("Couldn't copy this private meeting on this Mac alone")
-        else:
-            self.injector.inject(text, paste=False)
+        self._copy(item, text)
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
+
+    def _copy(self, item: dict[str, Any] | None, text: str) -> None:
+        """Put the text of an item of History on the clipboard, a private one's on this Mac alone:
+        through pbcopy, Universal Clipboard would offer it to the user's other devices."""
+
+        if not (IS_MACOS and item is not None and is_private(item)):
+            self.injector.inject(text, paste=False)
+        elif not macos_pasteboard.copy_this_mac_only(text):
+            what = {"meeting": "meeting", "note": "voice note"}.get(str(item["mode"]), "dictation")
+            raise ValueError(f"Couldn't copy this private {what} on this Mac alone")
 
     def _watch_edits(
         self,
@@ -9060,9 +9127,8 @@ class TalkiesService:
                     setter(value or None)  # raises for a key the Mac's tap can't name
             if key in {"pause_key", "agent_key"}:
                 value = self._new_letter(key, value.lower())
-            if key == "read_key" and value:
-                others = self.modes.keys(self.config.transform_keys)
-                others.pop("Read aloud", None)
+            if key in {"command_key", "read_key"} and value:
+                others = self.modes.keys(self.config.transform_keys, own=key)
                 value = self._transform_key(value, others=others)
             if key == "panel_key":
                 value = self.panel.checked_key(value)
@@ -9079,7 +9145,7 @@ class TalkiesService:
             self.injector.restore_delay_ms = value
         if key == "talk_button" and self.hotkeys:
             self.hotkeys.set_talk_button(value)
-        if key == "read_key":
+        if key in {"command_key", "read_key"}:
             self._apply_transform_keys()
         if key == "correct_key" and self.hotkeys:
             self.hotkeys.set_correct_key(value)
@@ -9518,7 +9584,9 @@ class TalkiesService:
             )
         if command == "ask_meetings":
             answer = self.ask_meetings(
-                str(request.get("question") or ""), preview=bool(request.get("preview"))
+                str(request.get("question") or ""),
+                preview=bool(request.get("preview")),
+                folder=request.get("folder"),
             )
             # Only the panel's own: a question asked in the window doesn't change what it pastes.
             return self.panel.keep_answer(answer) if request.get("panel") else answer
@@ -9790,7 +9858,7 @@ class TalkiesService:
             with self._notes_lock:
                 if appending:
                     # Added to what is there (an assistant's note), not in place of it.
-                    added, there = text.strip(), target.notes
+                    added, there = notefile.without_pictures(text.strip()), target.notes
                     if not added:
                         return {"ok": False, "error": "There is no note to add"}
                     text = there.rstrip() + ("\n\n" if there.strip() else "") + added
@@ -9884,8 +9952,6 @@ class TalkiesService:
             except (OSError, ValueError) as exc:
                 return {"ok": False, "error": in_words(exc)}
         if command == "collection":
-            from . import collections
-
             try:
                 return collections.command(self, request)
             except (OSError, ValueError, sqlite3.Error) as exc:
@@ -10613,6 +10679,7 @@ class Daemon:
             self.hotkeys.cued = lambda: cues.takes(self.service)
             self.hotkeys.choice_up = lambda: pill_kind() == "choose"
             self.hotkeys.reading = lambda: self.service.reader.going
+            self.hotkeys.commanding = lambda: command_key.listening(self.service)
             setter = getattr(self.hotkeys, "set_correct_key", None)
             if setter is not None:
                 setter(self.service.config.behavior.correct_key)
@@ -10638,6 +10705,17 @@ class Daemon:
 
             kind, _, name = action.partition(":")
             mode_name = name.removeprefix(KEY_PREFIX) if name.startswith(KEY_PREFIX) else None
+            if name == command_key.KEY_NAME or action == command_key.CANCEL:
+                # When let go of and off this thread, as Read aloud's below: it copies too.
+                if kind != "transform_start":
+                    ends = kind in {command_key.CANCEL, "transform_cancel"}
+                    threading.Thread(
+                        target=command_key.cancel if ends else command_key.press,
+                        args=(self.service,),
+                        name="talkies-command",
+                        daemon=True,
+                    ).start()
+                return None
             if name == readback.KEY_NAME or action == "read_stop":
                 # Let go of, however long it was held: the selection is copied with no key down.
                 # Off this thread, so that the talk key is heard meanwhile.

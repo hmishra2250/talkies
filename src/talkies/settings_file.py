@@ -31,6 +31,7 @@ UNREAD = "# Talkies couldn't read this line: "
 KEPT: dict[str, Path] = {}
 
 _HEADER = re.compile(r"[ \t]*\[")
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 # "[behavior", "[behavior}": a table's name with its brackets wrong.
 _NEARLY_A_HEADER = re.compile(r"[ \t]*\[[ \t]*([A-Za-z_]+)[^A-Za-z0-9_\"'.]*(?:#.*)?")
 
@@ -94,18 +95,23 @@ def _parses(lines: Iterable[str]) -> bool:
 def _what_can_be_read(text: str) -> tuple[dict[str, Any], str, tuple[int, ...]]:
     lines = text.split("\n")
     left_out: set[int] = set()
+    below_them: set[int] = set()  # what stands under a table's name that can't be read
     mended: set[int] = set()
     while True:
         try:
-            return tomllib.loads("\n".join(lines)), "\n".join(lines), tuple(sorted(left_out))
+            values, told = tomllib.loads("\n".join(lines)), "\n".join(lines)
+            return values, told, tuple(sorted(left_out | below_them))
         except tomllib.TOMLDecodeError as exc:
             at = _line_of(exc, len(lines))
         except RecursionError:
             at = 0
         # A list or a text that isn't closed is noticed only further on: the line it began on is
-        # the last one before which everything can be read.
+        # the last one before which everything can be read. Only a line that can begin one is
+        # asked about: each question reads the file up to there, and it may hold many words.
         while at > 1 and not _parses(lines[: at - 1]):
             at -= 1
+            while at > 1 and not _begins_more(lines[at - 1]):
+                at -= 1
         if at < 1 or len(left_out) >= MOST_LINES or lines[at - 1].startswith(UNREAD):
             return {}, "", tuple(sorted(left_out)) or (1,)
         line = lines[at - 1]
@@ -122,7 +128,17 @@ def _what_can_be_read(text: str) -> tuple[dict[str, Any], str, tuple[int, ...]]:
                     break
                 if lines[below].strip() and not lines[below].lstrip().startswith("#"):
                     lines[below] = _as_comment(lines[below])
+                    below_them.add(below + 1)
         lines[at - 1] = _as_comment(line)
+
+
+def _begins_more(line: str) -> bool:
+    """Whether a value begun on this line may go on below it, or a slip on it be noticed only
+    there: a ' that isn't closed is, at the end of the file. (One within "..." is a letter.)"""
+
+    if "=" in line and any(mark in line for mark in ('"""', "[", "{")):
+        return True
+    return "'" in _QUOTED.sub("", line)
 
 
 def _line_of(error: tomllib.TOMLDecodeError, last: int) -> int:

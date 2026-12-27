@@ -216,14 +216,18 @@ async function fetch(url, options = {}) {
   const body = typeof options.body === "string" ? JSON.parse(options.body) : options.body || null; // or a file
   H.requests.push({ path, query, method, body, headers: options.headers || {} });
   const handler = H.routes[path] || DEFAULTS[path] || (() => ({ ok: true }));
-  const payload = await handler({ path, query: new URLSearchParams(query), method, body });
+  const answer = handler({ path, query: new URLSearchParams(query), method, body });
+  const given = (_, reject) => options.signal.addEventListener("abort", () => reject(new Error("aborted")));
+  const payload = await (options.signal ? Promise.race([answer, new Promise(given)]) : answer);
   const status = H.statuses[path] || (payload.ok === false ? 400 : 200);
   return { ok: status < 300, status, json: async () => payload };
 }
 
 const sandbox = {
   console,
+  URL,
   URLSearchParams,
+  AbortController,
   JSON,
   Promise,
   Date,

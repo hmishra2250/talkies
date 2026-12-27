@@ -10,7 +10,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 **To have it your way:** [Cleanup levels](#cleanup-levels) · [Modes](#modes) ·
 [Who edits text](#who-edits-text) · [Command Mode](#command-mode) · [Transforms](#transforms) ·
-[Folders](#folders) · [Transcribe files](#transcribe-files) ·
+[Folders](#folders) · [Two clients](#two-clients) · [Transcribe files](#transcribe-files) ·
 [Send to other tools](#send-to-other-tools) · [Screen context](#screen-context) ·
 [Hindi and Hinglish](#hindi-and-hinglish) · [Transcribe again](#transcribe-again)
 
@@ -19,7 +19,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 **To look something up:** [macOS](#macos) · [Linux](#linux) · [Configuration](#configuration) ·
 [Files and folders](#files-and-folders) · [CLI reference](#cli-reference) ·
-[Shadow cleanup](#shadow-cleanup) ·
+[Another cleanup alongside](#another-cleanup-alongside) ·
 [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 
 ## Setting up
@@ -200,16 +200,17 @@ key, pasting, the microphone, and what became of your last dictation. The first 
 missing is its headline, with the one button that mends it. If nothing is missing it says so.
 
 Below are the questions people ask first, each with a short answer and the button that takes you
-there: how to dictate, stop, put a word right, teach it a name, find words that went astray, what
-leaves this computer. ⌘K finds them in your own words, such as "mistake" or "teach".
+there: how to dictate, stop, put a word right, teach it a name, why it can be slow, find words that
+went astray, what leaves this computer. ⌘K finds them in your own words, such as "mistake" or
+"too slow".
 
 ### By keyboard, and with bigger text
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
 words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. On a
-dictation or voice note it found, Return opens it and ⌘C copies it. With a model
-that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
-pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
+dictation or voice note it found, Return opens it and ⌘C copies it. Type `heard -> meant` and Return
+teaches that word. With a model that writes your notes, its last row asks your meetings.
+In Talkies' own window ⌘1 to ⌘8 open the pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
 itself. `?` shows them all.
 
 A page can be drawn again while you use it, as a dictation arrives or a recording begins. The field
@@ -844,7 +845,7 @@ The folders are in `[project_folders]` and the words left alone in `[project_wor
 
 </details>
 
-### Say the right word
+### Correct the last dictation
 
 One word came out wrong. Hold **Shift** with the talk key and say it again: what you say then is
 never new text, always about the last dictation. While you hold the keys the pill shows a pencil
@@ -979,9 +980,10 @@ doesn't answer within `behavior.transform_timeout_seconds` (4 s, local) or
 dictation is longer than 6,000 characters, or you press Cancel, the dictation is pasted as
 spoken and the pill says why; so it is when the rewrite [doesn't hold
 up](#kept-your-words) against what you said. History shows what you said, with **Use what you
-said** and **Rewrite again**.
+said** and **Rewrite again**. One you marked private is
+rewritten again only by a model on this computer.
 
-### Linux hotkey
+### The talk key on Linux
 
 The main dictation flow is press-and-hold with a configurable key:
 
@@ -1000,14 +1002,25 @@ events, so they work as toggles, not as hold shortcuts.
 
 ## Command Mode
 
-Select some text, run `talkies command` (bind it to a shortcut), say what to do with it ("make
-this more formal", "turn this into bullet points", "translate to Spanish") and run it again: the
-selection is replaced by the result. With nothing selected, the answer is typed where the cursor
-is ("write a polite no to this invitation"). The model under [Edit text with](#who-edits-text)
-does the edit: by default a local model server, [Ollama](https://ollama.com) or LM Studio with
-any chat model (set `behavior.notes_model` to pick one), so the text never leaves the computer;
-or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
-button (Esc does not cancel it: the key goes to the app). The recording is not kept; History
+Select some text, press the Command Mode key, say what to do with it ("make this more formal",
+"turn this into bullet points", "translate to Spanish") and press the key again: the selection is
+replaced by the result. With nothing selected, the answer is typed where the cursor is ("write a
+polite no to this invitation"). On a Mac, **Esc** cancels while it listens; on Linux, **Cancel** on
+the pill does.
+
+It has no key until you choose one: **Settings → Keys → Command Mode key → Choose a key…**, then
+press the keys you want. Control+Command+E (Control+Super+E on Linux) is free on both systems; in
+Xcode it is Edit All in Scope, so choose another if you use that. A shortcut that something else in
+Talkies has is refused, and the message names what has it. **Command Mode** in the Mac menu bar or
+the Linux top-bar menu and `talkies command` start it too. On Wayland, Talkies hears the key only
+once you are in the `input` group ([Wayland](#wayland)); until then, give the command
+`talkies command` a custom shortcut in GNOME's keyboard settings.
+
+The model under [Edit text with](#who-edits-text) does the edit: by default a local model server,
+[Ollama](https://ollama.com) or LM Studio with any chat model (set `behavior.notes_model` to pick
+one), so the text never leaves the computer; or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
+button (Esc does not cancel it: the key goes to the app). With no local model running, the pill
+says to start Ollama or LM Studio, and nothing is changed. The recording is not kept; History
 keeps the instruction, the result, and who edited it. As with transforms, the result goes in
 only [where you selected the text](#only-where-you-selected-it).
 
@@ -1049,7 +1062,7 @@ It is settled as you press the key, so
 changing apps while you speak doesn't change it. The pill shows the mode's name when it isn't
 your default.
 
-- **By client or project** — Attach [named dictionaries](scoped-words.md) and choose whether
+- **By client or project** — Attach [client and project dictionaries](scoped-words.md) and choose whether
   to include the personal list. Lists affect the dictated words, not access to History.
 - **By website** — Adding exact hostnames on the **Modes** page allows Talkies to read the
   foreground browser's document address on a Mac to choose a mode. Review imported site rules.
@@ -1253,7 +1266,7 @@ of the 60 harmful ones: mostly who did what, and mistakes in translations and re
 words are new anyway. Read what matters before you send it. Turn it off with **Checks each edit
 before it's pasted** (Settings › Rewriting, `behavior.check_edits`).
 
-## Shadow cleanup
+## Another cleanup alongside
 
 Settings › Cleanup › Try another cleanup alongside compares a second editor with the cleanup you use, on what you really
 dictate, without changing anything you paste. Once a dictation is pasted, the shadow editor
@@ -1325,6 +1338,9 @@ talkies transcribe *.mp3 -f vtt                  # several: writes each FILE.vtt
 talkies transcribe call.wav --model whisper:small.en
 ```
 
+With several files, one whose text or subtitles file is there already is left out, and you are told;
+`--replace` writes over it. A file you name with `-o` is always written over.
+
 Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
 84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
 Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.
@@ -1392,8 +1408,10 @@ For an app's folder copied from another computer, add `--from FOLDER`.
 
 A dictionary in a file works the same way: `talkies import words.csv` shows it and `--apply` adds
 it. It can be CSV (what is heard, what to write), one word on each line, or JSON.
-`talkies export-dictionary words.csv` (or `.json`) writes yours, and reads back the same. What came
-from files is taken out with `talkies import file --undo`.
+`talkies export-dictionary words.csv` (or `.json`) writes yours, and reads back the same. In a CSV
+an entry that begins with `=`, `+`, `-` or `@` has an apostrophe before it, so that a spreadsheet
+doesn't work it out as a formula. What came from files is taken out with
+`talkies import file --undo`.
 
 ### Coming from Wispr Flow
 
@@ -1453,10 +1471,11 @@ it. The rest of the file (a `## Follow-up` you added, say) is left as it is. Cha
 note are made one at a time, each reading the file again first, so two of them at once can't
 undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
 Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or
-transcribed again) is marked "Summary written before the transcript was corrected", in History, in
-the note and in what is sent, with **Rewrite** beside it in History. If the note can't be written (a
-full disk, a read-only folder), the fix is kept in History, the note keeps its earlier version
-whole, and Talkies says which file still has it.
+transcribed again), a speaker was named or your notes were changed is marked "Summary written before
+the transcript, a name or the notes changed", in History, in the note and in what is sent, with
+**Rewrite** beside it in History. Its to-dos and decisions stay on Home and in To-dos, and say "notes
+out of date". If the note can't be written (a full disk, a read-only folder), the fix is kept in
+History, the note keeps its earlier version whole, and Talkies says which file still has it.
 
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** (⌫)
 takes an item out of the list. It is kept under **Discarded**, in the list's filter and in a line at
@@ -1982,6 +2001,8 @@ every measurement are in [meetings.md](meetings.md).
   shows its answer with the lines it rests on: **12:43 Priya**. Point at one, or reach it with
   Tab, to read what was said; select it to open the meeting at that line, and hear it if the audio
   is kept.
+  - With a folder chosen under past meetings, only that folder is asked, and the box says so: "Ask
+    your meetings in Hiring".
   - "What did I promise Northwind?", "What do I owe finance?" and "What do I have to do?" are
     answered from the to-dos your write-ups say are yours (see [Home](#home)), each with its line
     there and the line it came from in the transcript. No model is asked and nothing is sent. It
@@ -2016,7 +2037,7 @@ every measurement are in [meetings.md](meetings.md).
     that CLI, and Talkies asks you to confirm when you choose it.
 
   Either way the write-up is saved in the meeting and at the top of its Markdown note.
-  **With Claude** or **With ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
+  The button **Claude** or **ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
   the transcript, like Ask; its answer stays in the assistant and is not brought back.
 - **Your own templates.** Settings › Meetings › Write-up templates lists the built-in templates and yours.
   **New template** takes a name, instructions (what to write, for whom, how long) and, if you
@@ -2036,7 +2057,8 @@ every measurement are in [meetings.md](meetings.md).
 - **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
   ChatGPT, Claude Code or Codex write-up, Ask about your meetings, its chat, MCP, or Send to. A
-  write-up or a chat on your computer is still allowed.
+  write-up or a chat on your computer is still allowed. A voice note or a dictation can be made
+  private in the same way: open it in History, then **More**.
 - **Calendar (off by default).** Settings › Connections › **Names meetings from your calendar**
   names a meeting after the calendar event under way when it starts, matched by time and by the
   call's link or app, and keeps who was invited. The Speakers list then offers the invitees as
@@ -2116,6 +2138,50 @@ Dictations, voice notes and meetings can each be in one folder.
 Folders are kept in the history database. Opening an older database adds the folder column and
 table to it and changes nothing else; older versions of Talkies can still read it.
 
+## Two clients
+
+Say you work for Atlas and do the interviews for Hiring, and neither may see the other's words.
+Give each a folder, and let the folder be what is asked and what an assistant is given.
+
+1. **A folder with a rule for each.** Settings › Meetings › Folders, or:
+
+   ```bash
+   talkies folders create Atlas --rule Atlas
+   talkies folders create Hiring --rule Interview
+   ```
+
+   A meeting whose title contains the rule goes in by itself when it is saved. Dictations and voice
+   notes are filed by you, in History.
+2. **A mode with the client's words.** Under **Modes → Client and project dictionaries** make a
+   list for each, and a mode that uses it. Turn off the personal dictionary there if only the
+   client's words belong ([more on these lists](scoped-words.md)).
+3. **The assistant, project by project.** In the directory of the project, on that client's folder:
+
+   ```bash
+   cd ~/Dev/atlas-app
+   talkies mcp install claude-code --folder Atlas
+   ```
+
+   In that project Claude Code gets what is in Atlas and nothing else, by search, by number, as
+   to-dos or decisions. The rest is answered as if it didn't exist. If you rename or delete the
+   folder it gets nothing, and says why. [What it does for other assistants](mcp.md#one-clients-project).
+4. **Ask within a folder.** On the Meetings page choose the folder, then ask. Only its meetings are
+   searched, and only their lines go to the model.
+
+What still reaches across:
+
+- **An assistant connected without `--folder`**, or by the Claude Code plugin, reads every folder.
+  `talkies mcp install claude-code --remove` ends the first, `/plugin` in Claude Code the second.
+- **An assistant that may run commands** can run `talkies history`, or open Talkies' files, as you
+  can. The folder limits what Talkies gives it, not what it may do on your computer: keep its
+  permission prompts on.
+- **Your personal dictionary** is used in every meeting, voice note and file, and in every mode that
+  includes it. Leave out a client's secret names.
+- **You.** Search in the window, Home, To-dos, and a question asked from Home or the panel look
+  through everything.
+- **What is in no folder** is no client's: neither assistant gets it. A meeting being recorded is
+  given to one only if its calendar title fits that folder's rule.
+
 ## Send to other tools
 
 Talkies can send a meeting's or voice note's notes and transcript to another tool. Nothing is set
@@ -2193,7 +2259,7 @@ time. The record never holds the words themselves.
 
 | On the list | When |
 | --- | --- |
-| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
+| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or another cleanup alongside, if you chose one of them |
 | Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
 | A file you share: a [collection](collections.md) or a list of [shared words](shared-words.md) | You made or refreshed the page, or a word on the list changed. Talkies writes the file in your folder; whatever syncs that folder carries it off |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
@@ -2320,7 +2386,7 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 
 | Permission | Why | When it is asked |
 | --- | --- | --- |
-| **Input Monitoring** | hearing the hold key anywhere | when Talkies starts |
+| **Input Monitoring** | hearing the talk key anywhere | when Talkies starts |
 | **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
 | **Microphone** | recording | when you press **Allow the microphone** in setup, or on your first recording |
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |
@@ -2355,7 +2421,7 @@ The defaults match Wispr Flow, and Talkies adds two of its own (Shift+fn and Con
 | **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
-| Hold **Shift+fn** | Correct the last dictation: say the right word, and only that is changed ([Say the right word](#say-the-right-word)) |
+| Hold **Shift+fn** | Correct the last dictation: say the right word, and only that is changed ([how it works](#correct-the-last-dictation)) |
 | **Control+Command+R** | Read the selected text aloud, or the last dictation; again, or **Esc**, stops it ([Read aloud](#read-aloud)) |
 | **Control+Command+K** | [Find what you said](#find-what-you-said-from-any-app) and paste it here; another letter in Settings |
 | **Control+Command+P** while recording hands-free, a voice note or a meeting | Pause: the microphone is closed; again to go on |
@@ -2363,6 +2429,7 @@ The defaults match Wispr Flow, and Talkies adds two of its own (Shift+fn and Con
 | **Control+Command+V**, then **V** again with Control and Command still down | Step back through the last nine dictations of the day; **Shift+V** comes forward, letting go pastes the one shown, **Esc** leaves |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
+| The Command Mode key, once you choose one | With text selected: say what to do with it, then press it again; **Esc** cancels ([Command Mode](#command-mode)) |
 | A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |
 
 Pasting, copying and undoing press the key that types V, C or Z in the keyboard layout in use, so
@@ -2409,7 +2476,7 @@ Hides my words in the menu**: it then says how many words each has.
 Below them are **Start Dictation**, **Record a Voice Note**, **Record a Meeting** (named after a call
 Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
-**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
+**Transform Selection** (each transform; **Cancel Editing** while one works), **Command Mode** (say what to do with the selected text), **Open Talkies…** (the window: history, meetings, corrections, dictionary, shortcuts), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
@@ -2443,9 +2510,9 @@ errors in them.
 
 ### Requirements
 
-- **GNOME, on Xorg or Wayland.** On Xorg ("Ubuntu on Xorg"), Talkies listens for the hold key
+- **GNOME, on Xorg or Wayland.** On Xorg ("Ubuntu on Xorg"), Talkies listens for the talk key
   with `xinput test-xi2 --root` and `xmodmap`, and pastes with `xclip` and `xdotool`. On Wayland
-  ("Ubuntu", the default), it reads the hold key from the keyboards' device files and pastes
+  ("Ubuntu", the default), it reads the talk key from the keyboards' device files and pastes
   through GNOME's remote desktop portal ([Wayland](#wayland) below). `talkies doctor` says which
   session it found and what is missing.
 - **Ubuntu 24.04 or Debian 13, or newer, with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
@@ -2499,7 +2566,7 @@ Two things need you once:
   the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
   with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a
   message saying so, until you choose **Ask now** in [setup](#setting-up) or run `talkies restart`.
-- **The hold key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
+- **The talk key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
 
   ```bash
@@ -2583,8 +2650,9 @@ Useful defaults:
 | `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation (the same names on Wayland) |
 | `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
-| `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
-| `behavior.correct_key` | `"shift"` | Held with the talk key, corrects the last dictation: `"shift"`, `"control"`, `"alt"`, `"super"` or `"off"` (Settings, Keys; [Say the right word](#say-the-right-word)) |
+| `behavior.talk_button` | `"off"` | A mouse's side button that talks as the talk key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
+| `behavior.correct_key` | `"shift"` | Held with the talk key, corrects the last dictation: `"shift"`, `"control"`, `"alt"`, `"super"` or `"off"` (Settings, Keys; [Correct the last dictation](#correct-the-last-dictation)) |
+| `behavior.command_key` | `""` | Starts [Command Mode](#command-mode), and again does what you said, such as `"Control+Super+e"`; `""` for none (Settings, Keys) |
 | `behavior.read_key` | `"Control+Super+r"` | Reads the selected text aloud, or the last dictation; `""` for none ([Read aloud](#read-aloud)) |
 | `behavior.read_voice` | `""` | The voice it reads in, by this computer's name for it; empty for the system's own |
 | `behavior.read_speed` | `1.0` | How fast it reads, from 0.5 to 3; 1 is a normal pace |
@@ -2655,7 +2723,7 @@ Useful defaults:
 | `behavior.hide_words_in_menu` | `false` | The menu bar's menu says how many words each of your last dictations has, not how it begins |
 | `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.left_retention_days` | `0` | Days a line stays in the record of what left, from when it was last added to; `0` keeps them all |
-| `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
+| `behavior.shadow_provider` | `""` | Another cleanup alongside: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Another cleanup alongside](#another-cleanup-alongside) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
@@ -2714,7 +2782,9 @@ uses the model at once, without a restart.
 If the history database is damaged, Talkies begins a new one with every recording it can still read,
 and says so. The old file stays beside it as `history.damaged-` and the date, with everything that was in it,
 also what you delete from History later: delete it once you don't need it. Sound whose words were
-lost comes back in History, private, to be transcribed again.
+lost comes back in History, private, to be transcribed again. A folder whose name was lost is there as
+"Recovered folder" and a number, with what was in it. While the disk has no room for the
+new one, nothing is changed: Talkies says how much it needs instead of starting.
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
@@ -2743,21 +2813,19 @@ as history says which recording belongs to which words. Then open Talkies again.
 download again. Keep the copy somewhere safe: anybody who has it can read and hear
 everything, and it holds the keys to your calendar and send-to destinations.
 
-**To put it back**, or to move to a computer of the same kind where your home folder has the same
-path (`/Users/ana` on both, say): install Talkies there, quit it, and put the three folders in place
-of those it made. The speech model downloads again when you ask, or copy `~/.cache/huggingface` too.
-A Mac asks for its permissions again.
+**To put it back**, or to move to a computer of the same kind: install Talkies there, quit it, and
+put the three folders in place of those it made. Your home folder may have another name there: as it
+starts, Talkies finds the recordings and notes that came with the history. The speech model
+downloads again when you ask, or copy `~/.cache/huggingface` too. A Mac asks for its permissions
+again.
 
-**Where the home folder has another path**, or from a Mac to Linux or back, don't copy the
-recordings: history knows them by their full path, so each would turn up a second time, as a
-recording that was never transcribed. Do this instead:
+**From a Mac to Linux or back**, the settings don't all mean the same:
 
 1. On the old computer, choose **Settings › Privacy › Your things** and **Take everything out…**.
-   The folder it writes has the sound beside the words, to keep and to listen to.
-2. Quit Talkies on both, and copy `~/.local/state/talkies/history.sqlite3` to the same place on the
-   new one. All the words are in History there, without their sound.
-3. Open Talkies on the new computer, and take in `Words and settings.json` from that folder with
-   **Bring things in from another computer** ([Your things](#your-things)). The talk key, the
+2. Quit Talkies on both, and copy the last two folders, history and recordings together, to the same
+   place on the new one. Leave out `bin` and `runtimes`.
+3. Open Talkies on the new computer, and take in `Words and settings.json` from the folder of step 1
+   with **Bring things in from another computer** ([Your things](#your-things)). The talk key, the
    microphone and the permissions are chosen anew.
 
 ## Updates
@@ -2806,6 +2874,8 @@ It names the AI assistants you connected, and offers to take Talkies out of thei
 (`~/.local/share/talkies`), history (`~/.local/state/talkies`), settings (`~/.config/talkies`), logs
 on a Mac, and the speech models in `~/.cache/huggingface/hub`. To delete those as well, run
 `talkies uninstall --delete-data` and type "delete my recordings" when it asks. It can't be undone.
+Where one of these folders, or something in it, is a link, what it leads to goes too if it is plainly
+Talkies' own. Anything else there stays, and you are told what and where it is.
 
 ## CLI reference
 
@@ -2848,6 +2918,7 @@ talkies import          # another dictation app's words and transcripts (--apply
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
+talkies mcp --folder Atlas        # the same, with only what is in that folder
 talkies mcp install claude-code   # connect it, after a yes (or claude-desktop, codex, cursor;
                         # --print, --remove, --yes)
 talkies next-agent      # go to the coding agent that has waited longest, or the next one
@@ -2856,7 +2927,7 @@ talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
 talkies export-benchmark   # list the dictations you corrected, with their sound
 talkies benchmark       # compare speech models on them (see Compare models and benchmark your voice)
-talkies shadow export   # the shadow cleanup's versions of your dictations, as a file
+talkies shadow export   # the other cleanup's versions of your dictations, as a file
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only

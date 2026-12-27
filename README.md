@@ -50,8 +50,8 @@
   writes "dash dash dry run" as `--dry-run` and leaves out nothing but "um" and "uh". Copy a line
   while you talk and it goes in below your words; think aloud for two minutes, and
   [look it over](docs/guide.md#look-it-over) before the agent gets it. ⌃⌘J goes to the agent that
-  has waited longest for you. An assistant such as Claude Code can read your meetings through
-  [MCP](docs/mcp.md), if you connect it.
+  has waited longest for you. An assistant such as Claude Code can read your dictations, voice notes
+  and meetings through [MCP](docs/mcp.md), if you connect it.
 - **You can hear that it's true.** Every decision and to-do in a write-up plays the moment it rests
   on, and one nothing was found for says so.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
@@ -167,7 +167,7 @@ once, or from the next recording for the recorder and the speech model.
 
 Also: **Your day**, **Your year** and **Your things** on [Home](docs/guide.md#home),
 [cue words](docs/guide.md#cue-words) (speak through a short list, pasted under its headings),
-[Command Mode](docs/guide.md#command-mode) (select text, say what to do with it),
+[Command Mode](docs/guide.md#command-mode) (select text, press a key you choose, say what to do with it),
 [transforms](docs/guide.md#transforms) (named rewrites on a shortcut, such as "Make it formal"),
 [file transcription to text or subtitles](docs/guide.md#transcribe-files),
 [import from Superwhisper, Wispr Flow and four other apps](docs/guide.md#coming-from-another-app),
@@ -229,10 +229,10 @@ downloads the speech models, starts the `talkies.service` user service and the t
 to connect the AI assistants on this computer.
 
 Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
-the default), GNOME asks once to allow remote interaction so Talkies can paste, and the hold key
+the default), GNOME asks once to allow remote interaction so Talkies can paste, and the talk key
 needs you in the `input` group: `sudo usermod -aG input $USER`, then log out and back in (until
 then, Ctrl+Super+Space starts and stops). Wayland support is new: pasting was tested in a headless
-GNOME 46 session, the hold key and the pill not yet on a real Wayland login. Details:
+GNOME 46 session, the talk key and the pill not yet on a real Wayland login. Details:
 [Linux guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
@@ -326,7 +326,7 @@ More: [Dictation reference](docs/guide.md#dictation).
   the room with you can be named but aren't recognised later.
 - **Write up** a summary, decisions and action items from a template. A model on your computer
   (Ollama, LM Studio or llama-server, on `localhost` only) or Claude Code or Codex writes it and
-  it is saved at the top of the meeting's Markdown note. **With Claude** or **With ChatGPT** opens
+  it is saved at the top of the meeting's Markdown note. The button **Claude** or **ChatGPT** opens
   that assistant with the transcript instead; the answer stays there.
 - **Your own templates.** Settings › Meetings › Write-up templates: give a template a name, instructions
   and, if you like, the sections to use. Built-in templates can't be changed but can be
@@ -459,7 +459,7 @@ with its own cleanup, shortcut and, if you like, a rewrite by a model. More:
 </details>
 
 <details>
-<summary><b>MCP</b>: let Claude or another assistant read your meetings</summary>
+<summary><b>MCP</b>: let Claude or another assistant read your dictations, voice notes and meetings</summary>
 
 `talkies mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server for Claude
 Code, Codex, Claude Desktop and other clients: the live meeting (or only what is new since the
@@ -468,7 +468,8 @@ write-ups, search, and prompts such as "Catch me up". Meeting text is marked as 
 instructions. It only reads, unless you turn on Settings › Connections › "Lets AI assistants rename
 speakers, add notes and add words". Private meetings are left out. What a tool returns becomes part
 of your conversation with that assistant. Connect one in setup, in Settings › Connections, or with
-`talkies mcp install`. Setup: [docs/mcp.md](docs/mcp.md).
+`talkies mcp install`. Setup: [docs/mcp.md](docs/mcp.md), also for
+[one client's folder only](docs/guide.md#two-clients).
 
 </details>
 
@@ -519,7 +520,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
 | Command Mode, transforms, a mode's rewrite, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › Rewriting): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, dictations in a mode with a rewrite, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
-| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Cleanup › Try another cleanup alongside, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
+| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for another cleanup alongside** (Settings › Cleanup › Try another cleanup alongside, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Connections › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 | | **Email** in Share opens a new message in your mail program with the notes in it. Talkies doesn't send it: you do. Never for a private one |
@@ -657,7 +658,7 @@ Measure speech models on your own voice:
 
 Known limits:
 
-- **Mobile is not supported. Wayland is GNOME only, and new:** the hold key reads the keyboards'
+- **Mobile is not supported. Wayland is GNOME only, and new:** the talk key reads the keyboards'
   device files (the `input` group), and pasting goes through GNOME's remote desktop portal,
   which asks once. Other Wayland desktops (KDE, wlroots) are untested. GNOME shortcuts have no
   key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
@@ -688,7 +689,7 @@ Known limits:
 
 Not unless you send it. Transcription is local. The exceptions are the ones you choose, listed in
 [Privacy](#privacy): handing a meeting to Claude or ChatGPT, choosing Claude Code or Codex for
-meeting notes, for editing text or for the shadow cleanup, sending notes to Slack, Notion or a
+meeting notes, for editing text or for another cleanup alongside, sending notes to Slack, Notion or a
 webhook, and MCP. Settings › Privacy shows each time it happened, and has one switch to stop all
 of it.
 

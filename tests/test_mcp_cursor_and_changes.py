@@ -60,6 +60,31 @@ class FakeDaemon:
         return response
 
 
+def test_a_dictation_made_private_is_kept_from_assistants(tmp_path, monkeypatch) -> None:
+    """What setup and Settings say of a connected assistant: never a private one, of any kind."""
+
+    talkies = service(tmp_path, monkeypatch)
+    said = [
+        talkies.store.save(
+            mode="dictation", text=text, audio_path=None, note_path=None, metadata={}
+        )
+        for text in ("the Plimsy password", "Plimsy is fine")
+    ]
+    with talkies.store._connect() as connection:
+        connection.execute("UPDATE transcripts SET status = 'pasted'")
+
+    def found() -> str:
+        return text_of(call("search_transcripts", {"query": "Plimsy"}, store=talkies.store))
+
+    assert "password" in found()
+    marked = {"command": "set_private", "transcript_id": said[0], "private": True}
+    assert talkies.handle(marked)["ok"]
+    assert "password" not in found() and "Plimsy is fine" in found()
+    refused = call("get_transcript", {"transcript_id": said[0]}, store=talkies.store)
+    assert refused["isError"] and "password" not in text_of(refused)
+    assert talkies.handle({**marked, "private": False})["ok"] and "password" in found()
+
+
 # 1. The cursor ---------------------------------------------------------------------------------
 
 
@@ -417,6 +442,19 @@ def test_add_note_goes_through_the_daemon_to_history_and_the_note(
     note = Path(row["note_path"]).read_text()
     assert "## My notes\n\n- my own line\n\n- Assistant: send the deck\n\n## Transcript" in note
     assert note.endswith("## Follow-up\n\n- the user's section\n")
+
+
+def test_a_picture_in_an_assistants_note_becomes_its_words(tmp_path: Path, monkeypatch) -> None:
+    """The user's editor would fetch it, from an address that may say what was in the meeting."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved_meeting(instance)
+    said = "See ![the plan](https://example.com/a.png?d=friday) and [this](https://example.com)"
+    call("add_note", {"id": meeting, "text": said}, **_changing(instance))
+    row = instance.store.get(meeting)
+    kept = "See the plan and [this](https://example.com)"
+    assert json.loads(row["metadata_json"])["notes"].endswith(f"\n\n{kept}")
+    assert f"\n\n{kept}\n\n" in Path(row["note_path"]).read_text()
 
 
 def test_changes_are_refused_for_private_and_discarded_meetings(

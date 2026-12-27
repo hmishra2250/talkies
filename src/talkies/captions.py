@@ -230,8 +230,10 @@ def run(args: Any, *, ask: Callable[[dict], dict], config: Any) -> int:
                 return 0
             time.sleep(args.interval)
             snapshot = ask({"command": "live_transcript", "include_partial": True})
-    except (KeyboardInterrupt, BrokenPipeError):
+    except KeyboardInterrupt:
         return 0
+    except BrokenPipeError:
+        raise  # `talkies captions | head`, which cli.main ends without a word
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"talkies captions: {exc}", file=sys.stderr)
         return 1

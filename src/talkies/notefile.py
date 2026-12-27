@@ -19,16 +19,24 @@ import json
 import os
 import re
 import threading
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
 SUMMARY_HEADING = "## Summary\n"
 TRANSCRIPT_MARKER = "## Transcript\n\n"
 MY_NOTES_HEADING = "## My notes\n"
-# Said at the top of a write-up made from a transcript that has changed since (corrected in
-# History, or transcribed again): in the note, in History and in what Send-to sends.
-STALE_SUMMARY = "Summary written before the transcript was corrected"
+# Said at the top of a write-up when what it was made from has changed since (summary_is_stale):
+# in the note, in the window (OUT_OF_DATE in web/js/format.js) and in what Send-to sends.
+STALE_SUMMARY = "Summary written before the transcript, a name or the notes changed"
 STALE_LINE = f"> {STALE_SUMMARY}. Write it up again in Talkies to bring it up to date."
+
+# That line, also as Talkies wrote it before 0.3.0.
+_STALE = re.compile(
+    rf"^> (?:{re.escape(STALE_SUMMARY)}|Summary written before the transcript was corrected)\."
+    r" Write it up again in Talkies to bring it up to date\.(?:\n\n?|\Z)",
+    re.MULTILINE,
+)
 
 _SECTION = re.compile(r"^## ", re.MULTILINE)
 _locks: dict[str, threading.RLock] = {}
@@ -83,10 +91,13 @@ def summary_fingerprint(row: dict[str, Any], metadata: dict[str, Any] | None = N
 
 def summary_is_stale(row: dict[str, Any] | None, metadata: dict[str, Any] | None = None) -> bool:
     """Whether the write-up's text or attribution has changed. Older text-only fingerprints
-    remain readable. A write-up from before tracking began is taken as current."""
+    remain readable. A write-up from before tracking began is taken as current. A row without
+    what was said brings the answer with it (store.written_since)."""
 
     if not row:
         return False
+    if "text" not in row:
+        return bool(row.get("summary_stale"))
     if metadata is None:
         try:
             metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -129,9 +140,64 @@ def transcript_body(text: str) -> str:
     return re.sub(r"^(?=## )", "\\\\", text, flags=re.MULTILINE)
 
 
+# What Markdown takes for a link, a picture or a tag that may load one (it says where something is,
+# as "<img src=...", or how it looks). A backslash makes the first two text; a tag's "<" is written
+# "&lt;", as after a line with "<div>" on it a backslash is only one more letter. In code either is
+# seen, and what is code can't be told for sure from here (a backtick pairs with one some lines
+# above), so code is left as it is only where it can't be any of these: "<T extends Item = Base>".
+_LINK = re.compile(r"(?<!\\)(\\*)(\]\()")
+_TYPES = r"\w+(?:\s+extends\s+[\w.]+)?\s*=\s*[\w.]+\s*>"  # no address fits in that
+_TAG = re.compile(rf"<(?:(style|script)|(?!{_TYPES})[a-z][^\s/<>]*(?=[\s/<]))", re.IGNORECASE)
+_PICTURE = re.compile(r"!\[([^\[\]]*)\]\([^()\s]*(?:\s+\"[^\"]*\")?\)")
+# "[name]: address" at the start of a line, for a picture written "![name]" anywhere in the file.
+_ADDRESS = re.compile(r"^([ \t>*+\-\d.)]*)(\[(?=(?:[^\[\]\\]|\\.)+\]:))", re.MULTILINE)
+_BLANK_LINES = re.compile(r"(\n[ \t\r]*\n)")
+
+
+def _escaped(found: re.Match[str]) -> str:
+    return found[0] if len(found[1]) % 2 else f"{found[1]}\\{found[2]}"
+
+
+def _without_tags(text: str) -> str:
+    # A ">" that starts a line may be a quotation's, and closes nothing.
+    looked = re.finditer(r"^[ \t>]+|([=>])", text, re.MULTILINE)
+    marks = [found.start() for found in looked if found[1]]
+
+    def seen(found: re.Match[str]) -> str:
+        after = bisect_left(marks, found.end())
+        says = (
+            after < len(marks) and text[marks[after]] == "="
+        )  # before it closes, or it never does
+        return f"&lt;{found[0][1:]}" if found[1] or says else found[0]
+
+    return _TAG.sub(seen, text)
+
+
+def as_words(text: str) -> str:
+    """A title, a name or what was said, for a Markdown file: other people's words, shown as they
+    are. A picture in an invitation's title would be fetched as the note is opened, and tell its
+    sender so."""
+
+    return _without_tags(_LINK.sub(_escaped, text.replace("![", "!\\[")))
+
+
+def without_pictures(text: str) -> str:
+    """A write-up without its pictures, each its description instead: a model may have been talked
+    into one, whose address says something of the meeting to whoever has the website. Links stay:
+    nothing is fetched until one is clicked. So does the "!" of ``if (![1, 2].includes(x))``."""
+
+    def paragraph(block: str) -> str:
+        # What is left of a picture has its address later in the same paragraph.
+        last = max(block.rfind("]("), 0)
+        return block[:last].replace("![", "!\\[") + block[last:]
+
+    text = "".join(map(paragraph, _BLANK_LINES.split(_PICTURE.sub(r"\1", text))))
+    return _without_tags(_ADDRESS.sub(r"\1\\\2", text))
+
+
 def summary_section(summary: str, *, stale: bool = False) -> str:
     # Headings in the write-up go below ## Summary (# -> ###), so a later write-up replaces it all.
-    body = re.sub(r"^(#{1,4}) ", r"##\1 ", summary.strip(), flags=re.MULTILINE)
+    body = re.sub(r"^(#{1,4}) ", r"##\1 ", without_pictures(summary.strip()), flags=re.MULTILINE)
     return SUMMARY_HEADING + "\n" + (f"{STALE_LINE}\n\n" if stale else "") + f"{body}\n\n"
 
 
@@ -149,6 +215,22 @@ def with_summary(note: str, summary: str, *, stale: bool = False) -> str:
         note = note.rstrip("\n") + "\n\n"
         start = end = len(note)
     return note[:start] + summary_section(summary, stale=stale) + note[end:]
+
+
+def with_stale_line(note: str, stale: bool) -> str:
+    """The note with the line that says its write-up is out of date, or without it. The rest of
+    its Summary stays, also as the user changed it in their editor: no new write-up was made."""
+
+    first = _SECTION.search(note)
+    if first is None or not note.startswith(SUMMARY_HEADING, first.start()):
+        return note
+    start = first.start() + len(SUMMARY_HEADING)
+    following = _SECTION.search(note, start)
+    end = following.start() if following else len(note)
+    section = _STALE.sub("", note[start:end])
+    if stale:
+        section = f"\n{STALE_LINE}\n\n" + section.removeprefix("\n")
+    return note[:start] + section + note[end:]
 
 
 def _headings(note: str, heading: str) -> list[re.Match[str]]:
@@ -176,7 +258,7 @@ def with_transcript(note: str, text: str) -> str:
     # The section ends at the next "## " line (one the user added: a transcript never has one).
     following = _SECTION.search(note, start)
     after = note[following.start() :] if following else ""
-    return note[:start] + transcript_body(text) + "\n" + ("\n" + after if after else "")
+    return note[:start] + transcript_body(as_words(text)) + "\n" + ("\n" + after if after else "")
 
 
 def with_notes_added(note: str, text: str) -> str:
@@ -268,6 +350,15 @@ def forget_audio(path: Path, audio_path: str) -> None:
             write(path, changed)
 
 
+def moved_audio(path: Path, old: str, new: str) -> None:
+    """Say in a note where its recording is now. Only that line, as in ``without_audio``."""
+
+    with contextlib.suppress(OSError, UnicodeDecodeError), lock(path):
+        note = path.read_text(encoding="utf-8")
+        if without_audio(note, old) != note:
+            write(path, note.replace(f"{AUDIO_FACT}`{old}`\n", f"{AUDIO_FACT}`{new}`\n", 1))
+
+
 def create(directory: Path, stem: str, content: str) -> Path:
     """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
     saved in the same second): never written over another item's note."""
@@ -310,7 +401,7 @@ def update(
     *,
     transcript: str | None = None,
     summary: str | None = None,
-    stale: bool = False,
+    stale: bool | None = None,
     add_notes: str | None = None,
     my_notes: tuple[str, str] | None = None,
     model: str | None = None,
@@ -318,6 +409,8 @@ def update(
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
     ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say); ``my_notes``
     is those before and after the user changed them (with_my_notes).
+    ``stale``: whether the write-up is out of date; without ``summary`` only the line
+    that says so goes in or out.
     ``model``: the speech model that transcribed it, named among the facts at the top.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
@@ -332,7 +425,9 @@ def update(
             raise NoteWriteError(path, exc) from exc
         changed = note
         if summary:
-            changed = with_summary(changed, summary, stale=stale)
+            changed = with_summary(changed, summary, stale=bool(stale))
+        elif stale is not None:
+            changed = with_stale_line(changed, stale)
         if transcript is not None:
             changed = with_transcript(changed, transcript)
         if add_notes:

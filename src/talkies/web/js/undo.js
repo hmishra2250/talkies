@@ -27,7 +27,8 @@ const lastStep = (way) => (way === "redo" ? TAKEN.undone : TAKEN.done).at(-1);
 
 // ``quiet``: what was done shows by itself (a switch), or is said where it was done.
 function did(step, { quiet = false } = {}) {
-  TAKEN.done = [...TAKEN.done, { page: S.page, ...step }].slice(-STEPS_KEPT);
+  step.page ??= S.page; // the step itself is kept: what it says may change as it is taken back
+  TAKEN.done = [...TAKEN.done, step].slice(-STEPS_KEPT);
   Object.assign(TAKEN, { undone: [], why: "" });
   if (!quiet) showToast(step.said, "ok", "undo");
 }
@@ -86,7 +87,9 @@ async function showStep(step) {
     if (ids.length > 1) S.multi = new Set(listed.length > 1 ? listed : []);
     else if (S.sel !== ids[0]) showItem(ids[0]);
     updateHistory();
-    if (document.activeElement === document.body) focusRow();
+    // Never left on another row than the one the keys are for.
+    const at = document.activeElement;
+    if (at === document.body || at === nodes.page || at.dataset?.action === "select") focusRow();
     return undefined;
   }
   if (step.page === S.page) updatePage();
@@ -101,11 +104,16 @@ async function showStep(step) {
 /* ---------- the changes, as they are taken back ---------- */
 
 async function putStatus(id, status) {
+  await changeStatus(id, status); // and nothing back: what a step answers is its problem
+}
+
+async function changeStatus(id, status) {
   const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
   replaceEverywhere(item);
   await settleList(item);
   S.insights.clear();
   loadStats(); // not waited for: the way back is there at once
+  return item;
 }
 
 function replaceEverywhere(item) {
@@ -260,9 +268,13 @@ function didModes(before, { said, undone, was = "", name = "" }, options) {
    that another window has changed since. ``used``: the modes one is removed from, and where in each;
    ``draft``: what was typed in it and not saved. */
 
+// Answers the file the list was shared in, if removing it ended that (shared_words.py).
 async function turnWords(from, to, used = []) {
+  let file = "";
   const send = async (body) => {
-    S.modes = await sendJson("/api/modes", "POST", body);
+    const { unshared, ...modes } = await sendJson("/api/modes", "POST", body);
+    S.modes = modes;
+    file ||= unshared;
   };
   if (!to) await send({ dictionary: from.name, entries: null, was: from.entries });
   else if (!from) await send({ dictionary: to.name, entries: to.entries, adding: true });
@@ -272,18 +284,28 @@ async function turnWords(from, to, used = []) {
     if (lists && !lists.includes(to.name)) await send({ name: mode, fields: { dictionaries: [...lists.slice(0, at), to.name, ...lists.slice(at)] } });
   }
   Object.assign(S, { wordSet: to?.name || "", wordState: "", wordsOpen: true });
+  return file;
 }
 
-function didWordSet(before, after, { said, undone, used, draft }) {
+function didWordSet(before, after, { said, undone, used, draft, file }) {
+  // What comes back is the list alone: who gets its words is for the user to say again.
+  const ended = (shared) => {
+    if (!shared) return;
+    const gone = `. ${shared} no longer gets its words`;
+    const back = `, but ${shared} no longer gets its words: publish them again`;
+    Object.assign(step, { said: said + (after ? back : gone), undone: undone + (after ? gone : back) });
+  };
   const back = async () => {
-    await turnWords(after, before, used);
+    ended(await turnWords(after, before, used));
     if (draft) S.wordDrafts.set(before.name, draft);
   };
   const again = async () => {
-    await turnWords(before, after);
+    ended(await turnWords(before, after));
     if (draft) S.wordDrafts.delete(before.name);
   };
-  did({ said, undone, back, again });
+  const step = { said, undone, back, again };
+  ended(file);
+  did(step);
 }
 
 /* Settings: a switch or a choice. */

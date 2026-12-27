@@ -15,7 +15,9 @@ until you put it in place: **Settings → Connections → Terminal command**.
 2. Give the mode a shortcut or, on a Mac, add the exact website where you use it. A held
    shortcut or a manual pick wins over a website, which wins over the app and default.
 3. Dictate “Open the atlas kit issue”. Check the spelling in History and try a different
-   mode. These lists control vocabulary. They do not partition History or grant access.
+   mode. These lists control vocabulary. They do not partition History or grant access:
+   [Two clients](guide.md#two-clients) says how to keep one client's recordings from an assistant
+   that works for another.
 4. In a test call, verify the live transcript has both voices. With a retained recording,
    find its ID with `talkies history --mode meeting` and export the part you need. For example,
    `talkies clip 42 ~/Desktop/decision --start 90 --end 135` creates a new folder.
@@ -26,7 +28,7 @@ until you put it in place: **Settings → Connections → Terminal command**.
 | Task | How it works today | Boundary |
 | --- | --- | --- |
 | [Try a Mac build](distribution.md#trying-a-change-before-release) | Download the checked disk image from an eligible PR run | Apple silicon, ad hoc signature, expires in 14 days. A signed, notarized public release is separate. |
-| [Client spelling](scoped-words.md) | Pick named lists per mode | Meetings and file imports use the personal list. |
+| [Client and project dictionaries](scoped-words.md) | Pick them per mode | Meetings and file imports use the personal list. |
 | [Website modes](site-modes.md) | Match exact hostnames at recording start | Requires macOS Accessibility and a browser exposing the document address. |
 | [Explain a screen problem](visual-context.md) | Combine a PNG or Mac crop with a dictation and rectangle marks | Explicit local HTML export. No automatic screen monitoring. |
 | [Record a call app](meeting-inputs.md) | Pick it from the list in Settings, Meetings | Application scope, including any sound from that app. Verify audio before relying on it. |
@@ -37,10 +39,10 @@ until you put it in place: **Settings → Connections → Terminal command**.
 | [Reply in context](context-replies.md) | Supply a thread and an instruction to a local model | Preview only. No automatic reading of conversations. |
 | [Select models by mode](guide.md#modes) | Choose either configured speech engine and a local rewrite model | Custom modes. Local model names do not change the configured provider. |
 | [Use a personal formatter](formatters.md) | Pipe one result or follow new dictations as JSON lines | Your terminal runs the formatter. No automatic paste or script execution from settings. |
-| [Export a passage](meeting-clips.md) | Save WAV, text and subtitles for a time range | Requires retained audio. The exported files are independent copies. |
+| [Cut a clip](meeting-clips.md) | Save WAV, text and subtitles for a time range | Requires retained audio. The exported files are independent copies. |
 | [Bring in phone audio](recording-inbox.md) | Preview or watch a chosen folder, then import privately | Your phone supplies the recording. No mobile keyboard or native mobile recorder. |
 | [Maintain a team glossary](shared-words.md) | Publish approved words and optionally snippets | File permissions control access. No centralized administration. |
-| [Publish client updates](collections.md) | Preview and refresh a page of selected write-ups | Fixed membership and explicit approval. Existing copies cannot be revoked. |
+| [Publish client updates](collections.md) | Preview and refresh a page of selected write-ups | You name every meeting on it and approve it explicitly. Existing copies cannot be revoked. |
 | [Connect a CRM](crm.md) | Attach explicit record IDs to a meeting's webhook | The receiver handles updates and duplicates. No managed Salesforce or HubSpot account. |
 | [Read two languages](captions.md) | Display live source and translation side by side in a terminal | Requires a local writing model. Check names and numbers before quoting. |
 | [Use desktop shortcuts](voice-control.md) | Bind existing controls on supported Linux desktops | Platform support is unchanged. No native Windows client or additional compositor support. |

@@ -10,14 +10,18 @@ files too: left there, each of their sessions tries to start a Talkies that is g
 
 Recordings, history, notes and settings are never part of that. They stay where they are, and are
 listed with their sizes. ``--delete-data`` deletes them, and the speech models, only after a phrase
-is typed at a terminal: there is no flag that skips the question, so a script can't.
+is typed at a terminal: there is no flag that skips the question, so a script can't. What a link
+leads to (recordings moved to a larger disk, settings kept among somebody's dotfiles) is deleted
+only when it is plainly Talkies' own; else it is left, and named.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -34,6 +38,56 @@ from .platform import IS_MACOS
 
 PHRASE = "delete my recordings"
 MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
+# What Talkies' data folder holds, and how it names a recording: to know its own by.
+KEPT = {"recordings", "meetings", "notes", "sounds", "added-files", "bin", "runtimes"}
+RECORDING = re.compile(r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+-[a-z]+\.\w+")
+# The names in Talkies' folders as far as their first dot, for one that turns out to be a link: what
+# else is where it leads is somebody's own. A name that is missing here is left and named.
+DATA, STATE, SETTINGS, LOGS = "data", "state", "settings", "logs"
+NAMES = {
+    DATA: KEPT | {"benchmark"},
+    STATE: {
+        "app-icons",
+        "calendar",
+        "calls",
+        "chat-sessions",
+        "chats",
+        "collections",
+        "dashboard-port",
+        "dashboard-token",
+        "dictionary-offers",
+        "history",
+        "importing",
+        "imports",
+        "last-seen",
+        "left",
+        "live-panel-frame",
+        "muted",
+        "package-setup",
+        "pill-position",
+        "project-folders",
+        "projects",
+        "return-key",
+        "run",
+        "service",
+        "setup",
+        "shadow",
+        "shared-words",
+        "terminals-asked",
+        "text-size",
+        "update",
+        "update-check",
+        "updates",
+        "wayland-portal-token",
+        "why-not",
+        "window-frame",
+        "word-origins",
+    },
+    SETTINGS: {"config", "destinations", "templates"},
+}
+# Recordings, notes and added files are called by when they were made.
+STAMPED = re.compile(r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d.*")
+MOST_SAID = 10
 
 
 @dataclass(slots=True)
@@ -45,17 +99,18 @@ class Plan:
     models: list[Path] = field(default_factory=list)
     assistants: list[tuple[mcp_install.Client, Path]] = field(default_factory=list)
     last_step: str = ""
+    kinds: dict[Path, str] = field(default_factory=dict)  # which of Talkies' folders each is
 
 
 def model_folders() -> list[Path]:
     """The speech and speaker models in the Hugging Face cache that Talkies downloads. Other
     programs may use the same ones, which is why they are listed by name."""
 
-    from . import diarize, nano, nemotron, parakeet, qwen
+    from . import diarize, meaning, nemotron, speech_model, transcriber
 
-    repos = {repo for pair in parakeet.MODELS.values() for repo in pair}
-    repos |= {qwen.REPO, nano.REPO, nemotron.MODEL[0], diarize.SEGMENTATION[0]}
-    repos |= {diarize.EMBEDDING[0], "Systran/faster-whisper-small.en"}
+    repos = {*speech_model.SIZES, *transcriber.WHISPER_REVISIONS, nemotron.MODEL[0], meaning.REPO}
+    # Whisper small stands in for Parakeet in every language but English.
+    repos |= {diarize.SEGMENTATION[0], diarize.EMBEDDING[0], "Systran/faster-whisper-small"}
     try:
         from huggingface_hub import constants
 
@@ -115,6 +170,9 @@ def plan(home: Path | None = None) -> Plan:
         )
         if path is not None and path.is_dir()
     ]
+    made.kinds = {data_dir(): DATA, state_dir(): STATE, config_dir(): SETTINGS}
+    if logs is not None:
+        made.kinds[logs] = LOGS
     made.models = model_folders()
     made.assistants = mcp_install.connected()
     return made
@@ -140,6 +198,129 @@ def _delete(path: Path) -> None:
         shutil.rmtree(path)
     else:
         path.unlink(missing_ok=True)
+
+
+def _in(folder: Path) -> list[Path]:
+    """What a folder holds; nothing where that can't be seen."""
+
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _is_ours(folder: Path) -> bool:
+    """Whether a folder that a link leads to is plainly Talkies' own: called talkies, or in one
+    that is, or holding only what Talkies makes. Never one kept in git, by itself or among
+    somebody's dotfiles, or one that can't be looked into."""
+
+    try:
+        if not folder.is_dir() or any((one / ".git").exists() for one in (folder, *folder.parents)):
+            return False
+        os.listdir(folder)
+    except OSError:
+        return False
+    if folder.name.casefold() == "talkies":
+        return True
+    if folder.name in KEPT and folder.parent.name.casefold() == "talkies":
+        return True
+    held = {item.name for item in _in(folder)} - {".DS_Store"}
+    return bool(held) and (
+        ("recordings" in held and held <= KEPT) or all(map(RECORDING.fullmatch, held))
+    )
+
+
+def _own(item: Path, kind: str) -> bool:
+    """Whether something in a folder that a link leads to has a name Talkies gives there."""
+
+    if kind in NAMES:
+        return item.name.lstrip(".").partition(".")[0] in NAMES[kind]
+    if kind == LOGS:
+        return ".log" in item.suffixes
+    return kind in KEPT and STAMPED.fullmatch(item.name.lstrip(".")) is not None
+
+
+def _others(folder: Path, kind: str, known: tuple[Path, ...]) -> list[Path]:
+    """What isn't Talkies' own in a folder that a link leads to, but for the Finder's notes and a
+    link back to one of the ``known`` folders, which goes with it."""
+
+    return [
+        one
+        for one in _in(folder)
+        if not _own(one, kind)
+        and one.name != ".DS_Store"
+        and not (one.is_symlink() and one.resolve() in known)
+    ]
+
+
+@dataclass(slots=True)
+class Link:
+    """A link that is one of Talkies' folders, or in one. ``kind``: what Talkies has there.
+    ``others``: what would stay, as it isn't Talkies' own; all of it, or some things in it."""
+
+    path: Path
+    to: Path
+    kind: str
+    others: list[Path]
+
+
+def _links(path: Path, kind: str, *, led: bool = False) -> list[Link]:
+    """The links that a folder of Talkies' is or holds, however deep. Not those that lead nowhere,
+    into the folder or back out to one around it; nor, where a link ``led`` to it, those in what
+    isn't Talkies' own."""
+
+    here = path.resolve()
+    if path.is_symlink():
+        found = [path]
+    else:
+        found = []
+        for folder, folders, files in os.walk(path):
+            if led and Path(folder) == path:
+                folders[:] = [name for name in folders if _own(Path(name), kind)]
+                files = [name for name in files if _own(Path(name), kind)]
+            if kind == DATA and Path(folder) == path:  # programs of Talkies', not anybody's files
+                folders[:] = [name for name in folders if name not in {"bin", "runtimes"}]
+            found += [
+                one for name in (*folders, *files) if (one := Path(folder, name)).is_symlink()
+            ]
+    links = []
+    for link in sorted(found):
+        there = link.resolve()
+        inside = link != path and (there.is_relative_to(here) or here.is_relative_to(there))
+        if not link.exists() or inside:
+            continue
+        part = link.relative_to(path).parts[0] if link != path and kind == DATA else kind
+        others = _others(there, part, (here,)) if _is_ours(there) else [there]
+        links.append(Link(link, there, part, others))
+    return links
+
+
+def _erase(path: Path, kind: str, seen: tuple[Path, ...] = ()) -> list[Path]:
+    """Delete one of the user's folders of Talkies', and of what its links lead to what is
+    Talkies' own; returns what was left. ``seen``: the folders whose links led here."""
+
+    left = []
+    known = (*seen, path.resolve())
+    for link in _links(path, kind, led=bool(seen)):
+        if link.others == [link.to]:
+            left.append(link.to)
+        elif link.to not in known or link.path == path:
+            left += _erase(link.to, link.kind, known if link.path != path else (path,))
+    if path.is_symlink() or not path.is_dir():
+        _delete(path)
+        return left
+    others = _others(path, kind, known) if seen else []
+    for item in list(path.iterdir()):
+        if item not in others and not (others and item.name == ".DS_Store"):
+            _delete(item)
+    with contextlib.suppress(OSError):  # the top of a disk stays, empty
+        path.rmdir()
+    return left + others
+
+
+def _some(paths: list[Path], name: Callable[[Path], str] = str) -> list[str]:
+    more = len(paths) - MOST_SAID
+    return [name(one) for one in paths[:MOST_SAID]] + ([f"and {more} more"] if more > 0 else [])
 
 
 def _run(command: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
@@ -183,6 +364,8 @@ def stop(run: Callable[..., Any] = _run, quit_app: Callable[[], str] | None = No
         if install.busy_with() == install.NO_ANSWER:  # it may never: say how to end it
             raise NotNow(install.when_it_hangs("run `talkies uninstall` again"))
         raise NotNow("Talkies is recording, or saving something. Stop it first, then try again")
+    if outcome == "unsaved":
+        raise NotNow("The Talkies window has something that isn't saved. Save it, then try again")
     if outcome == "stuck":
         raise NotNow("Talkies didn't quit. Quit it from its menu first, then try again")
     if IS_MACOS:
@@ -192,12 +375,35 @@ def stop(run: Callable[..., Any] = _run, quit_app: Callable[[], str] | None = No
 
 
 def _quit() -> str:
-    if not IS_MACOS:
-        return "busy" if install.busy() else "quit"  # systemctl stops it (stop)
+    if not IS_MACOS:  # systemctl stops the rest (stop); the window is a program of its own
+        if install.busy():
+            return "busy"
+        from . import linux_tray
+
+        return "unsaved" if linux_tray.close_windows(_window_process) == "busy" else "quit"
     outcome = install.quit_running_app()
     if outcome in {"none", "quit"}:
         macos_window.quit_running()  # a program of its own, inside the app
     return outcome
+
+
+def _window_process(name: str) -> int | None:
+    """The process that has this name on the session bus, asked with what systemd brings."""
+
+    bus = "org.freedesktop.DBus"
+    ask = ["busctl", "--user", "call", bus, "/org/freedesktop/DBus", bus]
+    try:
+        reply = subprocess.run(
+            [*ask, "GetConnectionUnixProcessID", "s", name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    kind, _, number = reply.stdout.strip().partition(" ")  # "u 4312"
+    return int(number) if reply.returncode == 0 and kind == "u" and number.isdigit() else None
 
 
 def remove(made: Plan, run: Callable[..., Any] = _run) -> list[str]:
@@ -277,6 +483,16 @@ def command(
         print("\nAnd leaves, unless you delete it yourself:")
         for label, path in kept:
             print(f"  {label}: {path} ({_label(size_of(path))})")
+            links = _links(path, made.kinds.get(path, ""))
+            for link in links[:MOST_SAID]:
+                what = "It" if link.path == path else f"{link.path.relative_to(path)} in it"
+                stays = ", which would stay" if link.others == [link.to] else ""
+                print(f"    {what} is a link to {link.to}{stays}")
+                if link.others and not stays:
+                    named = ", ".join(_some(link.others, lambda one: one.name))
+                    print(f"    Not Talkies' own there, so it would stay: {named}")
+            if len(links) > MOST_SAID:
+                print(f"    and {len(links) - MOST_SAID} more links")
     if made.assistants:
         print("\nThese assistants are connected to Talkies, in files of their own:")
         for client, path in made.assistants:
@@ -310,15 +526,22 @@ def command(
         talkies = shlex.join(install.talkies_command())
         for client, _path in made.assistants:
             print(f"  {talkies} mcp install {client.key} --remove")
+    left: list[Path] = []
     if delete:
+        before = len(failed)
         for path in [*(path for _label_, path in made.data), *made.models, runtime_dir()]:
             try:
                 if path.exists():
-                    _delete(path)
+                    left += _erase(path, made.kinds.get(path, ""))
             except OSError as exc:
                 failed.append(f"{path}: {exc.strerror or exc}")
-        print("Your recordings, history, settings and Talkies' models are deleted.")
+        if left:
+            print("Not everything is deleted. This isn't Talkies' own, so it was left:")
+            for line in _some(left):
+                print(f"  was left: {line}")
+        elif len(failed) == before:
+            print("Your recordings, history, settings and Talkies' models are deleted.")
     for line in failed:
         print(f"talkies: couldn't delete {line}", file=sys.stderr)
     print(f"Talkies is out of your account. Last step: {made.last_step}")
-    return 1 if failed else 0
+    return 1 if failed or left else 0

@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from . import brief, found, meeting_recall
+from . import brief, found, meeting_recall, notefile
 
 # Dictations into one app with no longer pause than this between them are one stretch of work.
 SAME_STRETCH = timedelta(minutes=30)
@@ -128,6 +128,7 @@ def _meeting(row: dict[str, Any], metadata: dict[str, Any], at: datetime) -> dic
         "people": people[:6],
         "failed": row.get("status") == "failed",
         "decisions": [text for text, _done in parts["decisions"]],
+        **({"stale": True} if notefile.summary_is_stale(row, metadata) else {}),
     }
 
 
@@ -135,13 +136,14 @@ def _update(
     items: list[dict[str, Any]], ticked: list[dict[str, Any]], still: list[dict[str, Any]]
 ) -> dict[str, Any]:
     did = [
-        {"text": decision, "from": item["title"], "id": item["id"]}
+        {"text": decision, "from": item["title"], "id": item["id"], **_stale(item)}
         for item in items
         if item["kind"] == "meeting"
         for decision in item["decisions"]
     ]
     did += [
-        {"text": item["text"], "from": item["title"], "id": item["meeting_id"]} for item in ticked
+        {"text": item["text"], "from": item["title"], "id": item["meeting_id"], **_stale(item)}
+        for item in ticked
     ]
     met = [
         {"text": f"Met: {item['title']}", "from": "", "id": item["id"]}
@@ -155,10 +157,17 @@ def _update(
             "from": item["title"],
             "id": item["meeting_id"],
             **({"due": item["due"]} if "due" in item else {}),
+            **_stale(item),
         }
         for item in sorted(still, key=lambda item: bool(item["title"]))
     ]
     return {"did": did + met, "todo": left[:OPEN_LINES], "more": max(0, len(left) - OPEN_LINES)}
+
+
+def _stale(item: dict[str, Any]) -> dict[str, bool]:
+    """Kept with a line whose notes are from before a change to their meeting, to be said."""
+
+    return {"stale": True} if item.get("stale") else {}
 
 
 def dated(created_at: str | None) -> str:

@@ -480,3 +480,100 @@ return { short: name(histRow(item(8), { selectable: true })), begins: said.slice
         "whole": True,
         "app": True,
     }
+
+
+def test_a_page_that_opens_has_the_keyboard_and_says_its_name(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const meeting = { id: 7, mode: "meeting", status: "saved", text: "hello", words: 1,
+  duration_seconds: 60, created_at: new Date().toISOString(), metadata: { title: "Pilot" } };
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item: meeting });
+const at = () => (document.activeElement === nodes.page ? "page" : document.activeElement.tag);
+const seen = [[at(), document.title]]; // as the window opens nobody has pressed anything
+go("meetings");
+await H.advance(0);
+document.activeElement = document.body;
+go("meeting-7");
+await H.advance(0);
+seen.push([at(), document.title]);
+const button = new H.El("button"); // somebody who is in the sidebar stays there
+button.focus();
+go("insights");
+await H.advance(0);
+seen.push([at(), document.title]);
+return seen;
+""",
+    )
+    assert result == [
+        ["body", "Talkies"],
+        ["page", "Pilot, Talkies"],
+        ["button", "Insights, Talkies"],
+    ]
+
+
+def test_escape_in_find_gives_the_keyboard_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const meeting = { id: 7, mode: "meeting", status: "saved", text: "hello", words: 1,
+  duration_seconds: 60, created_at: new Date().toISOString(),
+  metadata: { title: "Pilot", segments: [{ start: 0, end: 2, text: "hello", speaker: "you" }] } };
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item: meeting });
+go("meeting-7");
+await H.advance(0);
+const share = Object.assign(new H.El("button"), { isConnected: true });
+share.focus();
+openFind();
+const inField = document.activeElement.dataset.input;
+closeFind();
+const back = document.activeElement === share;
+document.activeElement = document.body;
+openFind();
+closeFind();
+return [inField, back, document.activeElement === nodes.page];
+""",
+    )
+    assert result == ["mt-find", True, True]
+
+
+def test_an_error_that_is_closed_gives_the_keyboard_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const row = Object.assign(new H.El("button"), { isConnected: true });
+showToast("It went wrong", "error");
+const dismiss = nodes.toast.querySelector('[data-x="1"]') || new H.El("button");
+nodes.toast.children.set("dismiss", dismiss);
+beforeToast = row;
+dismiss.focus();
+closeToast();
+return [nodes.toast.hidden, document.activeElement === row];
+""",
+    )
+    assert result == [True, True]
+
+
+def test_buttons_that_stand_in_every_row_say_which_row_they_are_for(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const day = { added: new Set([2]), open: new Set(), items: [] };
+const names = (html) => [...html.matchAll(/aria-label="([^"]*)"/g)].map((found) => found[1]);
+const marks = ["No source found"];
+const part = (id, out) => ({ id, out, own: false, marks, html: `<b>${id}</b> ships` });
+return [
+  ...names(dayLine({ id: 1, text: "Ship the release" }, day)),
+  ...names(dayLine({ id: 2, title: "Standup", text: "x" }, day)),
+  ...names(shareMarks({ parts: [part("One", false), part("Two", true)] })),
+];
+""",
+    )
+    assert result == [
+        "Add to the update: Ship the release",
+        "Leave out of the update: Standup",
+        "Leave out: One ships",
+        "Put back: Two ships",
+    ]

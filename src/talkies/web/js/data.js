@@ -2,9 +2,12 @@
 
 /* ---------- data ---------- */
 
+// Longer than a very busy computer needs to say that all is well.
+const HEALTH_MS = 8000;
+
 async function loadHealth() {
   try {
-    const response = await getJson("/api/health");
+    const response = await getJson("/api/health", { within: HEALTH_MS });
     // "busy" is also true for the moment the service answers another request of this page: it is
     // a recording being written after one was made, or when it still is at the next look.
     const before = S.service;
@@ -182,6 +185,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
   } catch (error) {
     if (S.hist !== list) return void (list.stale = true);
     S.hist.error = error.message;
+    S.hist.stale = true; // asked for again when it is next shown, or Talkies answers again
     if (reset) S.hist.items = [];
   }
   S.hist.loaded = true;
@@ -206,7 +210,7 @@ async function loadFolders() {
     const response = await getJson("/api/folders");
     S.folders = response.folders || [];
   } catch {
-    S.folders = []; /* an older service: no folders */
+    /* as they were: not read isn't gone, and a question asked in one stays in it */
   }
   // A folder chosen as History's filter and deleted since (elsewhere): show everything.
   const { history } = S.lists;
@@ -230,7 +234,14 @@ function loadLive() {
 
 async function loadMeetings({ append = false } = {}) {
   const after = append ? S.olderMeetings : null;
-  const response = await getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", ...(after || {}) })}`);
+  let response;
+  try {
+    response = await getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", ...(after || {}) })}`);
+  } catch (error) {
+    if (!append) S.mtgError = error.message; // not the same as having none
+    throw error;
+  }
+  S.mtgError = "";
   S.meetings = [...(after ? S.meetings || [] : []), ...(response.items || [])];
   S.olderMeetings = response.has_more && response.next_before_id
     ? { before_id: String(response.next_before_id), ...(response.next_before_at ? { before_at: response.next_before_at } : {}) }
@@ -246,7 +257,7 @@ async function loadNotesModel({ fresh = false } = {}) {
     S.notesModel = response.model || null;
     S.templates = response.templates || [];
   } catch {
-    S.notesModel = null;
+    S.notesModel = undefined; // not known, which isn't nobody (nobodyAnswers)
   }
   // Nobody can write: whether a model is on its way, asked for before this page was opened.
   if (!S.notesModel && !S.notesHere) await loadNotesHere();

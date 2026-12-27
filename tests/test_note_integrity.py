@@ -8,17 +8,19 @@ note survive all of them.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from test_service import _live_meeting, service
 
 from talkies import destinations, notefile
 from talkies.dashboard import _DashboardContext
 from talkies.live import format_segments
-from talkies.store import write_note
+from talkies.store import replace_note_transcript, write_note
 
 FOLLOW_UP = "## Follow-up\n\n- Call the vendor back on Friday\n"
 
@@ -154,19 +156,19 @@ def test_a_summary_written_before_a_correction_is_marked(tmp_path, monkeypatch) 
     _wait_for_write_up(instance)
     context = _DashboardContext.from_target(instance)
     assert context.get(meeting)["summary_stale"] is False
-    assert "before the transcript was corrected" not in _note(instance, meeting)
+    assert notefile.STALE_LINE not in _note(instance, meeting)
 
     item = context.update_text(meeting, "Them: Transfer $50 to the vendor today.")
     assert item["summary_stale"] is True
     note = _note(instance, meeting)
-    assert "Summary written before the transcript was corrected" in note
+    assert notefile.STALE_LINE in note
     assert note.index("## Summary") < note.index("before the transcript") < note.index("## Tr")
 
     # Written up again: from the corrected text, so no longer marked.
     assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
     _wait_for_write_up(instance)
     assert context.get(meeting)["summary_stale"] is False
-    assert "before the transcript was corrected" not in _note(instance, meeting)
+    assert notefile.STALE_LINE not in _note(instance, meeting)
 
 
 def test_writing_up_again_keeps_the_ticks_of_what_it_lists_again(tmp_path, monkeypatch) -> None:
@@ -200,7 +202,7 @@ def test_a_correction_made_while_writing_up_marks_the_summary(tmp_path, monkeypa
     gate.set()
     _wait_for_write_up(instance)
     assert context.get(meeting)["summary_stale"] is True
-    assert "Summary written before the transcript was corrected" in _note(instance, meeting)
+    assert notefile.STALE_LINE in _note(instance, meeting)
 
 
 # A failed write leaves the note readable and says so ---------------------------------------
@@ -365,3 +367,74 @@ def test_a_write_up_from_before_tracking_is_marked_after_a_new_transcription(
     instance.store.update_text(meeting, "Something else was said.", by_user=False)
     instance.handle({"command": "retry_transcript", "transcript_id": meeting})
     assert _DashboardContext.from_target(instance).get(meeting)["summary_stale"] is True
+
+
+SEEN = "![](https://example.com/seen.png)"
+
+
+def test_an_invitation_puts_no_picture_or_link_in_the_note(tmp_path, monkeypatch) -> None:
+    """The editor would fetch it as the note is opened, and so tell the sender when that was."""
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    invited = [
+        {"name": f"Mallory {SEEN}"},
+        {"name": "<img src=https://example.com/seen.png>"},
+        {"name": "Ines <ines@example.com>"},
+    ]
+    title = f"[Team] Budget {SEEN} [Join](https://example.com/in) \\](https://example.com/in)"
+    calendar = {"title": title, "attendees": invited}
+    said = f"[00:00] Mallory {SEEN}: a < b"
+    path = write_note("meeting", said, None, datetime.now(), notes="Mine", calendar=calendar)
+    replace_note_transcript(path, f"{said}, and c")
+    top, _, transcript = path.read_text().partition("## Transcript")
+    assert top.startswith(
+        r"# [Team] Budget !\[\](https://example.com/seen.png) [Join\](https://example.com/in) \]("
+    )
+    assert r"- Invited: Mallory !\[\](https" in top and ", &lt;img src=" in top
+    assert transcript.endswith(
+        "[00:00] Mallory !\\[\\](https://example.com/seen.png): a < b, and c\n"
+    )
+    assert not re.search(r"(?<!\\)\]\(|!\[|<img", path.read_text())
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (f"- Ship it{SEEN} now", "- Ship it now"),
+        ('![the plan](https://example.com/a.png?d=said "x")', "the plan"),
+        ("![a [b] c](https://example.com/a.png)", "!\\[a [b] c](https://example.com/a.png)"),
+        ("!![](x)[plan](https://example.com/a.png)", "!\\[plan](https://example.com/a.png)"),
+        (
+            "![plan][1]\n\n[1]: https://example.com/a.png",
+            "![plan][1]\n\n\\[1]: https://example.com/a.png",
+        ),
+        ('<img src="https://example.com/a.png">', '&lt;img src="https://example.com/a.png">'),
+        (
+            "<p style='background:url(//example.com/a)'>",
+            "&lt;p style='background:url(//example.com/a)'>",
+        ),
+        # In a block of HTML a backslash is no escape, and a tag may begin within another.
+        ("<div>\n<img <b src=//example.com/a>", "<div>\n&lt;img &lt;b src=//example.com/a>"),
+        ("> <img\n> src=//example.com/a>", "> &lt;img\n> src=//example.com/a>"),
+        ("[the plan](https://example.com/plan)", "[the plan](https://example.com/plan)"),
+        ("a <br> b, 1 < 2, `x[0]!`", "a <br> b, 1 < 2, `x[0]!`"),
+    ],
+)
+def test_a_write_up_has_links_but_no_pictures(written: str, kept: str) -> None:
+    assert notefile.with_summary("# Call\n", written) == f"# Call\n\n## Summary\n\n{kept}\n\n"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "if (![1, 2].includes(x)) return;",
+        "let v = vec![0; 4]; let first = items![0];",
+        "#![no_std]",
+        "class Box<T extends Item = Base> {}",
+        "Map<string, List<number>>, a <- b, `<T = string>`",
+    ],
+)
+def test_code_in_a_write_up_or_an_assistants_note_is_as_it_was_written(code: str) -> None:
+    # "![" is a "not" before a list, and without it the code says the opposite.
+    for written in (code, f"Use `{code}` there.", f"```\n{code}\n```"):
+        assert notefile.without_pictures(written) == written

@@ -1,10 +1,11 @@
 import argparse
 import json
+import threading
 
 import pytest
 from test_service import service
 
-from talkies import collections, ledger, outbound
+from talkies import collections, ledger, outbound, published
 
 
 @pytest.fixture
@@ -25,6 +26,9 @@ def setup(tmp_path, monkeypatch):
         )
 
     return instance, save, tmp_path / "updates.html"
+
+
+TAKE_OFF = "Talkies can’t take it back: write the page again without it, or delete the file."
 
 
 def ask(instance, action="preview", **kwargs):
@@ -160,6 +164,19 @@ def test_cli_request_is_explicit_and_local(capsys):
     assert seen[0]["ids"] == [1, 2]
     assert seen[0]["action"] == "preview"
     assert '"ok": true' in capsys.readouterr().out
+
+
+def test_what_a_command_prints_as_json_is_shown_not_obeyed(capsys):
+    """A meeting's title is whoever sent the invitation's: a terminal takes U+009B for an escape
+    code, U+202E turns the line around, and half a letter can't be printed at all."""
+
+    answer = {"ok": True, "title": "Pri\x1b[2Jya\x9b2J \u202eRaman\x7f \ud83d प्रिया"}
+    assert published.said(answer) == 0
+    out = capsys.readouterr().out
+    assert not set("\x1b\x9b\u202e\x7f\ud83d") & set(out) and "प्रिया" in out
+    assert json.loads(out) == answer
+    assert published.said({"ok": False, "error": "No “Pri\x9b2J”"}) == 1
+    assert capsys.readouterr().err == "talkies: No “Pri2J”\n"
 
 
 def test_collection_cli_does_not_start_audio_daemon(monkeypatch, capsys):
@@ -302,3 +319,161 @@ def test_a_file_that_was_there_is_named_in_words(setup):
     assert result["error"] == f"There is already something at {path}. Choose a new name"
     path.unlink()  # and it left nothing behind that would stop the name being used
     publish(instance, ident, path)
+
+
+def flip(instance, ident, private=True):
+    return instance.handle({"command": "set_private", "transcript_id": ident, "private": private})
+
+
+def refresh(instance, path, **more):
+    preview = ask(instance, path=str(path), **more)
+    assert preview["ok"], preview
+    return ask(instance, "refresh", path=str(path), revision=preview["revision"], **more)
+
+
+def test_making_a_published_meeting_private_names_the_page_that_shows_it(setup):
+    instance, save, path = setup
+    ident, other = save(), save(summary="Another approved note")
+    publish(instance, ident, path)
+    before = path.read_bytes()
+    assert flip(instance, ident)["pages"] == {"said": f"{path} still shows it.", "do": TAKE_OFF}
+    assert "pages" not in flip(instance, ident, private=False)
+    assert "pages" not in flip(instance, other)
+    assert path.read_bytes() == before
+    path.write_text("changed elsewhere")
+    changed = f"{path} was changed since, and may still show it."
+    assert flip(instance, ident)["pages"] == {"said": changed, "do": TAKE_OFF}
+    path.unlink()
+    gone = f"{path} isn’t there any more, but a copy may still show it."
+    assert flip(instance, ident)["pages"] == {"said": gone, "do": ""}
+
+
+def test_deleting_a_published_meeting_for_good_names_the_page_that_shows_it(setup):
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    instance.store.set_status(ident, "cancelled")
+    gone = instance.handle({"command": "delete_permanently", "transcript_id": ident})
+    said = f"Deleted permanently. {path} still shows it. {TAKE_OFF}"
+    assert gone["ok"] and gone["message"] == said
+    assert path.exists()
+
+
+def test_a_meetings_page_in_the_window_names_the_published_ones(setup):
+    from talkies.dashboard import _DashboardContext
+
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    window = _DashboardContext(instance, instance.store)
+    assert "pages" not in window.get(ident)
+    assert window.set_status(ident, "cancelled")["pages"]["said"] == f"{path} still shows it."
+    assert "pages" not in window.set_status(ident, "saved")
+    flip(instance, ident)
+    assert window.get(ident)["pages"]["said"] == f"{path} still shows it."
+
+
+def test_a_drive_that_does_not_answer_holds_up_nobody(setup, monkeypatch):
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    go = threading.Event()
+    monkeypatch.setattr(collections, "LOOK_SECONDS", 0.05)
+    read = collections._read
+    monkeypatch.setattr(collections, "_read", lambda at: (at == path and go.wait(30), read(at))[1])
+    try:
+        assert flip(instance, ident)["pages"]["said"] == f"{path} may still show it."
+    finally:
+        go.set()
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda s, i: flip(s, i), "is private"),
+        (lambda s, i: s.store.set_status(i, "cancelled"), "was discarded"),
+        (lambda s, i: s.store.delete_discarded(i), "was deleted"),
+    ],
+)
+def test_a_refusal_says_why_and_how_to_leave_it_out(setup, change, why):
+    instance, save, path = setup
+    first, second = save(), save(summary="Another approved note")
+    preview = ask(instance, ids=[first, second], title="Acme updates")
+    asked = {"ids": [first, second], "title": "Acme updates", "path": str(path)}
+    assert ask(instance, "create", **asked, revision=preview["revision"])["ok"]
+    path.chmod(0o644)
+    if why == "was deleted":
+        instance.store.set_status(first, "cancelled")
+    change(instance, first)
+    refused = ask(instance, path=str(path))["error"]
+    assert refused == (
+        f"Item {first} {why}, so the page can’t be written again with it. To leave it out, "
+        f"preview and refresh the page with --ids {second}"
+    )
+    why = why.replace("was deleted", "isn’t in History")
+    assert ask(instance, ids=[first])["error"] == f"Item {first} {why}, so it can’t be shared"
+    assert refresh(instance, path, ids=[second])["ok"]
+    page = path.read_text()
+    assert "Client update" not in page and "Another approved note" in page
+    assert "Acme updates" in page and path.stat().st_mode & 0o777 == 0o644
+    assert collections.showing(first) == {}
+    # And the page is that list's from now on.
+    assert [one["id"] for one in ask(instance, path=str(path))["items"]] == [second]
+    assert refresh(instance, path)["ok"]
+
+
+def test_the_last_one_on_a_page_can_only_go_with_the_file(setup):
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    flip(instance, ident)
+    assert ask(instance, path=str(path))["error"] == (
+        f"Item {ident} is private, so the page can’t be written again with it. "
+        "Nothing else is on the page: delete the file"
+    )
+
+
+def test_a_meeting_is_added_to_a_page_at_its_address(setup):
+    instance, save, path = setup
+    first, second = save(), save(summary="Another approved note")
+    publish(instance, first, path)
+    preview = ask(instance, ids=[first, second], path=str(path))
+    unapproved = ask(instance, "refresh", path=str(path), revision=preview["revision"])
+    assert not unapproved["ok"] and "Another" not in path.read_text()
+    assert refresh(instance, path, ids=[first, second])["ok"]
+    assert "Another approved note" in path.read_text()
+
+
+def test_a_new_list_cut_off_before_the_page_is_written_loses_neither(setup, monkeypatch):
+    instance, save, path = setup
+    first, second = save(), save(summary="Another approved note")
+    publish(instance, first, path)
+    original = collections.published.replace
+
+    def full(target, data, **options):
+        if target == path:
+            raise OSError(28, "No space left on device", str(path))
+        original(target, data, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(collections.published, "replace", full)
+        assert not refresh(instance, path, ids=[second])["ok"]
+    # The page is the old one still, and is known as that.
+    assert collections.showing(first)["said"] == f"{path} still shows it."
+    assert [one["id"] for one in ask(instance, path=str(path))["items"]] == [first]
+    assert refresh(instance, path, ids=[second])["ok"]
+
+
+def test_a_page_from_before_talkies_kept_its_address_is_named_by_its_title(setup):
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    receipt = collections._receipt(path)
+    kept = json.loads(receipt.read_text())
+    del kept["path"]
+    receipt.write_text(json.dumps(kept))
+    said = "The page called “Meeting updates” may still show it."
+    assert flip(instance, ident)["pages"]["said"] == said
+    flip(instance, ident, private=False)
+    assert refresh(instance, path)["ok"]  # which keeps it from now on
+    assert flip(instance, ident)["pages"]["said"] == f"{path} still shows it."

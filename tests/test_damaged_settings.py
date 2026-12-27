@@ -9,7 +9,13 @@ import pytest
 
 from talkies import config as settings
 from talkies import outbound, retention, settings_file
-from talkies.config import DEFAULT_CONFIG, load_config, save_replacements, save_setting
+from talkies.config import (
+    DEFAULT_CONFIG,
+    load_config,
+    save_dictionaries,
+    save_replacements,
+    save_setting,
+)
 
 GOOD = """[transcription]
 language = "de"
@@ -104,6 +110,44 @@ def test_a_list_or_a_text_that_isnt_closed_is_named_where_it_begins(path) -> Non
     assert "lines 4" in config.troubles[0]["text"]
 
 
+@pytest.mark.parametrize("slip", ['"client" = \'Client', "['snippets]", '"client" = "Client'])
+def test_a_quote_that_isnt_closed_leaves_out_its_own_line(path, slip) -> None:
+    path.write_text(f'{GOOD}{slip}\n[styles]\nMail = "formal"\n', encoding="utf-8")
+    config = load_config(path)
+    (trouble,) = config.troubles
+    assert trouble["line"] == GOOD.count("\n") + 1 and "The rest is used" in trouble["text"]
+    assert config.replacements == {"acme": "ACME"} and config.behavior.hold_key == "Alt_R"
+    assert config.styles["Mail"] == "formal"
+
+
+def test_a_text_that_isnt_closed_is_found_without_reading_the_file_for_every_word(
+    path, monkeypatch
+) -> None:
+    before = GOOD.split("[replacements]")[0]
+    words = "".join(f'"don\'t {i}" = "written {i}"\n' for i in range(400))
+    path.write_text(
+        f'{before}[snippets]\nsig = """Kind regards\nSam\n[replacements]\n{words}',
+        encoding="utf-8",
+    )
+    reads, loads = [], tomllib.loads
+    monkeypatch.setattr(
+        settings_file.tomllib, "loads", lambda text: (reads.append(1), loads(text))[1]
+    )
+    found = settings_file.read(path)
+    assert len(found.values["replacements"]) == 400
+    assert found.lines[0] == before.count("\n") + 2
+    assert len(reads) < 20  # one for every word took 21 seconds with 1,500 of them
+
+
+def test_the_words_below_a_heading_written_twice_are_counted_as_left_out(path) -> None:
+    below = "".join(f'"heard {i}" = "written {i}"\n' for i in range(40))
+    path.write_text(f"{GOOD}\n[replacements]\n{below}", encoding="utf-8")
+    config = load_config(path)
+    (trouble,) = config.troubles
+    assert "acme" in config.replacements and "heard 3" not in config.replacements
+    assert "can’t read 41 lines, the first of them line 13," in trouble["text"]
+
+
 @pytest.mark.parametrize("encoding", ["latin-1", "utf-16", "utf-8-sig"])
 def test_another_encoding_is_read_and_said(path, encoding) -> None:
     path.write_bytes(GOOD.replace("ACME", "Café").encode(encoding))
@@ -143,6 +187,69 @@ def test_a_link_to_nothing_keeps_to_the_safe_side(path) -> None:
     config = load_config(path)
     assert config.behavior.never_send is True and outbound.never() is True
     assert "a link to a file that isn’t there" in config.troubles[0]["text"]
+
+
+def test_a_change_through_a_link_to_nothing_stays_on_the_safe_side(path) -> None:
+    (path.parent / "dotfiles").mkdir()
+    path.symlink_to(path.parent / "dotfiles" / "config.toml")
+    save_setting("behavior", "restore_clipboard", False, path)
+    config = load_config(path)
+    assert path.is_symlink() and config.troubles == []
+    assert config.behavior.never_send is True and config.behavior.restore_clipboard is False
+    assert config.behavior.dictation_audio_retention_days == 0
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "behavior.never_send = true\nbehavior.paste = false\n",
+        "behavior = { never_send = true, paste = false }\n",
+        '# mine\nbehavior."never_send" = true\nbehavior.paste = false # so\n',
+    ],
+)
+def test_a_table_written_in_another_of_tomls_ways_can_be_changed(path, written) -> None:
+    path.write_text(f'{written}[audio]\nmicrophone = "default"\n', encoding="utf-8")
+    save_setting("behavior", "restore_clipboard", False, path)
+    config = load_config(path)
+    assert (config.behavior.never_send, config.behavior.paste) == (True, False)
+    assert config.behavior.restore_clipboard is False and config.audio.microphone == "default"
+    assert config.troubles == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "# mine\nbehavior.never_send = true  # as agreed\nbehavior.paste = false # so\n",
+        "# mine\nbehavior = { never_send = true, paste = false } # as agreed, so\n",
+    ],
+)
+def test_what_the_person_noted_beside_such_settings_stays(path, written) -> None:
+    path.write_text(f'{written}[audio]\nmicrophone = "default"\n', encoding="utf-8")
+    save_setting("behavior", "restore_clipboard", False, path)
+    text = path.read_text(encoding="utf-8")
+    assert "# mine\n" in text and "# as agreed" in text and "so\n" in text
+    assert load_config(path).behavior.never_send is True
+
+
+def test_a_heading_that_is_a_value_is_kept_as_a_comment_when_something_is_changed(path) -> None:
+    path.write_text('behavior = 5\ndictionaries = 3\n[audio]\nmicrophone = "default"\n')
+    save_setting("behavior", "restore_clipboard", False, path)
+    save_dictionaries({"Acme": {"cube cuddle": "kubectl"}}, path, was={})
+    config = load_config(path)
+    assert config.behavior.restore_clipboard is False and config.troubles == []
+    assert config.behavior.never_send is True  # as it was read before the change
+    assert config.dictionaries == {"Acme": {"cube cuddle": "kubectl"}}
+    assert "couldn't read this line: behavior = 5" in path.read_text()
+
+
+def test_words_typed_by_hand_go_with_a_dictionary_that_is_renamed(path) -> None:
+    path.write_text('[dictionaries]\n"Acme" = { "cube cuddle" = "kubectl" }\n')
+    was = load_config(path).dictionaries
+    path.write_text('[dictionaries]\n"Acme" = { "cube cuddle" = "kubectl", "plim see" = "Plimsy" }')
+    values = {"Acme Ltd": dict(was["Acme"])}
+    save_dictionaries(values, path, was=was, renamed=("Acme", "Acme Ltd"))
+    words = {"cube cuddle": "kubectl", "plim see": "Plimsy"}
+    assert load_config(path).dictionaries == {"Acme Ltd": words}
 
 
 def test_a_change_after_that_keeps_the_old_file_and_writes_one_that_can_be_read(path) -> None:

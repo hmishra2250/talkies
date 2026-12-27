@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from . import (
     app_icons,
     cleanup,
+    collections,
     earlier_text,
     exports,
     files,
@@ -48,7 +49,7 @@ from .config import option_values, switch_values
 from .llm import notes_providers
 from .looking import Looking, looking
 from .platform import in_words
-from .store import has_recording, meeting_title
+from .store import has_recording, is_private, meeting_title
 from .transforms import edit_provider_choices
 
 LOG = logging.getLogger(__name__)
@@ -110,7 +111,8 @@ MEETING_COMMANDS = {
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
     "/api/meeting/private": "set_private",
-    # Ask about your meetings: a question answered from past meetings (preview: which).
+    # Ask about your meetings: a question answered from past meetings (preview: which), all of
+    # them or a folder's.
     "/api/meetings/ask": "ask_meetings",
     # A meeting's chat (a saved one by transcript_id, the one recording by started_at; read
     # with GET /api/meeting/chat): ask it a question ({"question"} or {"preset"}, {"consent":
@@ -455,7 +457,10 @@ class _DashboardContext:
         row = self.store.get(transcript_id)
         if row is None:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
-        return _normalise_transcript(row)
+        # Kept from everybody, or thrown away: the published pages that show it all the same.
+        out = row.get("status") == "cancelled" or is_private(row)
+        pages = collections.showing(transcript_id) if out else {}
+        return {**_normalise_transcript(row), **({"pages": pages} if pages else {})}
 
     def word_times(self, transcript_id: int) -> list[str | None]:
         """When each word of one recording was said (word_times.py): asked for when it is opened
@@ -1225,7 +1230,7 @@ class _DashboardContext:
 
         if "dictionary" in payload:
             removing = "entries" in payload and payload["entries"] is None
-            self.service_call(
+            changed = self.service_call(
                 {
                     "command": "remove_dictionary" if removing else "set_dictionary",
                     "name": payload.get("dictionary"),
@@ -1235,7 +1240,9 @@ class _DashboardContext:
                     "was": payload.get("was"),
                 }
             )
-            return self.command({"command": "modes"})
+            # With the shared file it was the list for, if that ended (shared_words.py).
+            ended = {"unshared": changed["unshared"]} if "unshared" in changed else {}
+            return {**self.command({"command": "modes"}), **ended}
         fields = payload.get("fields")
         request: dict[str, object] = {
             "command": "remove_mode" if fields is None else "set_mode",
@@ -1544,6 +1551,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "end",
                     "ago",
                     "replace",
+                    "folder",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

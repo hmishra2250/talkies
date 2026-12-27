@@ -76,7 +76,7 @@ function shareMarks(block) {
   const seen = new Set();
   return block.parts
     .filter((part) => (part.out || part.own || part.marks.length) && !seen.has(part.id) && seen.add(part.id))
-    .map((part) => part.own && !part.out ? `<p>In your words <button type="button" class="link" data-share="as-it-was" data-id="${esc(part.id)}" data-focus="was-${esc(part.id)}">As it was</button></p>` : `<p>${part.out ? "Left out" : part.marks.map(esc).join("<br>")} <button type="button" class="link" data-share="line" data-id="${esc(part.id)}" data-focus="mark-${esc(part.id)}">${part.out ? "Put back" : "Leave out"}</button></p>`)
+    .map((part) => part.own && !part.out ? `<p>In your words <button type="button" class="link" data-share="as-it-was" data-id="${esc(part.id)}" data-focus="was-${esc(part.id)}">As it was</button></p>` : `<p>${part.out ? "Left out" : part.marks.map(esc).join("<br>")} <button type="button" class="link" data-share="line" data-id="${esc(part.id)}" data-focus="mark-${esc(part.id)}" aria-label="${part.out ? "Put back" : "Leave out"}: ${esc(plainText(part.html).slice(0, 80))}">${part.out ? "Put back" : "Leave out"}</button></p>`)
     .join("");
 }
 
@@ -136,7 +136,7 @@ function shareHtml() {
   const { mail } = view;
   const says = [
     empty ? "" : `Press a line to leave it out. Press it twice, or ${mac() ? "↩" : "Enter"} on it, to reword it for this time only.`,
-    stale ? "The write-up is from before the transcript was corrected." : "",
+    stale ? `${OUT_OF_DATE}.` : "",
     nameless ? "Say what others call you, so that “You” isn’t read as them." : "",
     view.name.matters && !nameless && !view.name.kept ? "Your name is kept for the next time." : "",
     view.private ? `${mail.no}. Copy stays on ${where()}.` : mail.no ? `${mail.no}.` : mail.fits ? "Email opens a new message in your mail program, for you to send." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",
@@ -174,7 +174,8 @@ function drawShare() {
     const { share, id } = focus.dataset || {};
     const line = share === "line" ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`) : null;
     const same = line && !focus.matches("button") ? line : sameControl(shareSheet, focus);
-    (same || line || shareSheet).focus({ preventScroll: true });
+    // The button pressed is disabled while it works, and can't have the keys: the sheet has them.
+    ((same?.disabled ? null : same) || line || shareSheet).focus({ preventScroll: true });
   }
 }
 
@@ -245,6 +246,7 @@ async function giveShare(what, done) {
     if (sharing !== mine) return;
     mine.error = error.message;
     drawShare();
+    if (document.activeElement === shareSheet) shareSheet.querySelector(`[data-share="${what}"]`)?.focus();
   }
 }
 

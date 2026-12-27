@@ -208,7 +208,7 @@ function moreMenu(item) {
     ],
     item.text ? formats.map(([format, label]) => entry("save-as", `Save as ${label}`, ` data-format="${format}"`)) : [],
     [
-      item.status === "failed" ? "" : entry("private", about.private ? "Allow AI assistants" : "Make private", ` data-id="${item.id}" data-on="${about.private ? "1" : ""}" title="Private meetings are never handed to Claude, ChatGPT or other assistants"`),
+      item.status === "failed" ? "" : entry("private", about.private ? "Allow AI assistants" : "Make private", ` data-id="${item.id}" data-on="${about.private ? "1" : ""}" title="What is private is never handed to Claude, ChatGPT or other assistants"`),
       item.status === "cancelled" ? entry("restore", "Restore") + entry("delete-ask", "Delete permanently…", ' class="del"') : entry("discard", "Discard", ' class="del"') + entry("delete-ask", "Delete permanently…", ' class="del"'),
     ],
   ];
@@ -251,7 +251,7 @@ function meetingFacts(item) {
 function meetingSaid(item) {
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
   const send = S.send?.id === item.id ? sendPanel(item) : "";
-  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${crmShown(item)}${send}`;
+  return `${discarded}${fileNote(item)}${callParts(item)}${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${send}`;
 }
 
 /* ---------- Notes ---------- */
@@ -281,7 +281,7 @@ function notesTab(item) {
     return `<div class="mt-none"><p class="lead">${writing ? "Writing up the notes. They appear here when they are ready." : "Not written up yet."}</p>${canWrite && !writing ? writeUpRow(item.id, { privateOnly: kept }) : ""}</div>`;
   }
   const rewrite = S.notesModel && !(S.notesModel.cloud && kept) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
-  const stale = item.summary_stale ? `<p class="why stale">Written before the transcript was corrected.${rewrite}</p>` : "";
+  const stale = item.summary_stale ? `<p class="why stale">${OUT_OF_DATE}.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
   return `${stale}${lostLine(item)}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item), lineEditing(item)), " read")}
     <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}${about.corrected ? ", and corrected by you" : ""}.</p>${replaceNotesCard(item) || (canWrite ? writeUpRow(item.id, { privateOnly: kept }) : "")}`;
@@ -489,11 +489,14 @@ function paintHits() {
     : `<kbd aria-hidden="true">/</kbd>`);
 }
 
+let beforeFind = null; // what had the keyboard, and has it again after
+
 function openFind() {
   const item = shownItem();
   if (!item || S.editing) return;
   if (!twoColumns(item) && meetingTab(item) !== "words") showTab("words");
   const field = nodes.page.querySelector('[data-input="mt-find"]');
+  if (document.activeElement !== field) beforeFind = document.activeElement;
   field?.focus();
   field?.select?.();
 }
@@ -502,7 +505,7 @@ function closeFind() {
   const field = nodes.page.querySelector('[data-input="mt-find"]');
   if (field) {
     field.value = "";
-    field.blur();
+    if (document.activeElement === field) giveBack(beforeFind);
   }
   lookInMeeting("");
 }

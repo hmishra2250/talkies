@@ -74,6 +74,27 @@ class TestTheList:
         offers.listed()
         assert offers.looks == 2
 
+    def test_a_look_that_ends_while_the_list_is_asked_for_is_not_done_again(
+        self, tmp_path: Path
+    ) -> None:
+        class Slow(Offers):
+            finish = threading.Event()
+
+            def read(self):
+                self.finish.wait(20)
+                return super().read()
+
+            def _start(self, *asked, **how) -> None:
+                if self._looking:  # it ends just as the page asks
+                    self.finish.set()
+                    until(lambda: not self._looking)
+                super()._start(*asked, **how)
+
+        offers = Slow(tmp_path)
+        assert offers.status()["looking"]
+        assert not offers.status()["looking"]
+        assert offers.looks == 1
+
     def test_the_guess_corrected_is_one_of_the_misspellings(self, tmp_path: Path) -> None:
         offers = Offers(tmp_path)
         offers.listed()

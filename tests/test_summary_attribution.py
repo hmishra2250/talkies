@@ -56,7 +56,10 @@ def test_speaker_changes_during_generation_do_not_relabel_the_write_up_as_curren
     assert "Priya: Yes" in _note(instance, meeting)
 
 
-def test_old_write_up_cannot_supply_decisions_or_action_owners_to_home():
+def test_what_an_old_write_up_says_is_shown_as_out_of_date():
+    """One name corrected took a meeting's to-dos off Home and To-dos without a word, and Home
+    said that it had no notes. They stay, and say that they are from before."""
+
     now = datetime.now().astimezone()
     row = {
         "id": 1,
@@ -71,17 +74,19 @@ def test_old_write_up_cannot_supply_decisions_or_action_owners_to_home():
             }
         ),
     }
-    assert meeting_recall.todos([row], since=now - timedelta(days=1)) == []
+    (item,) = meeting_recall.todos([row], since=now - timedelta(days=1))
+    assert item["say"] == "Ship Friday" and item["stale"]
     recall = meeting_recall.recall([row], now=now)
-    assert recall["actions"] == recall["decisions"] == []
-    assert recall["meetings"] == 1 and recall["written"] == 0
-    assert not meeting_recall.ended([row], now=now)[0]["written"]
+    assert [one["stale"] for one in recall["actions"] + recall["decisions"]] == [True, True]
+    assert recall["meetings"] == recall["written"] == 1
+    (ended,) = meeting_recall.ended([row], now=now)
+    assert ended["written"] and ended["stale"]
     metadata = json.loads(row["metadata_json"])
     metadata["calendar"] = {"uid": "weekly"}
     row["metadata_json"] = json.dumps(metadata)
     found = brief.build({"uid": "weekly"}, [row])
-    assert found["actions"] == found["decisions"] == []
-    assert not found["meetings"][0]["written"]
+    assert found["actions"] and found["decisions"]
+    assert found["meetings"][0]["written"] and found["meetings"][0]["stale"]
 
 
 def test_late_speaker_separation_invalidates_old_action_owners(tmp_path, monkeypatch):
@@ -174,3 +179,143 @@ def test_notes_changes_refresh_the_summary_warning_without_losing_personal_secti
     if basis == "stale":
         assert json.loads(instance.store.get(meeting)["metadata_json"])["summary_basis"] == old
     assert personal in note and follow_up in note
+
+
+@pytest.mark.parametrize("basis", ["text-only", "new"])
+def test_home_tells_a_current_write_up_from_an_old_one(tmp_path, monkeypatch, basis):
+    """Home's rows come without what was said, by which a write-up is told to be current: every
+    one looked old."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    written = "## Decisions\n- Launch in March\n\n## Action items\n- [ ] You: send the contract"
+    instance.store.update_metadata(meeting, {"summary": written})
+    row = instance.store.get(meeting)
+    made_from = (
+        notefile.summary_fingerprint(row) if basis == "new" else notefile.fingerprint(row["text"])
+    )
+    instance.store.update_metadata(meeting, {"summary_basis": made_from})
+
+    def shown():
+        todos = instance.handle({"command": "home_todos"})["items"]
+        home = instance.handle({"command": "home_recall"})
+        return [
+            (one.get("say") or one["text"], "stale" in one) for one in todos + home["decisions"]
+        ]
+
+    assert shown() == [("Send the contract", False), ("Launch in March", False)]
+    instance._name_voice("them", "Priya", meeting)
+    assert notefile.summary_is_stale(instance.store.get(meeting))
+    assert shown() == [("Send the contract", True), ("Launch in March", True)]
+    (listed,) = instance.store.written_since(None)
+    assert listed["summary_stale"] and not {"text", "whole"} & set(listed)
+
+
+@pytest.mark.parametrize("how", ["typed", "added by an assistant"])
+def test_a_note_leaves_the_summary_as_the_user_changed_it(tmp_path, monkeypatch, how):
+    """Only the line that says it is out of date goes in, and out again."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    path = Path(instance.store.get(meeting)["note_path"])
+    mine = path.read_text().replace("- Transfer approved", "- Transfer approved\n- Priya signs it")
+    path.write_text(mine)
+    if how == "typed":
+        write = {"command": "write_my_notes", "id": meeting, "text": "Call the bank", "was": ""}
+        assert instance.handle(write)["ok"]
+    else:
+        instance.add_meeting_note(meeting, "Call the bank")
+    note = path.read_text()
+    assert f"{notefile.STALE_LINE}\n\n- Transfer approved\n- Priya signs it\n" in note
+    assert "## My notes\n\nCall the bank" in note
+    write = {"command": "write_my_notes", "id": meeting, "text": "", "was": "Call the bank"}
+    assert instance.handle(write)["ok"]
+    assert path.read_text() == mine
+    path.write_text(mine.replace("## Summary", "## What we said"))
+    instance.add_meeting_note(meeting, "Call them")
+    assert "## Summary" not in path.read_text()  # taken out in the editor, it stays out
+
+
+@pytest.mark.parametrize("basis", ["untracked", "text-only", "new"])
+@pytest.mark.parametrize("change", ["notes", "correction", "write-up"])
+def test_undo_leaves_a_write_up_out_of_date_when_a_speaker_was_named_since(
+    tmp_path, monkeypatch, change, basis
+):
+    """By an assistant or in the terminal, or the voices were told apart meanwhile: naming one in
+    the window is a step of Undo's own."""
+
+    instance = service(tmp_path, monkeypatch)
+    context = _DashboardContext.from_target(instance)
+    meeting = _voiced_meeting(instance)
+    instance.store.update_metadata(meeting, {"summary": "- Them: approve the transfer"})
+    row = instance.store.get(meeting)
+    if basis != "untracked":
+        made = notefile.fingerprint(row["text"])
+        made = notefile.summary_fingerprint(row) if basis == "new" else made
+        instance.store.update_metadata(meeting, {"summary_basis": made})
+    if change == "notes":
+        write = {"command": "write_my_notes", "id": meeting, "text": "Call the bank", "was": ""}
+        key = instance.handle(write)["undo"]
+    elif change == "correction":
+        key = context.update_text(meeting, "Shall we approve this? Yes, approve it.")["undo"]
+    else:
+        _local_writer(monkeypatch)
+        instance.write_up_meeting(transcript_id=meeting)
+        _wait_for_write_up(instance)
+        key = instance.rewritten.pop(meeting)
+    instance._name_voice("them", "Priya", meeting)
+    back = context.take_back(key)
+    assert back["metadata"]["summary"] == "- Them: approve the transfer"
+    assert back["summary_stale"] and notefile.STALE_LINE in _note(instance, meeting)
+    instance._name_voice("them-1", "", meeting)
+    assert not context.get(meeting)["summary_stale"]  # as it was when the notes were written
+
+
+@pytest.mark.parametrize("basis", [None, "text-only"])
+def test_notes_can_be_taken_back_after_a_new_write_up(tmp_path, monkeypatch, basis):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    kept = basis and notefile.fingerprint(instance.store.get(meeting)["text"])
+    instance.store.update_metadata(meeting, {"summary": "- Old", "summary_basis": kept})
+    write = {"command": "write_my_notes", "id": meeting, "text": "Call the bank", "was": ""}
+    key = instance.handle(write)["undo"]
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    back = _DashboardContext.from_target(instance).take_back(key)
+    assert not back["metadata"].get("notes") and back["metadata"]["summary"] != "- Old"
+    assert back["summary_stale"]  # it was made with them
+
+
+def test_one_sentence_says_everywhere_why_a_write_up_is_out_of_date(tmp_path, monkeypatch):
+    """A line added to the notes was called a corrected transcript."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    page = {"command": "collection", "action": "preview", "ids": [meeting], "title": "Acme"}
+    assert instance.handle(page)["ok"]
+    instance.add_meeting_note(meeting, "Call the bank")
+    why = "written before the transcript, a name or the notes changed"
+    assert why in _note(instance, meeting)
+    assert why in instance._summary_as_kept(instance.store.get(meeting))
+    assert why in instance.handle(page)["error"]
+    scripts = Path(notefile.__file__).parent / "web/js"
+    assert f'OUT_OF_DATE = "{notefile.STALE_SUMMARY}"' in (scripts / "format.js").read_text()
+    for name in ("history.js", "meeting.js", "share.js"):
+        assert "${OUT_OF_DATE}" in (scripts / name).read_text()
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_the_line_of_an_earlier_version_makes_way(stale):
+    body = "- Transfer approved\n\n## Transcript\n\nYes\n"
+    before = "> Summary written before the transcript was corrected. "
+    before += "Write it up again in Talkies to bring it up to date."
+    note = notefile.with_stale_line(f"# Meeting\n\n## Summary\n\n{before}\n\n{body}", stale)
+    line = f"{notefile.STALE_LINE}\n\n" if stale else ""
+    assert note == f"# Meeting\n\n## Summary\n\n{line}{body}"

@@ -351,17 +351,24 @@ const shown = (more) => { S.recall = { ended: [call(more)] }; return homeRows();
 const names = shown({});
 const notes = shown({ unnamed: 0 });
 const read = shown({ unnamed: 0, written: true });
+const old = shown({ unnamed: 0, written: true, stale: true });
+const item = { meeting_id: 7, text: "Send it", title: "Zoom call", created_at: call({}).ended_at };
+const lines = [saidIn(item), saidIn({ ...item, stale: true })];
 S.recall = { ended: [call({}), call({ meeting_id: 6, title: "Stand-up" })] };
 callOpened(7);
 const next = homeRows();
 callOpened(6);
-return { names, notes, read, next, none: homeRows() };
+return { names, notes, read, old, lines, next, none: homeRows() };
 """,
     )
     assert "Ended 12 min ago. 2 voices have no name yet." in result["names"]
     assert ">Name the voices</button>" in result["names"]
     assert ">Write notes</button>" in result["notes"] and ">Read them</button>" in result["read"]
-    for row in (result["names"], result["notes"], result["read"]):
+    # A name corrected since: its notes are there, and its to-dos stay and say they are older.
+    assert "from before your last change" in result["old"] and ">Open</button>" in result["old"]
+    assert "out of date" not in result["lines"][0]
+    assert result["lines"][1] == f"{result['lines'][0]}, notes out of date"
+    for row in (result["names"], result["notes"], result["read"], result["old"]):
         assert row.count('class="row"') == 1 and "btn pri" not in row
     assert "Stand-up" in result["next"] and "Zoom call" not in result["next"]
     assert result["none"] == ""

@@ -27,6 +27,7 @@ from . import (
     one_service,
     outbound,
     own_words,
+    published,
     recording_inbox,
     shared_words,
     support,
@@ -440,6 +441,9 @@ def doctor(report: Path | None = None) -> int:
     """What Talkies runs on, what it needs and what went wrong: on the screen, and in ``report``
     too, a file for whoever helps (support.py says what is never in it)."""
 
+    if report is not None and not report.parent.is_dir():  # said now, not after all the checks
+        print(f"talkies: There is no folder at {report.parent}", file=sys.stderr)
+        return 1
     said = io.StringIO()
     code = 1
     try:
@@ -464,7 +468,7 @@ def doctor(report: Path | None = None) -> int:
         print(f"talkies: {report} is there already; choose another name", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(f"talkies: {in_words(exc)}", file=sys.stderr)
+        print(f"talkies: {published.problem(exc)}", file=sys.stderr)
         return 1
     print(f"\nWritten to {report}. Read it before you send it to anybody.", file=sys.stderr)
     return code
@@ -549,7 +553,7 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
     resolved = resolve_model(config.transcription)
     chosen = config.transcription.model
     if "/" in resolved:  # a folder or a repository, whose name may be a client's
-        resolved = chosen = "one of your own"
+        resolved = chosen = support.OWN_MODEL
     print(f"Model: {resolved}" + (f" ({chosen})" if chosen != resolved else ""))
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
     if not IS_MACOS:
@@ -601,13 +605,16 @@ def _write_up_line(config: Any) -> str:
     try:
         local = find_model(config.behavior.notes_model_url, config.behavior.notes_model)
     except ValueError as exc:
-        return f"Meeting write-ups: {exc}"
+        chosen = config.behavior.notes_model
+        why = str(exc).replace(chosen, support.model_shown(chosen)) if chosen else exc
+        return f"Meeting write-ups: {why}"
     if local is None:
         return (
             "Meeting write-ups: with Claude or ChatGPT (no local model running; start Ollama "
             "or LM Studio to write them on this computer)"
         )
-    return f"Meeting write-ups: on this computer with {local.model} ({local.server})"
+    named = support.model_shown(local.model)
+    return f"Meeting write-ups: on this computer with {named} ({local.server})"
 
 
 def _transcribe_files(args: argparse.Namespace) -> int:
@@ -673,6 +680,16 @@ def _transcribe_files(args: argparse.Namespace) -> int:
 
     failed = 0
     for path in args.files:
+        chosen = path.with_suffix(f".{fmt}")
+        if to_files and not args.output and not args.replace and os.path.lexists(chosen):
+            # A name Talkies chose may be the person's own notes on the recording.
+            print(
+                f"talkies: {chosen} is there already, so {path.name} was left out. "
+                "To write over such files, add --replace",
+                file=sys.stderr,
+            )
+            failed += 1
+            continue
         started = time.perf_counter()
         try:
             with own_words.listening_for(vocabulary or ()):
@@ -689,12 +706,15 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                     output = render(segments, fmt)
                     seconds = segments[-1][1] if segments else 0.0
         except Exception as exc:  # a file ffmpeg can't read, a model that can't load
-            print(f"talkies: {path}: {exc}", file=sys.stderr)
+            # ffmpeg's errors name the file as the system's do, but aren't all an OSError.
+            named = getattr(exc, "filename", None)
+            why = published.problem(exc) if named else f"{path}: {exc}"
+            print(f"talkies: {why}", file=sys.stderr)
             failed += 1
             continue
         took = time.perf_counter() - started
         if to_files:
-            target = args.output or path.with_suffix(f".{fmt}")
+            target = args.output or chosen
             target.write_text(output, encoding="utf-8")
             print(f"{target} ({_clock(seconds)} of speech in {took:.1f} s)", file=sys.stderr)
         else:
@@ -886,7 +906,8 @@ def _download_nemotron() -> None:
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
 # service itself and the top-bar icon (a service too), the setup and downloads, an assistant's
-# MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
+# MCP pipe (stdout is its protocol), a coding agent's hook, checks, files turned into text (which
+# scripts/hears.py has a package do that nobody has set up), and the macOS app.
 NO_SETUP = {
     "agent-waiting",
     "reply",
@@ -898,6 +919,7 @@ NO_SETUP = {
     "doctor",
     "app",
     "build-app",
+    "transcribe",
     "tray",
     "update",
     "uninstall",
@@ -1023,13 +1045,23 @@ def _first_run(command: str | None) -> int | None:
         return 0 if command is None else None  # a bare `talkies` would start dictating
     # From the app grid (no terminal): the service and shortcuts now, then on to the window,
     # whose Home downloads the speech model with its progress. A terminal only when that fails,
-    # to show why.
-    if setup(models=False) == 0:
+    # to show why. What setup says is never part of what the command prints.
+    with contextlib.redirect_stdout(sys.stderr):
+        status = setup(models=False)
+    if status == 0:
         return 0 if command is None else None
+    # The window opens at the end of a setup that goes on. Any other command was left undone.
+    status = 0 if command in {None, "dashboard"} else 1
+    if status:
+        print(
+            f"talkies: Talkies isn’t set up yet, so `talkies {command}` wasn’t run. "
+            "Run it again after `talkies setup`.",
+            file=sys.stderr,
+        )
     talkies = talkies_command()
     terminal = _terminal([*talkies, "setup", "--open"])
     if terminal and _launch(terminal):
-        return 0
+        return status
     from .daemon import notify
 
     notify(
@@ -1045,7 +1077,7 @@ def _first_run(command: str | None) -> int | None:
             stderr=log,
             start_new_session=True,
         )
-    return 0
+    return status
 
 
 def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = True) -> int:
@@ -1295,7 +1327,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep the meeting being recorded (or a saved one) away from AI assistants",
     )
     private.add_argument("state", choices=["on", "off"], nargs="?", default="on")
-    private.add_argument("transcript_id", nargs="?", type=int, help="a saved meeting's id")
+    private.add_argument(
+        "transcript_id", nargs="?", type=int, help="a saved meeting's, note's or dictation's id"
+    )
     speakers = subparsers.add_parser(
         "speakers",
         help="list, name or tell apart again the speakers in a meeting (the latest by default)",
@@ -1503,6 +1537,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="file to write (one input); default: print one file, write FILE.<format> for several",
     )
+    transcribe.add_argument(
+        "--replace", action="store_true", help="with several files, write over a FILE.<format>"
+    )
     transcribe.add_argument("--model", help="a speech model other than the configured one")
     transcribe.add_argument(
         "--speakers", action="store_true", help="label speakers using downloaded local models"
@@ -1556,6 +1593,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="On its own, serves Talkies to an AI assistant over MCP (stdio): the "
         "assistant starts it. `install` connects an assistant on this computer.",
     )
+    mcp.add_argument(
+        "--folder",
+        action="append",
+        dest="served",
+        metavar="NAME",
+        help="give only what is in this folder, for one client's project (more than once for more)",
+    )
     mcp_do = mcp.add_subparsers(dest="mcp_command", metavar="install")
     connect = mcp_do.add_parser(
         "install",
@@ -1569,6 +1613,13 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         choices=list(MCP_CLIENTS),
         help="which assistant (without it, asks about each that is on this computer)",
+    )
+    connect.add_argument(
+        "--folder",
+        action="append",
+        dest="filed",  # not as above: this one would take the place of that, with nothing in it
+        metavar="NAME",
+        help="only for the project in the current directory, and only what is in this folder",
     )
     connect_how = connect.add_mutually_exclusive_group()
     connect_how.add_argument(
@@ -1746,7 +1797,7 @@ def main(argv: list[str] | None = None) -> int:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 0
     except (OSError, sqlite3.Error) as exc:
-        if args.command in SERVICES:
+        if args.command in SERVICES and not getattr(args, "mcp_command", None):
             raise
         print(f"talkies: {_said(exc)}", file=sys.stderr)
         return 1
@@ -1757,6 +1808,8 @@ def _said(exc: Exception) -> str:
 
     if isinstance(exc, OSError) and exc.strerror:
         return f"{exc.filename}: {exc.strerror}" if exc.filename else exc.strerror
+    if isinstance(exc, sqlite3.Error) and (said := in_words(exc)) != str(exc):
+        return said
     if isinstance(exc, sqlite3.Error):
         return f"couldn't read or write History: {exc}"
     lines = str(exc).strip().splitlines()
@@ -1934,7 +1987,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 options,
             )
         except (OSError, ValueError, RuntimeError) as exc:
-            print(f"talkies: benchmark failed: {exc}", file=sys.stderr)
+            why = published.problem(exc) if isinstance(exc, OSError) else exc
+            print(f"talkies: benchmark failed: {why}", file=sys.stderr)
             return 1
         if args.output:
             write_report(report, args.output)
@@ -1943,19 +1997,27 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             print(benchmark_to_json(report), end="")
         return 0 if all(item["status"] == "ok" for item in report["models"]) else 1
     if args.command == "mcp":
+        folders = args.served
         if args.mcp_command == "install":
             from . import mcp_install
 
+            folders = [*(folders or []), *(args.filed or [])]
             if args.client is None:
-                if args.print or args.remove or args.yes:
+                if args.print or args.remove or args.yes or folders:
                     build_parser().error(f"say which assistant: {', '.join(MCP_CLIENTS)}")
                 return mcp_install.offer()
+            if folders:
+                if args.remove:
+                    build_parser().error("--remove goes without --folder (see docs/mcp.md)")
+                return mcp_install.run_for_project(
+                    args.client, folders, printing=args.print, yes=args.yes
+                )
             return mcp_install.run(
                 args.client, printing=args.print, removing=args.remove, yes=args.yes
             )
         from .mcp import serve
 
-        return serve()
+        return serve(folders=folders)
     if args.command == "agent-waiting":
         from . import agent_waiting
 
@@ -2101,12 +2163,14 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         request = {"command": args.command}
     response = send_request(request)
     if args.command == "private" and response.get("ok"):
-        which = f"Meeting {args.transcript_id}" if args.transcript_id else "This recording"
+        which = f"Recording {args.transcript_id}" if args.transcript_id else "This recording"
         print(
             f"{which} is private: Talkies won't hand it to AI assistants."
             if response.get("private")
             else f"{which} can be shared with AI assistants again."
         )
+        if pages := response.get("pages"):
+            print(" ".join(part for part in (pages["said"], pages["do"]) if part))
         return 0
     if args.command == "write-up" and response.get("ok") and response.get("writing"):
         model = response["model"]
@@ -2245,6 +2309,7 @@ def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
             "next dictation" if entry["name"] == response.get("next") else "",
             *(f"{kind} apps" for kind in entry.get("kinds") or []),
             *(entry.get("apps") or []),
+            *(entry.get("sites") or []),
             entry.get("key") or "",
         ]
         said = ", ".join(mark for mark in marks if mark)
@@ -2388,7 +2453,8 @@ def _history(args: argparse.Namespace) -> int:
         title = meeting_title(item) if item["mode"] in ("meeting", "note") else ""
         if title and title not in UNTITLED:
             said = f"{title[:60]}: {said}"
-        where = "  (private)" if is_private(item) else ""
+        where = "  (discarded)" if item["status"] == "cancelled" else ""
+        where += "  (private)" if is_private(item) else ""
         where += f"  [{item['folder_name']}]" if item.get("folder_name") else ""
         _say(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {said[:100]}{where}")
     if not rows:

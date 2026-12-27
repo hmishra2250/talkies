@@ -356,6 +356,21 @@ def test_a_published_dictionary_stays_that_clients_when_it_is_renamed(tmp_path, 
     assert said["dictionary"] == "Atlas Ltd" and "paused" not in said
 
 
+def test_the_window_is_told_which_file_a_removed_dictionary_was_shared_in(tmp_path, monkeypatch):
+    from talkies.dashboard import _DashboardContext
+
+    t = service(tmp_path, monkeypatch)
+    window = _DashboardContext(t, None)
+    added = window.change_mode(
+        {"dictionary": "Atlas", "entries": {"plim": "Plimsy"}, "adding": True}
+    )
+    assert "unshared" not in added
+    client = tmp_path / "atlas.json"
+    t.shared_words.command({"action": "publish", "path": str(client), "dictionary": "Atlas"})
+    removed = window.change_mode({"dictionary": "Atlas", "entries": None})
+    assert removed["unshared"] == str(client) and removed["modes"]
+
+
 @pytest.mark.parametrize("restart", [False, True])
 def test_removing_a_dictionary_retires_its_publisher_before_its_name_is_reused(
     tmp_path, monkeypatch, restart
@@ -370,7 +385,13 @@ def test_removing_a_dictionary_retires_its_publisher_before_its_name_is_reused(
     )["ok"]
     state = t.shared_words._connection()
     generation = t.shared_words.generation
-    assert t.handle({"command": "remove_dictionary", "name": "Atlas", "was": original})["ok"]
+    # Which it says, for nobody else would: the others go on with what the file has.
+    gone = t.handle({"command": "remove_dictionary", "name": "Atlas", "was": original})
+    assert gone == {
+        "ok": True,
+        "unshared": str(client),
+        "message": f"{client} no longer gets its words",
+    }
     assert not t.shared_words.path.exists()
     # Undo is another creation of the list. Neither it nor a new client can reconnect the file.
     for entries in (original, {"plim see": "SECRET"}):
@@ -380,7 +401,7 @@ def test_removing_a_dictionary_retires_its_publisher_before_its_name_is_reused(
         t.shared_words.poll()
         assert t.shared_words.command({}) == {"ok": True, "connected": False}
         assert json.loads(client.read_text())["words"] == original
-        assert t.handle({"command": "remove_dictionary", "name": "Atlas"})["ok"]
+        assert t.handle({"command": "remove_dictionary", "name": "Atlas"}) == {"ok": True}
     if not restart:
         with pytest.raises(ValueError, match="disconnected"):
             t.shared_words._save(state, generation)
@@ -522,7 +543,8 @@ def test_an_interrupted_rename_cannot_leave_a_publisher_on_a_reusable_name(
             }
         )
         assert not response["ok"]
-    assert not t.shared_words.path.exists()
+    # Settings that weren't written changed nothing: still published, as Atlas.
+    assert t.shared_words.path.exists() is (failure == "settings")
     reused = "Atlas Ltd" if failure == "settings" else "Atlas"
     assert t.handle(
         {
@@ -534,7 +556,7 @@ def test_an_interrupted_rename_cannot_leave_a_publisher_on_a_reusable_name(
     )["ok"]
     t.shared_words = shared_words.SharedWords(t)
     t.shared_words.poll()
-    assert t.shared_words.command({}) == {"ok": True, "connected": False}
+    assert t.shared_words.command({})["connected"] is (failure == "settings")
     assert json.loads(client.read_text())["words"] == original
 
 

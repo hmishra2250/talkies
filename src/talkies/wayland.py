@@ -51,11 +51,15 @@ WAYLAND_TERMINALS = {
     "kgx",
     "kitty",
     "konsole",
+    "lxterminal",
+    "mate-terminal",
     "ptyxis",
     "ptyxis-agent",
+    "qterminal",
     "terminator",
     "tilix",
     "wezterm-gui",
+    "xfce4-terminal",
     "xterm",
 }
 

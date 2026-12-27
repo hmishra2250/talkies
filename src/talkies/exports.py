@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from .live import format_segments, speaker_label
+from .notefile import as_words, without_pictures
 from .store import meeting_title
 from .subtitles import Cue, cues, to_srt, to_text, to_vtt
 
@@ -60,17 +61,18 @@ def export(
         return to_text([Cue(s["start"], s["end"], s["text"]) for s in lines]) or f"{text}\n"
     title = title or meeting_title(row)
     when = datetime.fromisoformat(str(row["created_at"])).strftime("%d %B %Y, %H:%M").lstrip("0")
-    parts = [f"# {title}", when, *facts]
+    parts = [f"# {as_words(title)}", when, *facts]
     said_first = len(parts)
     if notes.strip():
-        parts += ["## Notes", _under(notes.strip())]
+        parts += ["## Notes", _under(without_pictures(notes.strip()))]
     mine = str(metadata.get("notes") or "").strip()
     if mine:
         parts += ["## My notes", _under(mine)]
     if len(parts) > said_first:
         parts.append("## Transcript")
     # Each turn is a paragraph: Markdown joins lines that only follow one another.
-    parts.append(re.sub(r"\n+", "\n\n", format_segments(lines, voices)) if lines else text)
+    said = re.sub(r"\n+", "\n\n", format_segments(lines, voices)) if lines else text
+    parts.append(as_words(said))
     return "\n\n".join(parts) + "\n"
 
 

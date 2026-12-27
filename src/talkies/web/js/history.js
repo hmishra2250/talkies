@@ -145,6 +145,22 @@ function fillPane(item, chatting = null) {
   if (canShape(item)) loadShaper();
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item && !longOne(item)) loadPeaks(item);
+  if (item?.mode === "note") loadPages(item);
+}
+
+// A note kept from everybody or thrown away: the published pages that show it all the same, which a
+// list doesn't say. A meeting has a page of its own, which asks.
+async function loadPages(item) {
+  if (item.pages !== undefined || !(item.metadata?.private || item.status === "cancelled")) return;
+  item.pages = null; // asked once
+  try {
+    const { item: now } = await getJson(`/api/transcripts/${item.id}`);
+    if (!now.pages) return;
+    item.pages = now.pages;
+    if (onList() && S.sel === item.id) updatePane();
+  } catch {
+    delete item.pages; // when it is next shown
+  }
 }
 
 const ROW_NAME = 140; // characters of a dictation that a screen reader says for its row
@@ -534,7 +550,7 @@ function detailCard(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && kept)
     ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
     : "";
-  const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
+  const stale = item.summary_stale ? `<p class="why stale">${OUT_OF_DATE}${rewrite}</p>` : "";
   const summary = long && item.metadata?.summary
     ? `<div class="sect">Notes</div>${stale}${proofSummary(item)}<p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
@@ -652,7 +668,8 @@ function rewriteNote(item, busy) {
   const t = item.metadata.transform;
   const app = esc(t.app || appName(item));
   const cloud = editor(S.settings || {});
-  const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
+  // A private one goes to no company (daemon.py refuses it), and to a model on this computer as ever.
+  const again = cloud && item.metadata.private ? "" : `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
   let what;
   let buttons = again;
   if (t.fallback && t.guard) return heldCard(item, busy, again);

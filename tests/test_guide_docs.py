@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import math
 import re
+import shlex
 import shutil
 import struct
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies import cli, config, speech_model
+from talkies import cli, config, mcp, speech_model
 from talkies.config import Config, load_config
 from talkies.store import TranscriptStore
 
@@ -176,10 +177,9 @@ def test_the_folders_to_copy_are_those_talkies_uses(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_copied_history_has_its_words_and_nothing_twice(tmp_path: Path) -> None:
-    """What the guide says of moving: as it was at the same path. At another, the recordings are
-    left behind, and the reason it gives for that is still so."""
+    """What the guide says of moving: as it was at the same path, and at another too."""
 
-    recordings = tmp_path / "old" / "recordings"
+    recordings = tmp_path / "old" / "talkies" / "recordings"
     recordings.mkdir(parents=True)
     sound = recordings / "20261221-093000-000001-meeting.wav"
     with wave.open(str(sound), "wb") as file:
@@ -198,10 +198,55 @@ def test_a_copied_history_has_its_words_and_nothing_twice(tmp_path: Path) -> Non
     assert back.recover_orphaned_audio(recordings) == []
     assert Path(str(back.get(1)["audio_path"])).is_file()
 
-    (tmp_path / "new" / "recordings").mkdir(parents=True)
-    shutil.copy(tmp_path / "backup" / "history.sqlite3", tmp_path / "new")
-    new = TranscriptStore(tmp_path / "new" / "history.sqlite3")
-    assert new.recover_orphaned_audio(tmp_path / "new" / "recordings") == []
+    shutil.copytree(tmp_path / "backup", tmp_path / "new")
+    shutil.rmtree(tmp_path / "old")
+    new, data = TranscriptStore(tmp_path / "new" / "history.sqlite3"), tmp_path / "new" / "talkies"
+    assert new.find_moved(data) == 1
+    assert new.recover_orphaned_audio(data / "recordings") == []
     assert [row["text"] for row in new.recent()] == ["We ship on Friday."]
-    shutil.copy(sound, tmp_path / "new" / "recordings")
-    assert len(new.recover_orphaned_audio(tmp_path / "new" / "recordings")) == 1
+    assert new.get(1)["audio_path"] == str(data / "recordings" / sound.name)
+
+
+def test_two_clients_are_kept_apart_as_the_chapter_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chapter = read("docs/guide.md").split("\n## Two clients\n")[1].split("\n## ")[0]
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    typed = [
+        cli.build_parser().parse_args(shlex.split(line)[1:])
+        for line in re.findall(r"^ *(talkies .+)$", chapter, re.M)
+    ]
+    for made in (one for one in typed if one.command == "folders"):
+        store.create_folder(made.name, made.rule)
+
+    def save(mode: str, text: str, title: str = "") -> int:
+        said = {"title": title} if title else {}
+        number = store.save(mode=mode, text=text, audio_path=None, note_path=None, metadata=said)
+        store.apply_folder_rules(number)
+        return number
+
+    ours = save("meeting", "The importer ships first.", "Atlas weekly")
+    theirs = save("meeting", "The offer goes out.", "Interview with Noor")
+    said = save("dictation", "Atlas needs the importer.", "")
+    # A meeting is filed by its title, a dictation only by hand.
+    assert {f["name"]: f["count"] for f in store.folders()} == {"Atlas": 1, "Hiring": 1}
+
+    (connect,) = (one for one in typed if one.command == "mcp")
+    server = mcp.Server(store=store, folders=connect.filed)
+
+    def has(number: int) -> bool:
+        return not server.call_tool({"name": "get_transcript", "arguments": {"id": number}})[
+            "isError"
+        ]
+
+    assert (has(ours), has(theirs), has(said)) == (True, False, False)
+    store.move_to_folder([said], 1)
+    assert has(said)
+    store.update_folder(1, name="Atlas Ltd")
+    assert not has(ours)
+    # The names of things in the window and of what ends the open connections.
+    assert "Client and project dictionaries" in (JS / "modes.js").read_text(encoding="utf-8")
+    assert "Ask your meetings in ${" in (JS / "ask.js").read_text(encoding="utf-8")
+    assert "talkies mcp install claude-code --remove" in _prose(chapter)
+    assert "guide.md#two-clients" in (JS / "help.js").read_text(encoding="utf-8")

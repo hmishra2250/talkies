@@ -40,6 +40,7 @@ SHELL_FILES = {
 }
 KEPT_SECONDS = 30.0
 _here: tuple[float, bool] | None = None  # when it was last looked up, and what was found
+MOVE_FIRST = "Move Talkies to Applications and open it from there first"
 TAKEN = "{} is another program’s, so it was left as it is"
 
 
@@ -77,6 +78,12 @@ def _is_talkies(path: Path) -> bool:
         return True
     start = _start_of(path)
     return any(said in start for said in (MARK, "talkies.cli", "-m talkies"))
+
+
+def _nothing_there(path: Path) -> bool:
+    """No command, or only the link of a Talkies that is gone."""
+
+    return not os.path.lexists(path) or (not path.exists() and _is_talkies(path))
 
 
 def _shell() -> str:
@@ -129,7 +136,7 @@ def status() -> dict[str, Any]:
         places.append(str(folder()))
     found = shutil.which(NAME, path=os.pathsep.join(filter(None, places)))
     path = Path(found) if found else mine
-    if not os.path.lexists(path):
+    if _nothing_there(path):
         return {"state": "off", "path": short(mine), "ours": False}
     if not _is_talkies(path):
         return {"state": "taken", "path": short(path), "ours": False}
@@ -174,11 +181,12 @@ def _script() -> str:
     )
 
 
-def _passing() -> bool:
-    """macOS runs an app opened where it was downloaded from a folder that is gone afterwards."""
+def passing() -> bool:
+    """Whether this app is somewhere it won't stay: opened in its disk image, or where it was
+    downloaded, which macOS runs from a folder that is gone afterwards."""
 
     app = running_bundle()
-    return app is not None and "AppTranslocation" in app.parts
+    return app is not None and ("AppTranslocation" in app.parts or app.is_relative_to("/Volumes"))
 
 
 def _write(path: Path) -> None:
@@ -202,12 +210,12 @@ def place() -> dict[str, Any]:
         return now
     if now["state"] == "taken":
         raise ValueError(TAKEN.format(now["path"]))
-    if os.path.lexists(path) and not _put_here(path):
+    if not _nothing_there(path) and not _put_here(path):
         if _is_talkies(path):
             return now
         raise ValueError(TAKEN.format(short(path)))
-    if _passing():
-        raise ValueError("Move Talkies to Applications and open it from there first")
+    if passing():
+        raise ValueError(MOVE_FIRST)
     _write(path)
     return _changed()
 
@@ -237,7 +245,7 @@ def refresh() -> None:
     """As Talkies starts: a script put there before leads to this Talkies, wherever it is now."""
 
     path = placed()
-    if path is None or _passing():
+    if path is None or passing():
         return
     with contextlib.suppress(OSError):
         if path.read_text(encoding="utf-8") != _script():

@@ -239,3 +239,31 @@ return { at, open: shareSheet.open, pdf: H.sent("/api/share").filter((one) => on
 """,
     )
     assert result == {"at": True, "open": True, "pdf": 0}
+
+
+def test_the_sheet_keeps_the_keys_while_it_works_and_after_a_refusal(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SHEET
+        + """
+let answer;
+H.routes["/api/share/copy"] = () => new Promise((done) => (answer = done));
+await openShare(shownItem());
+const copying = SHARE_DOES.copy();
+await H.settle();
+const at = [document.activeElement === shareSheet];
+answer({ ok: false, error: "The clipboard is busy" });
+await copying;
+at.push(document.activeElement.dataset.share, html().includes("The clipboard is busy"));
+// Whatever has the focus, a key is never the page's while a sheet lies over it.
+const key = (target) => {
+  const event = { key: "Backspace", target, stopPropagation() { this.stopped = true; } };
+  keyForSheet(event);
+  return Boolean(event.stopped);
+};
+const keys = [key(document.body), key(document.activeElement)];
+closeShare();
+return { at, keys, closed: key(document.body) };
+""",
+    )
+    assert result == {"at": [True, "copy", True], "keys": [True, False], "closed": False}

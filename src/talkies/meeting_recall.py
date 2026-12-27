@@ -185,6 +185,9 @@ def _source(row: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
         "meeting_id": int(row.get("id") or 0),
         "title": _title(row, metadata),
         "created_at": str(row.get("created_at") or ""),
+        # Its write-up is from before a name, a line or the notes were changed. What it says is
+        # still shown, and said to be so: a promise that is out of the list is a promise lost.
+        **({"stale": True} if notefile.summary_is_stale(row, metadata) else {}),
     }
 
 
@@ -212,8 +215,7 @@ def ended(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> lis
                 **_source(row, metadata),
                 "ended_at": end.isoformat(timespec="seconds"),
                 "unnamed": sum(isinstance(one, dict) and not one.get("name") for one in voices),
-                "written": bool(metadata.get("summary"))
-                and not notefile.summary_is_stale(row, metadata),
+                "written": bool(metadata.get("summary")),
             }
         )
     return found
@@ -241,9 +243,7 @@ def todos(
     seen: set[str] = set()
     for row, metadata in meetings:
         when = _when(row)
-        summary = (
-            "" if notefile.summary_is_stale(row, metadata) else str(metadata.get("summary") or "")
-        )
+        summary = str(metadata.get("summary") or "")
         if not summary or when is None or when < since or (until and when >= until):
             continue
         others = people(metadata)
@@ -292,9 +292,7 @@ def recall(
     written = 0
     seen: set[str] = set()
     for row, metadata in meetings:
-        summary = (
-            "" if notefile.summary_is_stale(row, metadata) else str(metadata.get("summary") or "")
-        )
+        summary = str(metadata.get("summary") or "")
         when = _when(row)
         if not summary or when is None or when < since:
             continue

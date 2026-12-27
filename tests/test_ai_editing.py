@@ -1349,3 +1349,36 @@ def test_command_mode_holds_back_an_answer_to_the_selection(tmp_path: Path, monk
     instance.transcriber.transcribe = lambda _path: ("Fix the grammar.", {})
     instance.handle({"command": "start", "mode": "command"})
     assert instance.handle({"command": "stop"})["ok"] is True
+
+
+def test_a_private_dictation_is_rewritten_again_only_on_this_computer(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    cli = FakeCLI("Please send the file.")
+    _use_cli(instance, monkeypatch, cli)
+    instance.config.transforms = {"Mail": "Make it formal"}
+    number = _dictate(instance, monkeypatch, "send me the file", app="Mail")["transcript_id"]
+    again = {"command": "transform_transcript", "transcript_id": number, "action": "retry"}
+    private = {"command": "set_private", "transcript_id": number, "private": True}
+    assert instance.handle(private)["ok"] and len(cli.sent) == 1
+    refused = instance.handle(again)
+    assert not refused["ok"] and "only a model on this computer" in refused["error"]
+    assert len(cli.sent) == 1
+
+    # Made private while the program was starting: it is asked again as the words would leave.
+    assert instance.handle({**private, "private": False})["ok"]
+    complete = cli.complete
+
+    def slow(*args, **options):
+        instance.handle(private)
+        return complete(*args, **options)
+
+    cli.complete = slow
+    refused = instance.handle(again)
+    assert not refused["ok"] and "only a model on this computer" in refused["error"]
+    assert len(cli.sent) == 1
+
+    instance.config.behavior.edit_provider = "local"
+    asked = _local(monkeypatch, "Kindly send the file.")
+    assert instance.handle(again)["text"] == "Kindly send the file." and len(asked) == 1

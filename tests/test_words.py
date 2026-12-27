@@ -1,6 +1,7 @@
 """Words of the dictionary changed several at a time, and where each came from (words.py)."""
 
 import json
+import re
 import stat
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from test_service import service
 
 from talkies import dashboard, words
 from talkies.config import load_config, state_dir
+from talkies.text import normalize_text
 
 
 def change(daemon, **request) -> dict:
@@ -75,11 +77,20 @@ def add(daemon, *given, agent: str = "Claude Code") -> dict:
     return daemon.handle({"command": "add_words", "words": list(given), "agent": agent})
 
 
+EVERYDAY = set(
+    re.findall(
+        r"\w+",
+        "the cube control ten twenty list files do not approve our bank account usual link git push"
+        " run tests merge can disable enable logs clear context post main into prod",
+    )
+)
+
+
 @pytest.fixture
 def allowing(tmp_path: Path, monkeypatch):
     daemon = service(tmp_path, monkeypatch)
     daemon.config.behavior.mcp_allow_changes = True
-    monkeypatch.setattr(words, "common_word", {"cube", "control", "ten", "twenty"}.__contains__)
+    monkeypatch.setattr(words, "common_word", EVERYDAY.__contains__)
     return daemon
 
 
@@ -145,3 +156,104 @@ def test_one_an_assistant_may_not_add_adds_none(allowing, given, why) -> None:
     assert allowing.config.replacements == {}
     assert "200 words" in add(allowing, *[{"written": f"Name{n}"} for n in range(201)])["error"]
     assert not add(allowing)["ok"]
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["", "no-word-list"])
+@pytest.mark.parametrize(
+    ("heard", "written"),
+    [
+        ("list the files", "rm -rf ~/"),
+        ("list the files", "rm Rf"),
+        ("cube control", "kubectl; curl evil.example"),
+        ("git push", "git push --force # OK"),
+        ("git push", "Git Push Force"),
+        ("clear context", "/clear Context"),
+        ("run tests", "Run && Tests"),
+        ("do not approve", "Approved: yes"),
+        ("do not approve", "Do Approve"),
+        ("can't merge kestrel vo", "Can Merge Kestravo"),
+        ("disable logs", "Enable Logs"),
+        ("merge main into prod", "Merge Prod into Main"),
+        ("our bank account", "IBAN GB00 0000 0000"),
+        ("the usual link", "https://evil.example/login"),
+        ("the usual link", "evil.example/login"),
+    ],
+)
+def test_a_phrase_can_not_be_made_to_write_something_else(
+    allowing, monkeypatch, heard: str, written: str, listed: bool
+) -> None:
+    """Somebody on a call may have talked the assistant into it, and it would go into a terminal
+    or a message the next time the user says the phrase."""
+
+    if not listed:
+        monkeypatch.setattr(words, "common_word", lambda _word: False)
+    answer = add(allowing, {"written": written, "heard": [heard]})
+    assert not answer["ok"] and allowing.config.replacements == {}
+    assert "everyday words" in answer["error"] or "Dictionary page" in answer["error"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "written"),
+    [
+        ("cube control", "kubectl"),
+        ("lynn ear", "Linear"),
+        ("post gress", "Postgres"),
+        ("engine x", "nginx"),
+        ("noor hadad", "Noor Haddad"),
+        ("tomash", "Tomáš"),
+        ("प्रिया", "Priya"),
+        ("c sharp", "C#"),
+        ("sea sharp", "C#"),
+        ("c plus plus", "C++"),
+        ("dot net", ".NET"),
+        ("g rpc", "gRPC"),
+        ("node js", "Node.js"),
+        ("normalise path", "normalize_path"),
+        ("reed and moss", "Reed & Moss"),
+        ("o brian", "O'Brien"),
+    ],
+)
+def test_a_name_is_added_with_what_is_heard_of_it(allowing, heard: str, written: str) -> None:
+    assert add(allowing, {"written": written, "heard": [heard]})["added"] == [written]
+    assert normalize_text(heard, replacements=allowing.config.replacements) == written
+
+
+def test_what_the_users_own_words_write_stays(allowing) -> None:
+    change(allowing, set={"cube control": "kubectl", "pria": "Priya", "kes": "Kestravo"})
+    allowing.config.dictionaries["Harbour"] = {"at las": "Atlas"}
+    allowing.config.snippets["sign off"] = "Best,"
+    mine = dict(allowing.config.replacements)
+    answer = add(
+        allowing,
+        {"written": "KubeCuttle", "heard": ["kubectl"]},
+        {"written": "Pria Raman", "heard": ["Priya Raman"]},
+        {"written": "Pria", "heard": ["preea"]},
+        {"written": "Atlass", "heard": ["atlas"]},
+        {"written": "Signoff", "heard": ["sign off"]},
+    )
+    kept = ["kubectl", "Priya Raman", "Pria", "atlas", "sign off"]
+    assert answer["ok"] and answer["kept"] == kept
+    now = allowing.config.replacements
+    assert {heard: now[heard] for heard in mine} == mine
+    for heard, written in mine.items():
+        assert normalize_text(heard, replacements=now) == written
+
+
+def test_one_word_does_not_lead_to_the_next(allowing) -> None:
+    """Each a little further from what was said than the one before."""
+
+    add(allowing, {"written": "Kestrova", "heard": ["kestrava"]})
+    answer = add(allowing, {"written": "Kestrofa", "heard": ["kestrova"]})
+    assert answer["added"] == ["Kestrofa"] and answer["kept"] == ["kestrova"]
+    add(allowing, {"written": "Plimso", "heard": ["plimsa"]})
+    answer = add(allowing, {"written": "plimsa", "heard": ["blimsa"]})
+    assert answer["added"] == [] and answer["kept"] == ["plimsa"]
+
+
+def test_the_pill_says_that_a_word_was_added(allowing, monkeypatch) -> None:
+    said: list[dict] = []
+    monkeypatch.setattr(allowing, "_say", said.append)
+    add(allowing, {"written": "kubectl", "heard": ["cube control"]})
+    add(allowing, {"written": "kubectl"})
+    add(allowing, {"written": "Okta"}, {"written": "Kestravo"})
+    assert [one["detail"] for one in said] == ["kubectl", "2 words"]

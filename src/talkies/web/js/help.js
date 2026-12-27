@@ -55,11 +55,12 @@ function helpChecks() {
         ? { ok: false, name: `${system} isn’t letting Talkies ${keysRefused ? "hear your key or write for you" : "use the microphone"} yet`, how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
         : { ok: true, name: `${system} lets Talkies listen, and write where your cursor is`, act: "" }]
       : []),
-    heard,
+    // Not told is not the same as nothing missing.
+    ...(S.setup ? [heard] : [{ ok: false, name: "Talkies couldn’t check your keys and what it is allowed to do", how: "It looks again by itself, every few seconds.", act: "" }]),
     S.settings?.switches?.paste === false
       ? { ok: false, name: "Writing into other apps is turned off", how: `Your words are kept and copied, for you to paste with ${mac() ? "⌘V" : "Ctrl+V"}.`, act: settingButton("paste", "Turn it on", true) }
       : { ok: true, name: "Your words are written where the cursor is", act: "" },
-    ...(refused.includes("microphone") ? [] : [{ ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") }]),
+    ...(!S.setup || refused.includes("microphone") ? [] : [{ ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") }]),
   ];
 }
 
@@ -116,6 +117,8 @@ const QUESTIONS = [
     () => `<p>Let go of ${talkKeys()} to finish. Press ${keysHtml("esc")} to throw it away: nothing is written. If that was a slip, the words are in History under Discarded.</p>`],
   ["wrong", "A word came out wrong", ["mistake", "wrong word", "misheard", "correct", "fix", "error", "spelling mistake"],
     () => `<p>Straight away: hold ${keysHtml(mac() ? "⇧" : "Shift")} and ${talkKeys()} and say the right word. Only that word is changed.</p><p>Later: open it in History and press Fix a word. Talkies then offers to remember a name it got wrong.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["slow", "Why is it slow?", ["too slow", "slow", "takes long", "speed", "faster", "lag", "delay", "wait", "stuck", "memory"],
+    () => `<p>The first dictation after a start${freedAfter()} can wait a few seconds, until the speech model is loaded. The next ones don’t.</p><p>A mode or an app whose text a model rewrites waits for that model too.</p><p>How dictations are transcribed, and when the model’s memory is freed, is under Speech model in ${esc(pageLabel("settings"))}, Advanced. <code>talkies doctor</code> in a terminal says which model you have and what is missing.</p><div class="acts">${settingButton("model_idle_timeout_seconds", "When its memory is freed")}${settingButton("dictation_text", "How dictations are transcribed")}${settingButton("model", "Speech model")}</div>`],
   ["names", "How do I teach it a name?", ["teach", "names", "learn a word", "how to spell", "pronounce", "add a name", "vocabulary"],
     () => `<p>Type the name into the Dictionary the way it is written. From then on it is spelled so whenever you say it, with its accents and capitals.</p><div class="acts">${pageButton("dictionary", "Open the Dictionary")}</div>`],
   ["find", "Where did my words go?", ["lost", "disappeared", "find my text", "where is my text", "gone", "paste again", "get it back"],
@@ -128,8 +131,8 @@ const QUESTIONS = [
     () => `<p>Choose how much Talkies tidies: from only the words, to leaving out “um” and what you took back. History always has what you really said.</p><div class="acts">${settingButton("cleanup_level", "How much to clean up")}</div>`],
   ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting"],
     () => `<p>Press Record a meeting when it begins. Nobody joins the call, and both sides are written down on ${where()}. Tell the others that you are recording.</p><div class="acts">${pageButton("meetings", "Open Meetings")}</div>`],
-  ["website", "Can it write differently for one client or website?", ["website", "site", "web page", "browser", "url", "domain", "per app", "for each client", "gmail"],
-    () => `<p>Yes, with a mode of its own. Make one under Modes and say there how it writes and which words it knows. Then give it a shortcut${mac() ? ", or name the apps and the websites it is for" : ", or name the apps it is for"}.</p><p>The words of each client go into a list of their own, under Client and project dictionaries.</p><div class="acts">${pageButton("modes", "Open Modes")}</div>`],
+  ["website", "Can it write differently for one client or website?", ["website", "site", "web page", "browser", "url", "domain", "per app", "for each client", "two clients", "nda", "confidential", "keep apart", "gmail"],
+    () => `<p>Yes, with a mode of its own. Make one under Modes and say there how it writes and which words it knows. Then give it a shortcut${mac() ? ", or name the apps and the websites it is for" : ", or name the apps it is for"}.</p><p>The words of each client go into a list of their own, under Client and project dictionaries.</p><p>To keep one client’s recordings from an assistant that works for another, ${guideLink("guide.md#two-clients", "read Two clients in the guide")}.</p><div class="acts">${pageButton("modes", "Open Modes")}</div>`],
   ["subtitles", "How do I get subtitles for a video?", ["subtitles", "srt", "vtt", "webvtt", "subtitle file", "closed captions", "caption file"],
     () => `<p>Drop the video on this window, or press Transcribe a file. When it is in History, open it, press More and choose Save as Subtitles, SRT. Meetings and voice notes have the same.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
   ["login", "Does it start by itself when I log in?", ["start at login", "open at login", "launch at startup", "start at startup", "autostart", "automatically start", "login item", "boot", "startup"],
@@ -137,6 +140,14 @@ const QUESTIONS = [
   ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],
     () => `<p>Press ${keysHtml(mac() ? "⌘" : "Ctrl", "+")} for bigger and ${keysHtml(mac() ? "⌘" : "Ctrl", "−")} for smaller, on any page.</p><div class="acts">${settingButton("text_size", "Text size")}</div>`],
 ];
+
+// The speech model is let go when it hasn't been used for a while, unless that is off.
+function freedAfter() {
+  const seconds = S.settings?.options?.model_idle_timeout_seconds;
+  if (seconds === 0) return "";
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return seconds ? ` or after ${fmt(minutes)} ${plural(minutes, "minute")} without one` : " or after a long pause";
+}
 
 function keepSentence() {
   const now = S.settings?.retention;
@@ -168,8 +179,10 @@ const guideLink = (page, label, look = "link") => `<a class="${look}" href="${GU
    the command to copy, and its page of the guide. */
 const MORE = [
   ["Meetings", [
-    ["more-clip", "Send a client only the two minutes that matter", ["clip", "cut", "excerpt", "extract", "highlight", "part of a recording", "send a part", "trim"],
+    ["more-clip", "Send a client only the two minutes that matter", ["clip", "cut", "excerpt", "extract", "highlight", "export a passage", "part of a recording", "send a part", "trim"],
       "Saves the sound, the text and the subtitles of one part of a meeting in a new folder. A meeting’s page does it too: press Share there, then Cut a clip.", "talkies clip 42 ~/Desktop/decision --start 90 --end 135", "meeting-clips.md"],
+    ["more-transcribe", "Get the text of a recording, with who said what", ["speakers in a file", "tell voices apart", "interview", "podcast", "diarization", "subtitles with names", "transcribe a video"],
+      "Tells the voices in an audio or video file apart, on this computer, as Speaker 1 and Speaker 2. The models for it come once, with talkies download-model voices.", "talkies transcribe interview.mp4 --speakers --output interview.srt", "file-speakers.md"],
     ["more-captions", "Read a call in two languages while people talk", ["captions", "translate", "translation", "live translation", "bilingual", "interpreter", "foreign language", "two languages", "live subtitles"],
       "Shows what is said and its translation side by side, from a writing model on this computer. Check names and numbers before you quote them.", "talkies captions --to French", "captions.md"],
     ["more-collection", "Give a client one page with every update", ["collection", "client updates", "publish", "web page", "status page", "client page", "portal", "report"],
@@ -241,7 +254,7 @@ const helpLink = (id, label) => `<button type="button" class="link" data-action=
 // What ⌘K finds of it: the page itself under what somebody types when nothing works, each question,
 // and each thing Talkies can also do.
 const helpCommands = () => [
-  { id: "help", group: ABOUT_APP, name: "Nothing appears when I talk", also: ["help", "not working", "doesn't work", "nothing happens", "no text", "no words", "broken", "problem", "it didn't write anything", "support", "troubleshoot", "trouble", "wrong", "not listening", "can't hear me"], icon: "ask", rare: true, detail: () => "Help looks for what is wrong", run: () => goHelp() },
+  { id: "help", group: ABOUT_APP, name: "Nothing appears when I talk", also: ["help", "why nothing appeared", "not working", "doesn't work", "nothing happens", "no text", "no words", "broken", "problem", "it didn't write anything", "support", "troubleshoot", "trouble", "wrong", "not listening", "can't hear me"], icon: "ask", rare: true, detail: () => "Help looks for what is wrong", run: () => goHelp() },
   ...QUESTIONS.map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "ask", rare: true, detail: () => "Help", run: () => goHelp(id) })),
   ...moreRows().map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "next", rare: true, detail: () => "Help", run: () => goHelp(id) })),
 ];

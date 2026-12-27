@@ -24,7 +24,7 @@ const inDays = (days) => `the last ${fmt(days)} ${plural(days, "day")}`;
 
 function saidIn(item) {
   const day = dayLabel(item.created_at).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
-  return item.meeting_id ? `${esc(item.title)}, ${esc(day)}${item.private ? ", private" : ""}` : `Added ${esc(/^[ty]o/.test(day) ? day : `on ${day}`)}`;
+  return item.meeting_id ? `${esc(item.title)}, ${esc(day)}${item.private ? ", private" : ""}${item.stale ? ", notes out of date" : ""}` : `Added ${esc(/^[ty]o/.test(day) ? day : `on ${day}`)}`;
 }
 
 // Its words and its meeting, with where it was said: a to-do's or a decision's line. ``beside``: what

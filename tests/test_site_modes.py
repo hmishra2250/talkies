@@ -4,6 +4,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from test_web_app import NODE, run_page
 
 from talkies import modes, sites
 from talkies.config import Config, load_config, save_modes
@@ -191,3 +192,91 @@ def test_unknown_browser_error_is_never_logged(monkeypatch, caplog):
     monkeypatch.setattr(sites, "_mac_host", broken)
     assert sites.front_host("123") == ""
     assert "secret-token" not in caplog.text
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_pasted_address_is_its_website_and_a_refusal_is_said_under_its_field(tmp_path):
+    result = run_page(
+        tmp_path,
+        """
+const work = { name: "Work", built_in: false, level: "settings", switches: {}, base: {}, own: {},
+  kinds: [], apps: [], sites: [], cues: [], dictionaries: [], personal_dictionary: true };
+let modes = [work];
+const view = () => JSON.parse(JSON.stringify({ ok: true, default: "Work", next: "", kinds: [],
+  languages: [], cue_lists: [], limits: { name: 40 }, dictionaries: {}, modes }));
+const sent = [];
+H.routes["/api/modes"] = ({ method, body }) => {
+  if (method === "GET") return view();
+  sent.push(...body.fields.sites);
+  if (body.fields.sites.some((site) => !/^[a-z.-]+$/.test(site)))
+    return { ok: false, error: "Use a hostname such as mail.google.com" };
+  modes = [{ ...work, ...body.fields }];
+  return view();
+};
+go("modes");
+await H.advance(0);
+openMode("Work");
+const field = () => nodes.page.querySelector('[data-key="sites"]');
+const said = () => [region("mode-said-sites").textContent, region("mode-state").textContent];
+const toast = () => nodes.toast.textContent;
+// As a person leaves it: the cursor still in the field, so the page isn't drawn again under it.
+const enter = async (value) => {
+  field().focus();
+  field().value = value;
+  onInput({ target: field() });
+  await onChange({ target: field() });
+  await H.advance(0);
+};
+await enter("*.github.com");
+const refused = { said: said(), kept: field().value };
+await enter("https://github.com/acme?tab=1, gitlab.com/acme");
+const taken = { said: said(), field: field().value, sites: modes[0].sites, toast: toast() };
+await enter("https://me:secret@evil.example/x");
+const secret = said();
+await enter("github.com, gitlab.com"); // as it is saved: nothing to say any more
+return { refused, taken, secret, back: said(), sent };
+""",
+    )
+    wrong = ["Use a hostname such as mail.google.com", ""]
+    assert result["refused"] == {"said": wrong, "kept": "*.github.com"}
+    assert result["taken"]["said"] == ["", ""]
+    assert result["taken"]["sites"] == ["github.com", "gitlab.com"]
+    assert result["taken"]["field"] == "github.com, gitlab.com"
+    assert "whole website" in result["taken"]["toast"]
+    assert result["secret"] == wrong and result["back"] == ["", ""]
+    assert result["sent"][-1] == "https://me:secret@evil.example/x"
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_name_emptied_or_taken_is_refused_under_its_field_and_a_good_one_is_kept(tmp_path):
+    result = run_page(
+        tmp_path,
+        """
+const work = { name: "Work", built_in: false, level: "settings", switches: {}, base: {}, own: {},
+  kinds: [], apps: [], sites: [], cues: [], dictionaries: [], personal_dictionary: true };
+let modes = [work, { ...work, name: "Mail" }];
+const view = () => JSON.parse(JSON.stringify({ ok: true, default: "Work", next: "", kinds: [],
+  languages: [], cue_lists: [], limits: { name: 40 }, dictionaries: {}, modes }));
+H.routes["/api/modes"] = ({ method, body }) => {
+  if (method === "GET") return view();
+  if (!body.name) return { ok: false, error: "The name must be 1–40 characters" };
+  if (body.name === "Mail") return { ok: false, error: "There is already a mode called Mail" };
+  modes = [{ ...work, name: body.name }, modes[1]];
+  return view();
+};
+go("modes");
+await H.advance(0);
+openMode("Work");
+const name = async (value) => {
+  await setModeText("name", value);
+  await H.advance(0);
+  return [region("mode-said-name").textContent || region("mode-said-name").innerHTML,
+    S.modeState, S.modeOpen, nodes.toast.textContent];
+};
+return [await name(""), await name("Mail"), await name("Client work")];
+""",
+    )
+    empty, taken, kept = result
+    assert empty[1:] == ["The name must be 1–40 characters", "Work", ""]
+    assert taken[1:3] == ["There is already a mode called Mail", "Work"]
+    assert kept[1:3] == ["", "Client work"]

@@ -10,6 +10,7 @@ import pytest
 
 from talkies import cli, mcp_install
 from talkies.mcp_install import CLIENTS, InstallError
+from talkies.store import TranscriptStore
 
 COMMAND = ["/opt/bin/talkies", "mcp"]
 ENTRY = {"command": "/opt/bin/talkies", "args": ["mcp"]}
@@ -17,11 +18,13 @@ ENTRY = {"command": "/opt/bin/talkies", "args": ["mcp"]}
 
 @pytest.fixture(autouse=True)
 def nowhere_real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Every assistant's files, in a folder of the test's; and no `claude` command to ask."""
+    """Every assistant's files, in a folder of the test's; and no `claude` command to ask, nor a
+    `talkies` one: an entry with that name would lead to this very Talkies, and be left alone."""
 
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(mcp_install, "_claude_cli", lambda: None)
@@ -119,18 +122,41 @@ def test_json_gains_one_entry_and_nothing_else_moves(
     assert str(backup) in said
 
 
-@pytest.mark.parametrize("before", [before for before, _after in JSON_FILES if before.strip("{}")])
-def test_json_installed_then_removed_holds_what_it_did(nowhere_real: Path, before: str) -> None:
-    path = write(nowhere_real / ".cursor" / "mcp.json", before)
+@pytest.mark.parametrize(
+    "before",
+    [
+        *(before for before, _after in JSON_FILES if before),
+        "{}\n",
+        '{"a": 1}',
+        '{\r\n\t"a": [1, 2],\r\n\t"b": {}\r\n}\r\n\r\n',
+    ],
+)
+def test_json_installed_then_removed_is_what_it_was(nowhere_real: Path, before: str) -> None:
+    path = nowhere_real / ".cursor" / "mcp.json"
+    path.parent.mkdir()
+    path.write_bytes(before.encode())
     install("cursor")
     remove("cursor")
-    left = json.loads(path.read_text())
-    expected = json.loads(before)
-    if "mcpServers" not in expected:
-        assert left.pop("mcpServers") == {}
-    assert left == expected
-    if "mcpServers" in expected:
-        assert path.read_text() == before
+    assert path.read_bytes().decode() == before
+
+
+def test_an_earlier_list_of_servers_isnt_brought_back(nowhere_real: Path) -> None:
+    """The last of two is the one that is read: without it the other would be."""
+
+    twice = '{"mcpServers": {"old": {"command": "o"}}, "mcpServers": {"talkies": {"command": "t"}}}'
+    path = write(nowhere_real / ".cursor" / "mcp.json", twice)
+    remove("cursor")
+    assert json.loads(path.read_text()) == {"mcpServers": {}}
+
+
+def test_the_same_file_is_copied_once(nowhere_real: Path) -> None:
+    path = write(nowhere_real / ".cursor" / "mcp.json", '{"a": 1}')
+    for _press in range(3):
+        install("cursor")
+        connected = path.read_text()
+        said = remove("cursor")
+    assert {copy.read_text() for copy in backups(path)} == {'{"a": 1}', connected}
+    assert len(backups(path)) == 2 and str(backups(path)[-1]) in said
 
 
 def test_installing_twice_changes_nothing_the_second_time(nowhere_real: Path) -> None:
@@ -222,6 +248,75 @@ def test_a_file_it_cant_read_or_change_safely_is_left_alone(
     assert "/opt/bin/talkies" in error  # and what to add by hand
     assert path.read_text() == text
     assert [item.name for item in path.parent.iterdir()] == [path.name]
+
+
+@pytest.fixture
+def closed(nowhere_real: Path):
+    """``closed(mode)``: Codex's own folder, as `sudo codex` can leave it for its user."""
+
+    path = write(nowhere_real / ".codex/config.toml", 'model = "x"\n')
+    (nowhere_real / ".cursor").mkdir()
+
+    def close(mode: int) -> Path:
+        path.parent.chmod(mode)
+        try:
+            os.listdir(path.parent)
+            path.with_name("new").touch()
+        except PermissionError:
+            return path
+        pytest.skip("root may look and write anywhere")
+
+    yield close
+    path.parent.chmod(0o700)
+
+
+def test_a_folder_that_cant_be_entered_hides_nothing_but_itself(closed, capsys) -> None:
+    from talkies import window_home
+
+    closed(0)
+    answer = window_home.run(None, {"command": "connections"})
+    states = {one["id"]: one for one in answer["assistants"]}
+    assert answer["ok"] and answer["terminal"]
+    assert states["cursor"]["state"] == "off" and states["claude-code"]["state"] == "absent"
+    assert states["codex"]["state"] == "unreadable"
+    assert "Permission denied" in states["codex"]["why"]
+    assert "/opt/bin/talkies" in states["codex"]["change"]  # and the lines to add
+    assert cli.main(["mcp", "install"]) == 0
+    assert "talkies mcp install cursor" in capsys.readouterr().out
+    assert cli.main(["mcp", "install", "codex", "--yes"]) == 1
+    assert "Permission denied" in capsys.readouterr().err
+
+
+def test_a_folder_that_cant_be_written_to_is_said_with_the_lines_to_add(closed, capsys) -> None:
+    from talkies import window_home
+
+    path = closed(0o500)
+    assert cli.main(["mcp", "install", "codex", "--yes"]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith(f"talkies: Couldn't change {path} (Permission denied), so it was left")
+    assert "/opt/bin/talkies" in error and "Traceback" not in error
+    refused = window_home.run(None, {"command": "connect_assistant", "id": "codex", "on": True})
+    assert refused["error"] == (
+        "Couldn't change ~/.codex/config.toml (Permission denied), so it was left as it is."
+    )
+    path.parent.chmod(0o700)
+    install("codex")
+    path.parent.chmod(0o500)
+    assert cli.main(["mcp", "install", "codex", "--remove", "--yes"]) == 1
+    assert "Take the talkies server out yourself" in capsys.readouterr().err
+    assert path.read_text().startswith('model = "x"\n')
+
+
+def test_connecting_says_what_went_wrong_and_serving_keeps_it_whole(monkeypatch, capsys) -> None:
+    def broken(*_args, **_options):
+        raise OSError(5, "Input/output error", "/there")
+
+    monkeypatch.setattr(mcp_install, "offer", broken)
+    assert cli.main(["mcp", "install"]) == 1
+    assert capsys.readouterr().err == "talkies: /there: Input/output error\n"
+    monkeypatch.setattr("talkies.mcp.serve", broken)
+    with pytest.raises(OSError):  # an assistant keeps it in a log
+        cli.main(["mcp"])
 
 
 def test_an_assistant_that_isnt_here_gets_no_files(
@@ -419,6 +514,33 @@ def test_claude_codes_refusal_is_passed_on(
     assert "managed by your organisation" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("only", [[], ["--folder", "Atlas"]])
+def test_where_claude_code_cant_write_the_lines_to_add_are_given(
+    claude: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    only: list[str],
+) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE", "EACCES: permission denied")
+    assert cli.main(["mcp", "install", "claude-code", *only, "--yes"]) == 1
+    error = capsys.readouterr().err
+    assert "EACCES: permission denied. Add this" in error
+    assert '"command": "/opt/bin/talkies"' in error and ("Atlas" in error) == bool(only)
+
+
+def test_a_project_is_not_connected_to_an_app_that_will_be_gone(
+    claude: Path, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mcp_install, "passing", lambda: True)
+    for more in ([], ["--print"]):
+        command = ["mcp", "install", "claude-code", "--folder", "Atlas", *more]
+        assert cli.main(command) == 1
+        shown = capsys.readouterr()
+        assert mcp_install.MOVE_FIRST in shown.err and not shown.out
+    assert not claude.exists()
+
+
 def test_claude_code_without_its_command_has_its_file_changed(nowhere_real: Path) -> None:
     path = write(nowhere_real / ".claude.json", '{\n  "numStartups": 4\n}')
     install("claude-code")
@@ -438,6 +560,7 @@ def test_the_plugin_already_connects_claude_code(nowhere_real: Path, claude: Pat
 
 def test_the_command_is_a_full_path(nowhere_real: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(nowhere_real))
     tools = nowhere_real / "tools"
     tools.mkdir()
     real = tools / "talkies"
@@ -465,9 +588,9 @@ def test_the_command_is_a_full_path(nowhere_real: Path, monkeypatch: pytest.Monk
 
 def test_mcp_alone_still_serves(monkeypatch: pytest.MonkeyPatch) -> None:
     served = []
-    monkeypatch.setattr("talkies.mcp.serve", lambda: served.append(True) or 0)
+    monkeypatch.setattr("talkies.mcp.serve", lambda folders: served.append(folders) or 0)
     assert cli.main(["mcp"]) == 0
-    assert served == [True]
+    assert served == [None]  # no wall
 
 
 # What to add by hand is right for the file as it is ---------------------------------------------
@@ -608,6 +731,62 @@ def test_the_same_talkies_by_another_name_is_no_older_place(
     assert standing()["cursor"] == "older"
 
 
+def runs_from(monkeypatch: pytest.MonkeyPatch, app: Path) -> list[str]:
+    """Talkies from the disk image, in ``app``; how it is started there."""
+
+    python = write(app / "Contents/Resources/python/bin/python3", "#!/bin/sh\n")
+    python.chmod(0o755)
+    command = [str(python), "-IB", "-m", "talkies"]
+    monkeypatch.setattr("talkies.shell_command.running_bundle", lambda: app)
+    monkeypatch.setattr("talkies.shell_command.talkies_command", lambda: command)
+    monkeypatch.setattr("talkies.install.talkies_command", lambda: command)
+    return command
+
+
+def test_an_app_that_is_moved_later_stays_connected(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from talkies import shell_command
+
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(nowhere_real))
+    monkeypatch.setenv("PATH", "/nowhere")
+    monkeypatch.setattr(shell_command, "USUAL", ())
+    monkeypatch.setattr(mcp_install, "_claude_cli", lambda: None)
+    path = nowhere_real / ".cursor/mcp.json"
+    path.parent.mkdir()
+    direct = runs_from(monkeypatch, nowhere_real / "Desktop/Talkies.app")
+    mcp_install.connect("cursor")
+    assert json.loads(path.read_text())["mcpServers"]["talkies"]["command"] == direct[0]
+    shell_command.place()
+    assert standing()["cursor"] == "on"  # the app itself is no older place than its script
+    mcp_install.disconnect("cursor")
+    mcp_install.connect("cursor")
+    script = str(nowhere_real / ".local/bin/talkies")
+    entry = {"command": script, "args": ["mcp"]}
+    assert json.loads(path.read_text())["mcpServers"]["talkies"] == entry
+    runs_from(monkeypatch, nowhere_real / "Applications/Talkies.app")
+    shell_command.refresh()
+    assert standing()["cursor"] == "on"
+
+
+@pytest.mark.parametrize("place", ["AppTranslocation/1F/d", "/Volumes/Talkies"])
+def test_nothing_is_connected_to_a_place_that_will_be_gone(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch, capsys, place: str
+) -> None:
+    app = nowhere_real / place / "Talkies.app"
+    monkeypatch.setattr("talkies.shell_command.running_bundle", lambda: app)
+    (nowhere_real / ".cursor").mkdir()
+    with pytest.raises(InstallError, match="Move Talkies to Applications"):
+        mcp_install.connect("cursor")
+    assert cli.main(["mcp", "install", "cursor", "--yes"]) == 1
+    assert capsys.readouterr().err == (
+        "talkies: Move Talkies to Applications and open it from there first\n"
+    )
+    assert list((nowhere_real / ".cursor").iterdir()) == []
+    assert cli.main(["mcp", "install", "cursor", "--remove"]) == 0
+
+
 def test_the_window_connects_one_and_says_what_was_written(nowhere_real: Path) -> None:
     from talkies import window_home
 
@@ -628,3 +807,118 @@ def test_the_window_connects_one_and_says_what_was_written(nowhere_real: Path) -
     refused = ask("connect_assistant", id="codex", on=True)
     assert refused["ok"] is False and "left as it is" in refused["error"]
     assert not refused["error"].endswith(":")  # the row shows the lines
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A client's project, the current directory, and a history with that client's folder."""
+
+    here = tmp_path / "atlas-app"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    store = TranscriptStore(tmp_path / "state" / "talkies" / "history.sqlite3")
+    store.create_folder("Atlas")
+    store.create_folder("Hiring")
+    return here
+
+
+ATLAS = {"command": "/opt/bin/talkies", "args": ["mcp", "--folder", "Atlas"]}
+
+
+def test_claude_code_is_connected_for_one_project_and_one_folder(
+    nowhere_real: Path, claude: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = ["mcp", "install", "claude-code", "--folder", "Atlas"]
+    assert cli.main(command) == 1  # shown, and nobody has agreed
+    shown = capsys.readouterr()
+    assert "--scope project talkies -- /opt/bin/talkies mcp --folder Atlas" in shown.out
+    assert str(project / ".mcp.json") in shown.out and "--yes" in shown.err
+    assert not claude.exists()
+    assert cli.main([*command, "--folder", "hiring", "--yes"]) == 0
+    assert claude.read_text() == (
+        "mcp add --scope project talkies -- /opt/bin/talkies mcp --folder Atlas --folder hiring\n"
+    )
+    said = capsys.readouterr().out
+    assert "“Atlas” and “hiring”" in said and "keep it out of a repository" in said
+    assert "every folder" not in said  # nothing else connects it
+
+    # As Claude Code writes it. Then there is nothing to do, and another isn't written over.
+    ours = {"mcpServers": {"talkies": {"type": "stdio", **ATLAS, "env": {}}}}
+    write(project / ".mcp.json", json.dumps(ours))
+    assert cli.main([*command, "--yes"]) == 0
+    assert "already connected" in capsys.readouterr().out
+    assert cli.main(["mcp", "install", "claude-code", "--folder", "Hiring", "--yes"]) == 1
+    refused = capsys.readouterr().err
+    assert "mcp --folder Atlas" in refused and '"Hiring"' in refused
+    assert claude.read_text().count("\n") == 1
+
+
+def test_a_folder_before_install_counts_too(claude: Path, project: Path) -> None:
+    assert cli.main(["mcp", "--folder", "Atlas", "install", "claude-code", "--yes"]) == 0
+    assert claude.read_text().endswith("-- /opt/bin/talkies mcp --folder Atlas\n")
+
+
+def test_a_folder_that_isnt_there_connects_nothing(
+    claude: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("Atlsa", "", "1"):
+        assert cli.main(["mcp", "install", "claude-code", "--folder", name, "--yes"]) == 1
+        said = capsys.readouterr()
+        assert f"no folder called “{name}”" in said.err and "Hiring" not in said.err
+    assert not claude.exists()
+
+
+@pytest.mark.parametrize(
+    ("also", "says"),
+    [
+        ({"mcpServers": {"talkies": ENTRY}}, "talkies mcp install claude-code --remove"),
+        ({"projects": {"HERE": {"mcpServers": {"talkies": ENTRY}}}}, "remove --scope local"),
+        ({"mcpServers": {"talkies": ATLAS}}, ""),
+    ],
+)
+def test_it_says_when_everything_is_read_all_the_same(
+    nowhere_real: Path,
+    claude: Path,
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    also: dict[str, object],
+    says: str,
+) -> None:
+    text = json.dumps(also).replace("HERE", str(Path.cwd()))
+    write(nowhere_real / ".claude.json", text)
+    assert cli.main(["mcp", "install", "claude-code", "--folder", "Atlas", "--yes"]) == 0
+    said = capsys.readouterr().out
+    assert says in said if says else "every folder" not in said
+
+
+@pytest.mark.parametrize(
+    ("key", "where"),
+    [
+        ("codex", ".codex/config.toml"),
+        ("cursor", ".cursor/mcp.json"),
+        ("claude-desktop", "no settings for one project"),
+    ],
+)
+def test_the_others_are_given_the_lines(
+    project: Path, capsys: pytest.CaptureFixture[str], key: str, where: str
+) -> None:
+    assert cli.main(["mcp", "install", key, "--folder", "Atlas", "--yes"]) == 0
+    said = capsys.readouterr()
+    assert where in said.err and list(project.iterdir()) == []
+    parse = tomllib.loads if key == "codex" else json.loads
+    ((_servers, given),) = parse(said.out).items()
+    assert given == {"talkies": ATLAS}
+
+
+def test_connecting_again_doesnt_open_a_limited_one(nowhere_real: Path) -> None:
+    path = write(
+        nowhere_real / ".cursor" / "mcp.json", json.dumps({"mcpServers": {"talkies": ATLAS}})
+    )
+    assert "for some folders only" in install("cursor")
+    assert mcp_install.state(CLIENTS["cursor"], COMMAND)["state"] == "on"
+    # From a Talkies that is somewhere else now: this one, and still those folders only.
+    old = {**ATLAS, "command": "/old/talkies"}
+    path.write_text(json.dumps({"mcpServers": {"talkies": old}}))
+    install("cursor")
+    assert json.loads(path.read_text())["mcpServers"]["talkies"] == ATLAS

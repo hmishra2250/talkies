@@ -178,6 +178,7 @@ const callJustEnded = () => (S.recall?.ended || []).find((one) => !keptChoice(CA
 function callNeeds(call) {
   if (S.writing.includes(call.meeting_id) || hereWaits(call.meeting_id)) return ["Its notes are being written", "Open", "open"];
   if (call.unnamed && !keptChoice("unnamed", []).includes(call.meeting_id)) return [call.unnamed > 1 ? `${call.unnamed} voices have no name yet` : "One voice has no name yet", call.unnamed > 1 ? "Name the voices" : "Name the voice", "names"];
+  if (call.stale) return ["Its notes are from before your last change", "Open", "open"];
   return call.written ? ["Its notes are written", "Read them", "open"] : ["No notes yet", "Write notes", "notes"];
 }
 

@@ -320,9 +320,11 @@ const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" n
 // Asked on the Meetings page, which says who answers. Only a model on this computer is asked
 // straight away: with a cloud one, that page says what would be sent, and waits for its button.
 // What you promised is answered from your to-dos, with no model at all (ask_todos.py).
-async function askFromHome() {
+// ``folder``: only that one's meetings; from Home, all of them, whichever was chosen before.
+async function askFromHome(folder = 0) {
   if (!S.askMtg.question.trim()) return;
-  S.askMtg = { ...S.askMtg, phase: "", result: null, error: "" };
+  if (folder !== S.mtgIn.id) chooseMeetingsIn(folder);
+  askAnew();
   go("meetings");
   await loadNotesModel();
   if ((S.notesModel && !S.notesModel.cloud) || (await askTodos())) await askMeetings();

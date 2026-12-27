@@ -24,7 +24,7 @@ function rewriteGroup(settings) {
   const rows = saved.map((t) =>
     t.app.toLowerCase() === x.editing.toLowerCase()
       ? ""
-      : `<div class="fr" data-row="rewrite-${esc(t.app)}"><span><b>${esc(t.app)}</b><span class="s">${esc(t.instruction)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="xform-edit" data-app="${esc(t.app)}">Edit</button><button type="button" class="icon-btn" data-action="xform-remove" data-app="${esc(t.app)}" aria-label="Stop rewriting for ${esc(t.app)}" title="Remove">${svg("x")}</button></span></div>`,
+      : `<div class="fr" data-row="rewrite-${esc(t.app)}"><span><b>${esc(t.app)}</b><span class="s">${esc(t.instruction)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="xform-edit" data-app="${esc(t.app)}" aria-label="Edit the rewriting for ${esc(t.app)}">Edit</button><button type="button" class="icon-btn" data-action="xform-remove" data-app="${esc(t.app)}" aria-label="Stop rewriting for ${esc(t.app)}" title="Remove">${svg("x")}</button></span></div>`,
   );
   if (apps.length) {
     const options = apps.map((app) => `<option value="${esc(app)}"${app === chosen ? " selected" : ""}>${esc(app)}</option>`).join("");
@@ -224,7 +224,7 @@ function editGroup(settings) {
     .join("");
   const rows = [
     settingRow("edit_provider", "Edit text with", "The model behind every rewrite on this page, and Polished cleanup", `<select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select>`, {
-      more: "It does four things. Command Mode: select text in any app and say what to do with it. Transforms: the same, for an instruction you saved. Rewrite by app: what you dictate into an app is reworded first. Polished: a cleanup level. Ollama and LM Studio are free apps that run a model on your own computer.",
+      more: "It does four things. Command Mode: select text in any app, press its key and say what to do with it; you choose the key under Keys. Transforms: the same, for an instruction you saved. Rewrite by app: what you dictate into an app is reworded first. Polished: a cleanup level. Ollama and LM Studio are free apps that run a model on your own computer.",
     }),
   ];
   const pending = S.editPending && choices.find((choice) => choice.id === S.editPending);
@@ -284,7 +284,7 @@ function transformsGroup(settings) {
     .filter((x) => x.name.toLowerCase() !== editing)
     .map(
       (x) =>
-        `<div class="fr" data-row="transform-${esc(x.name)}"><span><b>${esc(x.name)}</b><span class="s">${esc(x.instruction)}</span></span><span class="acts" style="margin:0">${x.key ? `<span class="keys">${caps(x.key)}</span>` : ""}<button type="button" class="btn" data-action="tx-edit" data-name="${esc(x.name)}">Edit</button><button type="button" class="icon-btn" data-action="tx-remove" data-name="${esc(x.name)}" aria-label="Remove ${esc(x.name)}" title="Remove">${svg("x")}</button></span></div>`,
+        `<div class="fr" data-row="transform-${esc(x.name)}"><span><b>${esc(x.name)}</b><span class="s">${esc(x.instruction)}</span></span><span class="acts" style="margin:0">${x.key ? `<span class="keys">${caps(x.key)}</span>` : ""}<button type="button" class="btn" data-action="tx-edit" data-name="${esc(x.name)}" aria-label="Edit ${esc(x.name)}">Edit</button><button type="button" class="icon-btn" data-action="tx-remove" data-name="${esc(x.name)}" aria-label="Remove ${esc(x.name)}" title="Remove">${svg("x")}</button></span></div>`,
     );
   rows.push(`<form class="addform xform txform" data-row="transform_new" data-form="tx">
       <label>Name<input class="field" name="name" data-input="tx-name" maxlength="40" required placeholder="Translate to Spanish" value="${esc(t.name)}" autocomplete="off"></label>
@@ -331,6 +331,49 @@ async function capturedKeys() {
   } catch (error) {
     return { binding: "", error: `Can’t detect keys: ${error.message}` };
   }
+}
+
+/* A shortcut that is a setting with a row of its own: Read aloud's, Command Mode's. */
+function ownKeyButtons(name, key) {
+  const button = (words, more = "") => `<button type="button" class="btn" data-own-key="${name}"${more}>${words}</button>`;
+  return key ? `<span class="keys">${caps(key)}</span>${button("Change…")}${button("Turn off", " data-off")}` : button("Choose a key…");
+}
+
+// Its row has other buttons after it, and the keyboard is on the first of them: not on nothing, as
+// a button is disabled while it listens, nor on the next row's, where the one pressed was the last.
+async function ownKeyPressed(button) {
+  const { ownKey: name, off } = button.dataset;
+  const pressed = document.activeElement === button;
+  if (off === undefined) await chooseOwnKey(button);
+  else await setValue(name, "");
+  if (off === undefined ? document.activeElement === document.body : pressed) nodes.page.querySelector(`[data-own-key="${name}"]`)?.focus({ preventScroll: true });
+}
+
+async function chooseOwnKey(button) {
+  const name = button.dataset.ownKey;
+  button.disabled = true;
+  button.textContent = "Press the keys…";
+  const { binding, error } = await capturedKeys();
+  if (binding) await setValue(name, binding);
+  else {
+    showToast(error, "error");
+    updatePage();
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-own-key]");
+  if (button) ownKeyPressed(button);
+});
+
+function commandKeyRow(options) {
+  const key = options.command_key;
+  if (key === undefined) return []; // an older service has no key for it
+  const [title, detail, , more] = OPTIONS.command_key;
+  // Free on a Mac and in GNOME; in a terminal on Linux, which gets the keys too, it does no harm.
+  const off = key ? "" : `. Off until you choose one; ${mac() ? "⌃⌘E" : "Ctrl+Super+E"} is free`;
+  const here = mac() ? " Esc cancels while it listens." : " On Wayland, Talkies hears keys only once you are in the input group; until then, give the command talkies command a shortcut in GNOME’s keyboard settings.";
+  return [settingRow("command_key", title, detail + off, `<span class="acts">${ownKeyButtons("command_key", key)}</span>`, { more: more + here })];
 }
 
 async function captureTransformKey(button) {

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies import mcp
+from talkies import mcp, wall
 from talkies import store as store_module
 from talkies.store import TranscriptStore
 
@@ -291,7 +291,7 @@ def test_no_word_is_written_outside_the_historys_folder(
     for item in range(60):
         _save(store, item, count=9000)
     if not kept:
-        for module in (store_module, mcp):
+        for module in (store_module, wall):
             monkeypatch.setattr(module, "keep_in_memory", lambda _connection: None)
     others, seen, connect = _nameless(), [], sqlite3.connect  # pytest has some of its own
 

@@ -2,6 +2,9 @@
 
 /* ---------- formatting ---------- */
 
+// Said of a write-up whose meeting has changed since, as in its Markdown note (notefile.py).
+const OUT_OF_DATE = "Summary written before the transcript, a name or the notes changed";
+
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }

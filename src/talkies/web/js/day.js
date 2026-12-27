@@ -92,7 +92,7 @@ function dayItems(day) {
 
 function dayItem(item, day) {
   if (item.kind === "meeting") {
-    const facts = [item.minutes ? `${fmt(item.minutes)} min` : "", item.people.join(", ")].filter(Boolean).join(", ");
+    const facts = [item.minutes ? `${fmt(item.minutes)} min` : "", item.people.join(", "), item.stale && item.decisions.length ? "notes out of date" : ""].filter(Boolean).join(", ");
     const decided = item.decisions.length ? `<ul class="day-dec">${item.decisions.map((text) => `<li>${esc(text)}</li>`).join("")}</ul>` : "";
     return `<div class="day-what"><button type="button" class="day-open" data-action="open-item" data-id="${item.id}"><b>${esc(item.title)}</b>${facts ? `<span class="day-first">${esc(facts)}</span>` : ""}</button>${decided}</div>`;
   }
@@ -113,7 +113,7 @@ function dayItem(item, day) {
 function dayLine(line, day) {
   const added = day.added.has(line.id);
   const label = added ? "Leave out of the update" : "Add to the update";
-  return `<div class="day-line"><button type="button" class="day-open" data-action="open-item" data-id="${line.id}">${line.title ? `<b>${esc(line.title)}</b>` : ""}<span class="say">${esc(line.text)}</span></button><button type="button" class="icon-btn day-add" data-action="day-add" data-id="${line.id}" data-focus="day-add-${line.id}" aria-pressed="${added}" aria-label="${label}" title="${label}">${svg(added ? "check" : "plus")}</button></div>`;
+  return `<div class="day-line"><button type="button" class="day-open" data-action="open-item" data-id="${line.id}">${line.title ? `<b>${esc(line.title)}</b>` : ""}<span class="say">${esc(line.text)}</span></button><button type="button" class="icon-btn day-add" data-action="day-add" data-id="${line.id}" data-focus="day-add-${line.id}" aria-pressed="${added}" aria-label="${label}: ${esc(compact(line.title || line.text).slice(0, 80))}" title="${label}">${svg(added ? "check" : "plus")}</button></div>`;
 }
 
 const dayKey = (line) => `${line.id} ${line.text}`;
@@ -130,12 +130,15 @@ function dayParts(day) {
   ];
 }
 
+// The meeting a line is from, as Home and To-dos say it (saidIn).
+const dayFrom = (line) => `${line.from}${line.from && line.stale ? ", notes out of date" : ""}`;
+
 // As it is pasted: plain lines, a dash each, so that it reads in Slack, Markdown and an email.
 function dayText(day) {
   return dayParts(day)
     .map(([title, lines]) => [title, lines.filter((line) => !day.out.has(dayKey(line)))])
     .filter(([, lines]) => lines.length)
-    .map(([title, lines]) => `${title}\n${lines.map((line) => `- ${line.text.replace(/[.…]+$/, "")}${line.from ? ` (${line.from})` : ""}`).join("\n")}`)
+    .map(([title, lines]) => `${title}\n${lines.map((line) => `- ${line.text.replace(/[.…]+$/, "")}${line.from ? ` (${dayFrom(line)})` : ""}`).join("\n")}`)
     .join("\n\n");
 }
 
@@ -144,7 +147,7 @@ function dayUpdate(day) {
     const rows = lines.map((line, i) => {
       const on = !day.out.has(dayKey(line));
       const key = esc(dayKey(line));
-      const from = line.from && line.from !== lines[i - 1]?.from ? `<li class="day-from">${esc(line.from)}</li>` : "";
+      const from = line.from && line.from !== lines[i - 1]?.from ? `<li class="day-from">${esc(dayFrom(line))}</li>` : "";
       return `${from}<li><label class="${on ? "" : "off"}"><input type="checkbox" class="check" data-input="day-line" data-key="${key}" data-id="${line.said ? line.id : ""}" data-focus="day-line-${key}"${on ? " checked" : ""}><span>${esc(line.text)}${dueInLine(line)}</span></label></li>`;
     });
     return rows.length ? `<h4>${esc(title)}</h4><ul>${rows.join("")}</ul>` : "";

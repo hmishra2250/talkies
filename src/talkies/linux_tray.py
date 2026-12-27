@@ -58,7 +58,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import client, menu_rows
+from . import client, command_key, menu_rows
 from .macos_app import (
     CHECK_FOR_UPDATES,
     POLL_SECONDS,
@@ -131,6 +131,7 @@ REQUESTS = {
     "pasteLast:": {"command": "paste_last"},
     "copyLast:": {"command": "copy_last"},
     "pasteContext:": {"command": "paste_context"},
+    "commandMode:": command_key.START,
 }
 # What a recording begins and ends with: the item carries its request, settled when it was drawn.
 DRAWN = {"primary:", "togglePause:", "cancelRecording:", "toggleNote:", "toggleMeeting:"}

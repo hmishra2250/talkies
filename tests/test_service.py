@@ -218,6 +218,36 @@ def test_a_meetings_notes_alone_are_copied(tmp_path: Path, monkeypatch) -> None:
     assert instance.injector.value == notes  # nothing else was copied
 
 
+def test_a_private_dictation_is_copied_on_this_mac_alone(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from talkies import daemon
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    local: list[str] = []
+    monkeypatch.setattr(
+        daemon.macos_pasteboard, "copy_this_mac_only", lambda text: local.append(text) or True
+    )
+    # In front is something that takes no text, so an earlier dictation is copied instead.
+    shown = SimpleNamespace(field="page", writable=False, terminal=False, target="Reader")
+    instance.injector.capture_target = lambda: "Reader"
+    instance.injector.capture_place = lambda _target: shown
+    said = {"mode": "dictation", "audio_path": None, "note_path": None}
+    for private in (False, True):
+        number = instance.store.save(**said, text="the words", metadata={"private": private})
+        for ways in (
+            lambda number=number: instance.paste_said(number, or_copy=True),
+            lambda: instance.paste_last(paste=False),
+        ):
+            instance.injector.value = ""
+            local.clear()
+            assert ways()["delivery"] == "clipboard"
+            assert (instance.injector.value, local) == (
+                ("", ["the words"]) if private else ("the words", [])
+            )
+
+
 def test_the_users_own_notes_of_a_meeting_can_be_copied(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     saved = {"text": "words", "audio_path": None, "note_path": None, "mode": "meeting"}
@@ -3867,6 +3897,35 @@ def test_transcribe_again_keeps_which_input_stopped(tmp_path: Path, monkeypatch)
     assert retried["ok"] is True
     metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
     assert metadata["inputs_ended"] == ended
+
+
+def test_a_history_moved_here_keeps_its_recordings_and_what_is_too_old_goes(
+    tmp_path, monkeypatch
+) -> None:
+    """Found before anything old is deleted, or that recording's sound would stay here, and turn
+    up again as one that was never transcribed."""
+
+    first = service(tmp_path / "ana", monkeypatch)
+    folder, made = tmp_path / "ana/data/talkies/recordings", {}
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, days in (("old", 60), ("new", 1)):
+        path = folder / f"{name}-dictation.wav"
+        _write_wav(path, 2)
+        made[name] = first.store.save(
+            mode="dictation",
+            text=f"The {name} one.",
+            audio_path=path,
+            note_path=None,
+            metadata={},
+            created_at=datetime.now().astimezone() - timedelta(days=days),
+        )
+    (tmp_path / "ana").rename(tmp_path / "ana.lima")
+    moved = service(tmp_path / "ana.lima", monkeypatch)
+    here = tmp_path / "ana.lima/data/talkies/recordings"
+    assert [path.name for path in here.glob("*.wav")] == ["new-dictation.wav"]
+    assert moved.store.get(made["new"])["audio_path"] == str(here / "new-dictation.wav")
+    assert moved.store.get(made["old"])["audio_path"] is None
+    assert [row["status"] for row in moved.store.recent()] == ["saved", "saved"]
 
 
 @pytest.mark.parametrize("mode", ["dictation", "meeting", "note"])

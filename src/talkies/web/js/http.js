@@ -47,19 +47,35 @@ function endToast() {
   else nodes.toast.hidden = true;
 }
 
-async function getJson(path) {
-  return readResponse(await fetch(path, { headers: keyHeaders({ Accept: "application/json" }) }));
+// Every request goes by here. Where nobody answers, that is said in the window's own words: the
+// browser's differ from one to the next. Such an error has no ``body``, as nothing was refused, and
+// what was asked can be asked again (undo.js, my-notes.js).
+// ``within``: how long to wait, in milliseconds, where no answer is an answer too.
+async function reach(path, options, within = 0) {
+  const late = within ? new AbortController() : null;
+  const timer = late && window.setTimeout(() => late.abort(), within);
+  try {
+    return await fetch(path, late ? { ...options, signal: late.signal } : options);
+  } catch {
+    throw new Error("Talkies isn’t answering");
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function getJson(path, { within = 0 } = {}) {
+  return readResponse(await reach(path, { headers: keyHeaders({ Accept: "application/json" }) }, within));
 }
 
 // A picture the service has, or null: an <img> can't send the page's key.
 async function getBlob(path) {
-  const response = await fetch(path, { headers: keyHeaders() });
+  const response = await reach(path, { headers: keyHeaders() });
   return response.ok && response.status !== 204 ? response.blob() : null;
 }
 
 async function sendJson(path, method, body) {
   return readResponse(
-    await fetch(path, {
+    await reach(path, {
       method,
       headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
       body: JSON.stringify(body),
@@ -70,7 +86,7 @@ async function sendJson(path, method, body) {
 // A file's own bytes, as the browser reads them: never the whole of it in memory.
 async function sendFile(path, file) {
   return readResponse(
-    await fetch(path, {
+    await reach(path, {
       method: "PUT",
       headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/octet-stream" }),
       body: file,

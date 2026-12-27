@@ -294,7 +294,7 @@ def test_edited_text_has_no_times(store: TranscriptStore) -> None:
     assert found["items"][0]["quote"].endswith("existing job, always.")
     assert "at" not in found["items"][0]
     assert found["write_up_stale"] is True
-    assert "before the transcript was corrected" in text_of(result)
+    assert "written before the transcript, a name or the notes changed" in text_of(result)
 
 
 # Which meetings -----------------------------------------------------------------------------------

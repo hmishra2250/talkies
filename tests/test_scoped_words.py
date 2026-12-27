@@ -493,6 +493,32 @@ return { taken, after, atlas, back, stale, fresh, unsaved: hasUnsavedWork(), sen
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_list_takes_the_arrow_the_dictionary_page_teaches(tmp_path):
+    """Written "=", "->" or "→", a mishearing is one, not a word spelled with its arrow."""
+
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+await press("dictionary-open");
+type("name", "Cedar");
+type("entries", ["atlas kit -> AtlasKit", "plim see → Plimsy", "at less = Atlas", "Vantolio",
+  "thin arrow = ->", "equals sign -> ="].join("\\n"));
+await press("dictionary-save");
+return { cedar: { ...dictionaries.Cedar }, shown: wordLines(dictionaries.Cedar) };
+""",
+    )
+    assert result["cedar"] == {
+        "atlas kit": "AtlasKit",
+        "plim see": "Plimsy",
+        "at less": "Atlas",
+        "Vantolio": "Vantolio",
+        "thin arrow": "->",
+        "equals sign": "=",
+    }
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
 def test_undo_puts_a_list_back_as_it_was_and_nothing_else(tmp_path):
     result = run_page(
         tmp_path,
@@ -548,3 +574,115 @@ return { did, renamed, used, draft, theirs, apps: modes[0].apps };
     assert result["theirs"]["lists"] == {"Atlas": {"theirs": "Theirs"}}
     assert result["theirs"]["said"] == "Atlas has changed since, so it was left as it is"
     assert result["apps"] == ["Slack"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_removing_a_shared_list_says_what_becomes_of_the_file_and_undo_does_too(tmp_path):
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+let shared = ["Atlas"];
+const plain = H.routes["/api/modes"];
+H.routes["/api/modes"] = (request) => {
+  const { dictionary: name, entries } = request.body || {};
+  const answer = plain(request);
+  if (name === undefined || entries !== null || !shared.includes(name)) return answer;
+  shared = [];
+  return { ...answer, unshared: "~/Shared/words.json" };
+};
+const said = [];
+const step = async (what) => {
+  await what();
+  await H.advance(0);
+  said.push(nodes.toast.textContent);
+};
+await press("dictionary-open");
+choose("Atlas");
+await step(() => press("dictionary-remove"));
+await step(() => takeBack("undo"));
+await step(() => takeBack("redo"));
+choose("");
+type("name", "Cobalt"); type("entries", "co belt = Cobalt");
+await step(() => press("dictionary-save"));
+shared = ["Cobalt"]; // published since, in the terminal
+await step(() => takeBack("undo"));
+await step(() => takeBack("redo"));
+return said;
+""",
+    )
+    gone = ". ~/Shared/words.json no longer gets its words"
+    back = ", but ~/Shared/words.json no longer gets its words: publish them again"
+    assert result == [
+        f"Removed Atlas, which Atlas work used{gone}",
+        f"Atlas is back{back}",
+        f"Removed Atlas, which Atlas work used{gone}",
+        "Added Cobalt",
+        f"Removed Cobalt{gone}",
+        f"Added Cobalt{back}",
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_list_saved_twice_is_sent_once_and_what_is_typed_meanwhile_stays(tmp_path):
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+await press("dictionary-open");
+const answer = H.routes["/api/modes"];
+let go_on;
+const held = new Promise((done) => { go_on = done; });
+H.routes["/api/modes"] = async (asked) => {
+  if (asked.method !== "GET") await held;
+  return answer(asked);
+};
+type("name", "Borealis"); type("entries", "Plimsy");
+const saving = [press("dictionary-save"), press("dictionary-save")];
+await H.settle();
+type("entries", "Plimsy\\nQuux");
+go_on();
+await Promise.all(saving);
+return { sent: sent.length, said: state(), saved: dictionaries.Borealis,
+  shown: [S.wordSet, box("entries").value], unsaved: hasUnsavedWork() };
+""",
+    )
+    assert result == {
+        "sent": 1,
+        "said": "",
+        "saved": {"Plimsy": "Plimsy"},
+        "shown": ["Borealis", "Plimsy\nQuux"],
+        "unsaved": True,
+    }
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_word_spelled_with_a_sign_stays_when_another_is_added(tmp_path):
+    """A line nobody touched is the word it was, whatever a new line like it would mean."""
+
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+const spelled = { "ptr->next": "ptr->next", "x=1": "x=1", "C→D": "C→D", "a->b": "A to B",
+  "thin arrow": "->", "a = b": "a = b", a: "b" };
+const as_kept = wordEntries(wordLines(spelled), spelled);
+dictionaries.Atlas = { ...spelled };
+await loadModes();
+await press("dictionary-open");
+choose("Atlas");
+type("entries", `${box("entries").value}\nMoss -> Moos`);
+await press("dictionary-save");
+return { as_kept, saved: dictionaries.Atlas, state: state() };
+""",
+    )
+    spelled = {
+        "ptr->next": "ptr->next",
+        "x=1": "x=1",
+        "C→D": "C→D",
+        "a->b": "A to B",
+        "thin arrow": "->",
+        "a = b": "a = b",
+        "a": "b",
+    }
+    assert result == {"as_kept": spelled, "saved": {**spelled, "Moss": "Moos"}, "state": ""}

@@ -38,6 +38,7 @@ from .cleanup import level_of
 from .config import config_dir, data_dir, option_values, state_dir, switch_values
 from .importers import base, dictionary_file
 from .live import speaker_label
+from .notefile import as_words, without_pictures
 from .platform import IS_MACOS
 from .store import is_private, meeting_title
 
@@ -443,7 +444,9 @@ class _Writer:
         chat = self._chat(metadata)
         if chat:
             text += "\n## Chat\n\n" + "\n\n".join(
-                f"**{'You asked' if line['by'] == 'you' else 'Answer'}:** {line['text']}"
+                f"**You asked:** {as_words(line['text'])}"
+                if line["by"] == "you"
+                else f"**Answer:** {without_pictures(line['text'])}"
                 for line in chat
             )
             text += "\n"

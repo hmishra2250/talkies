@@ -381,7 +381,7 @@ def test_search_transcripts(store: TranscriptStore) -> None:
 
 def test_cli_has_mcp_command(monkeypatch: pytest.MonkeyPatch) -> None:
     called = []
-    monkeypatch.setattr(mcp, "serve", lambda: called.append(True) or 0)
+    monkeypatch.setattr(mcp, "serve", lambda folders: called.append(True) or 0)
     assert cli.main(["mcp"]) == 0
     assert called == [True]
 

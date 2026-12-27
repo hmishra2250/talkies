@@ -3,6 +3,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from talkies.store import (
     TranscriptStore,
     is_private,
@@ -10,6 +12,7 @@ from talkies.store import (
     write_note,
     write_sidecar,
 )
+from talkies.wall import ReadOnlyStore
 
 
 def test_store_round_trip(tmp_path: Path) -> None:
@@ -236,6 +239,94 @@ def test_write_note_creates_markdown(tmp_path: Path, monkeypatch) -> None:
     path = write_note("note", "remember this", None, datetime.now().astimezone())
     assert path.parent == tmp_path / "talkies" / "notes"
     assert "remember this" in path.read_text(encoding="utf-8")
+
+
+def _moved(tmp_path: Path) -> tuple[TranscriptStore, Path, Path]:
+    """A history whose files were at /old/talkies and are in the folder returned last."""
+
+    old, data = tmp_path / "old" / "talkies", tmp_path / "home" / "talkies"
+    for folder in ("recordings", "meetings"):
+        (data / folder).mkdir(parents=True)
+    return TranscriptStore(tmp_path / "history.sqlite3"), old, data
+
+
+def test_a_history_moved_to_another_home_finds_its_files(tmp_path: Path) -> None:
+    store, old, data = _moved(tmp_path)
+    audio, note = Path("recordings/a.wav"), Path("meetings/a.md")
+    (data / audio).write_bytes(b"sound")
+    (data / note).write_text(f"# Standup\n\n- Audio: `{old / audio}`\n\nSee `{old / audio}`\n")
+    first = store.save(
+        mode="meeting", text="Hello.", audio_path=old / audio, note_path=old / note, metadata={}
+    )
+    gone = store.save(
+        mode="note", text="Gone.", audio_path=old / "recordings/b.wav", note_path=None, metadata={}
+    )
+    assert store.find_moved(data) == 1
+    row = store.get(first)
+    assert (row["audio_path"], row["note_path"]) == (str(data / audio), str(data / note))
+    assert store.get(gone)["audio_path"] == str(old / "recordings/b.wav")
+    # Its own line follows, so that it goes when the recording does; what the user wrote stays.
+    assert (data / note).read_text() == (
+        f"# Standup\n\n- Audio: `{data / audio}`\n\nSee `{old / audio}`\n"
+    )
+    assert store.find_moved(data) == 0
+
+
+def test_a_moved_meeting_whose_voices_were_being_told_apart_isnt_there_twice(tmp_path) -> None:
+    store, old, data = _moved(tmp_path)
+    name = "2026-12-20_10-00-00-000000-meeting.wav"
+    (data / "recordings").mkdir(parents=True, exist_ok=True)
+    (data / "recordings" / name).write_bytes(b"RIFF" + b"0" * 100)
+    about = {"title": "Standup", "voices_audio": str(old / "recordings" / name)}
+    kept = store.save(
+        mode="meeting", text="Hello.", audio_path=None, note_path=None, metadata=about
+    )
+    assert store.find_moved(data) == 1
+    metadata = json.loads(store.get(kept)["metadata_json"])
+    assert metadata == {**about, "voices_audio": str(data / "recordings" / name)}
+    assert store.recover_orphaned_audio(data / "recordings") == []
+    assert store.find_moved(data) == 0
+
+
+@pytest.mark.parametrize("seen_before", [True, False])
+def test_a_byte_that_isnt_text_is_shown_as_such_and_left_as_it_is(tmp_path, seen_before) -> None:
+    database = tmp_path / "history.sqlite3"
+    store = TranscriptStore(database)
+    for text in ("Tea at four.", "Bring the spare key.", "Call Ana."):
+        store.save(mode="dictation", text=text, audio_path=None, note_path=None, metadata={})
+    if seen_before:
+        TranscriptStore(database)
+    data = database.read_bytes()
+    data = data.replace(b"Bring the spare", b"Bring \xffhe spare")
+    database.write_bytes(data)
+
+    for opened in (ReadOnlyStore(database), TranscriptStore(database)):
+        texts = [row["text"] for row in opened.recent(limit=10)]
+        assert texts == ["Call Ana.", "Bring �he spare key.", "Tea at four."]
+        assert [row["id"] for row in opened.search(query="spare")] == [2]
+        assert opened.stats()["words_today"] == 9
+    assert b"Bring \xffhe spare" in database.read_bytes()
+
+
+def test_a_file_still_in_its_place_or_another_rows_is_left_alone(tmp_path: Path) -> None:
+    store, old, data = _moved(tmp_path)
+    for folder in (old, data):
+        (folder / "recordings").mkdir(parents=True, exist_ok=True)
+    for path in (old / "recordings/a.wav", data / "recordings/a.wav", data / "recordings/b.wav"):
+        path.write_bytes(b"sound")
+    paths = [
+        old / "recordings/a.wav",  # still there: this computer's own, elsewhere
+        data / "recordings/b.wav",
+        old / "recordings/b.wav",  # what is here is the one above
+        tmp_path / "elsewhere" / "b.wav",  # never was in Talkies' folder
+        old / "../talkies/../b.wav",
+    ]
+    ids = [
+        store.save(mode="note", text="x", audio_path=path, note_path=None, metadata={})
+        for path in paths
+    ]
+    assert store.find_moved(data) == 0
+    assert [store.get(one)["audio_path"] for one in ids] == [str(path) for path in paths]
 
 
 def test_recover_orphaned_audio_skips_known_and_empty_recordings(tmp_path: Path) -> None:

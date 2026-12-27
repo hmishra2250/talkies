@@ -9,10 +9,11 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from . import languages, modes, nano, sites, speech_model
+from . import command_key, languages, modes, nano, sites, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
+from .platform import tilde
 from .transforms import guess
 
 if TYPE_CHECKING:
@@ -197,27 +198,37 @@ class ServiceModes:
         tables = config.modes
         if entries is None or name != old:
             tables = _with_dictionary(tables, old, name if entries is not None else "")
-        with self._service.shared_words.dictionary_change(old, name if entries is not None else ""):
+        change = self._service.shared_words.dictionary_change
+        with change(old, name if entries is not None else "") as shared:
             save_dictionaries(
                 values,
                 was=config.dictionaries,
                 modes=tables if tables != config.modes else None,
                 modes_were=config.modes,
+                renamed=(old, name) if entries is not None and name != old else None,
             )
             config.dictionaries, config.modes = values, tables
-        return {"ok": True}
+        if not shared:
+            return {"ok": True}
+        # Nobody else would say so: those who follow the file go on with what is in it.
+        file = tilde(shared)
+        return {"ok": True, "unshared": file, "message": f"{file} no longer gets its words"}
 
     # ---- shortcuts ---------------------------------------------------------------------------
 
-    def keys(self, transforms: dict[str, str], *, but: str = "") -> dict[str, str]:
-        """What has each shortcut besides the mode ``but``: ``transforms`` and the modes."""
+    def keys(self, transforms: dict[str, str], *, but: str = "", own: str = "") -> dict[str, str]:
+        """What has each shortcut besides the mode ``but``, or the setting ``own`` that is one:
+        ``transforms``, the modes, Command Mode and Read aloud."""
 
         taken = dict(transforms)
         for mode in self.all().values():
             if mode.key and mode.name.casefold() != but:
                 taken[mode.name if mode.name not in taken else f"{mode.name} (mode)"] = mode.key
         config = self._service.config
-        reads = config.behavior.read_key
+        if own != "command_key" and (key := config.behavior.command_key):
+            name = command_key.NAME
+            taken[name if name not in taken else f"{name} (Talkies)"] = key
+        reads = "" if own == "read_key" else config.behavior.read_key
         # One that had this key before keeps it: Read aloud then has none.
         if reads and reads not in {*config.transform_keys.values(), *taken.values()}:
             taken["Read aloud"] = reads

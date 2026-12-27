@@ -86,6 +86,7 @@ const S = {
   serviceSig: "",
   live: null,
   meetings: null,
+  mtgError: "", // why they couldn't be loaded, if so
   olderMeetings: null, // where the next page of them starts, while there are more
   // Ask about your meetings: the question typed, and where asking it has got to ("" until asked,
   // "searching", "asking", "done", "error"), with the service's answer or refusal.
@@ -139,12 +140,14 @@ const S = {
   modeDraft: {},
   modeSwitches: false,
   modeState: "",
+  modeWrong: "", // the field it is about, when the service refused what is in it
   // Its lists of a client's words: the one chosen to change ("" for a new one), whether they show,
   // and by list what is typed and not saved: { name, text, was: its words when it was opened }.
   wordSet: "",
   wordsOpen: false,
   wordDrafts: new Map(),
   wordState: "",
+  wordSaving: false,
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
@@ -200,6 +203,21 @@ function leaveEditing() {
 const draftNote = (item) =>
   S.drafts.get(item.id)?.from === item.text ? '<p class="why">You began to correct this, and it isn’t saved. <button type="button" class="link" data-action="edit">Go on</button></p>' : "";
 
+/* What was pressed went with the page it was on: the keyboard goes to the new page itself, so that
+   its name is read out and Tab comes to its first control. It can be focused only for that time: a
+   click beside everything on it is no reason to. */
+let pageOpen = "";
+// To what had the keyboard before, if it is still there, and else to the page.
+function giveBack(before) {
+  if (before && before !== document.body && before.isConnected) before.focus({ preventScroll: true });
+  else focusPage();
+}
+
+function focusPage() {
+  nodes.page.setAttribute("tabindex", "-1");
+  nodes.page.focus({ preventScroll: true });
+}
+
 function route() {
   const [key, pane] = window.location.hash.slice(1).split("/"); // settings/keys: one of its panes
   if (key === "settings" && pane) openPane(pane);
@@ -227,11 +245,13 @@ function route() {
   // What plays goes on only where its player is.
   if (S.playing !== null && S.playing !== shownItem()?.id) stopAudio();
   renderNav();
-  document.title = S.page === "home" ? "Talkies" : `${pageLabel(litPage())}, Talkies`;
   nodes.scroller.scrollTop = 0;
   mountPage();
   returnToPlace();
   renderHeader();
+  const moved = pageOpen && pageOpen !== window.location.hash;
+  pageOpen = window.location.hash || "#home";
+  if (moved && !S.returning && document.activeElement === document.body) focusPage();
   renderBanner(); // a call being on is said on every page but the Meetings page
   if (S.page === "settings") landOnSetting();
   else S.set.land = "";
@@ -270,6 +290,8 @@ async function poll() {
     S.meetings = null;
     await load(S.page, { fresh: true });
   }
+  if (onList() && S.hist.error) await load(S.page);
+  if (S.page === "meetings" && (S.mtgError || S.mtgIn.error)) await (S.mtgError ? loadMeetings() : Promise.resolve()).then(() => loadMeetingsIn()).then(updatePage, () => {});
   if (S.page === "left") await pollTrips();
   if (S.page === "home") await pollHome();
   if (S.page === "help") {

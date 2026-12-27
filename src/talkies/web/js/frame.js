@@ -212,6 +212,9 @@ function renderTools() {
 }
 
 function renderHeader() {
+  const name = S.page === "meeting" && S.meeting?.item ? appName(S.meeting.item) : pageLabel(litPage());
+  document.title = S.page === "home" ? "Talkies" : `${name}, Talkies`;
+  nodes.page.setAttribute("aria-label", name);
   nodes.pageTitle.textContent = headerTitle();
   nodes.pageSub.textContent = pageSubtitle();
   nodes.pageSub.hidden = !nodes.pageSub.textContent;

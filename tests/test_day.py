@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +30,10 @@ def store(tmp_path: Path) -> TranscriptStore:
 
 def _at(hour: int, minute: int = 0, *, on: date = DAY) -> datetime:
     return datetime(on.year, on.month, on.day, hour, minute).astimezone()
+
+
+# What the window adds to the service's day: what was left out, added and opened.
+CHOSEN = "out: new Set(), added: new Set(), open: new Set()"
 
 
 def _keep(store: TranscriptStore, text: str, at: datetime, **more) -> int:
@@ -87,6 +92,34 @@ def test_the_update_has_what_was_decided_done_and_is_still_yours_to_do(
     # Ticked that day, not the next.
     after = _day(store, DAY + timedelta(days=1))["update"]
     assert after["did"] == [] and len(after["todo"]) == 1
+
+
+def test_what_is_from_notes_out_of_date_says_so_as_it_is_pasted(
+    store: TranscriptStore, tmp_path: Path
+) -> None:
+    """The meeting was corrected after its write-up: what that says stays, marked as on Home."""
+
+    fixed = {"You: fix the export": _at(16).isoformat()}
+    _meeting(
+        store, _at(10), "Weekly planning", SUMMARY, ticked=fixed, summary_basis="an older text"
+    )
+    _meeting(store, _at(14), "Coffee with Noor", "**Decisions**\n- Tea next time.\n")
+    answer = _day(store)
+    text = run_page(tmp_path, f"return dayText({{ ...{json.dumps(answer)}, {CHOSEN} }});")
+    old = "(Weekly planning, notes out of date)"
+    assert [line for line in text.splitlines() if line.startswith("- ")] == [
+        f"- Launch stays on January 20 {old}",
+        "- Tea next time (Coffee with Noor)",
+        f"- Fix the export {old}",
+        f"- Send Leo the release list {old}",
+    ]
+    page = run_page(
+        tmp_path,
+        f"const day = {{ ...{json.dumps(answer)}, {CHOSEN} }};"
+        "return [dayUpdate(day), ...day.items.map((item) => dayItem(item, day))]"
+        '.map((html) => html.split("notes out of date").length - 1);',
+    )
+    assert page == [3, 1, 0]
 
 
 def test_one_ticked_before_the_time_was_kept_is_not_said_to_be_done_that_day(

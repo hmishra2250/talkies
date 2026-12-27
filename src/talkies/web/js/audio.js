@@ -10,7 +10,7 @@ function audioUrl(item) {
    an <audio> element can't send a header, and a key in its address would be one more place for
    it to leak (the service sends the whole file in either case). One recording at a time. */
 async function fetchAudio(item) {
-  const response = await fetch(audioUrl(item), { headers: keyHeaders() });
+  const response = await reach(audioUrl(item), { headers: keyHeaders() });
   if (!response.ok) await readResponse(response); // throws the service's reason
   return response.blob();
 }
