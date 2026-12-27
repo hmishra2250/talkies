@@ -793,20 +793,24 @@ class TranscriptStore:
 
         since = (now or datetime.now().astimezone()) - timedelta(days=RETRY_DAYS)
         with self._connect() as connection:
+            # A success newer than the latest missed paste also clears every older one.
+            # Choose that one candidate before checking for success, even after many failures.
             row = connection.execute(
-                f"""SELECT id, created_at, app_name FROM transcripts AS candidate
-                    WHERE {self._DELIVERY_FAILED} AND {self._NOT_PRIVATE}
-                      AND julianday(created_at) >= julianday(?)
-                      AND json_extract(metadata_json, '$.delivery.copied_at') IS NULL
-                      AND NOT EXISTS (
+                f"""WITH candidate AS (
+                        SELECT id, created_at, app_name FROM transcripts
+                        WHERE {self._DELIVERY_FAILED} AND {self._NOT_PRIVATE}
+                          AND julianday(created_at) >= julianday(?)
+                          AND json_extract(metadata_json, '$.delivery.copied_at') IS NULL
+                        ORDER BY julianday(created_at) DESC, id DESC LIMIT 1
+                    )
+                    SELECT id, created_at, app_name FROM candidate
+                    WHERE NOT EXISTS (
                         SELECT 1 FROM transcripts AS newer
                         WHERE newer.mode = 'dictation' AND newer.status != 'cancelled'
+                          AND (julianday(newer.created_at), newer.id)
+                            > (julianday(candidate.created_at), candidate.id)
                           AND (newer.status = 'pasted' OR json_extract(
-                            newer.metadata_json, '$.delivery.copied_at') IS NOT NULL)
-                          AND (julianday(newer.created_at) > julianday(candidate.created_at)
-                            OR (julianday(newer.created_at) = julianday(candidate.created_at)
-                              AND newer.id > candidate.id)))
-                    ORDER BY julianday(created_at) DESC, id DESC LIMIT 1""",
+                            newer.metadata_json, '$.delivery.copied_at') IS NOT NULL))""",
                 (since.isoformat(),),
             ).fetchone()
         return dict(zip(("id", "created_at", "app_name"), row, strict=True)) if row else None

@@ -114,6 +114,65 @@ def test_home_prompt_ignores_old_private_discarded_partial_and_superseded_failur
     assert store.to_copy() is None
 
 
+def test_missed_pastes_do_not_each_rescan_history(tmp_path, monkeypatch):
+    store = TranscriptStore(tmp_path / "h.db")
+    when = datetime.now().astimezone()
+    with store._connect() as db:
+        db.executemany(
+            """INSERT INTO transcripts (created_at, mode, text, status, metadata_json)
+               VALUES (?, 'dictation', 'words', 'pasted', '{}')""",
+            [(when.isoformat(),)] * 2000,
+        )
+    monkeypatch.setattr(store, "_connect", lambda: db)
+
+    def work(failures):
+        with db:
+            db.execute(
+                """UPDATE transcripts SET status = 'failed', metadata_json = ?
+                   WHERE id > ?""",
+                (json.dumps({"delivery": {"state": "failed"}}), 2000 - failures),
+            )
+        # Count instructions instead of relying on the speed of the test machine.
+        ticks = 0
+
+        def count():
+            nonlocal ticks
+            ticks += 1
+            return 0
+
+        db.set_progress_handler(count, 1000)
+        try:
+            assert store.to_copy(when)["id"] == 2000
+        finally:
+            db.set_progress_handler(None, 0)
+        return ticks
+
+    try:
+        one = work(1)
+        assert work(80) < 5 * one + 50
+    finally:
+        db.close()
+
+
+def test_newer_paste_uses_the_instant_before_the_row_number(tmp_path):
+    store = TranscriptStore(tmp_path / "h.db")
+    now = datetime.fromisoformat("2026-12-28T04:30:00+05:30")
+    put(store, status="pasted")
+    key = put(store)
+    store.set_delivery(key, "failed")
+    with store._connect() as db:
+        db.execute("UPDATE transcripts SET created_at='2026-12-27T22:59:00Z'")
+        db.execute(
+            "UPDATE transcripts SET created_at='2026-12-28T04:28:00+05:30' WHERE id=?", (key,)
+        )
+    assert store.to_copy(now) is None
+    with store._connect() as db:
+        db.execute(
+            "UPDATE transcripts SET created_at='2026-12-28T04:29:00+05:30' WHERE id=?", (key,)
+        )
+    assert store.to_copy(now)["id"] == key
+
+
 def test_delivery_marker_preserves_other_metadata_and_discard_wins(tmp_path):
     store = TranscriptStore(tmp_path / "h.db")
     key = put(store, metadata={"private": True, "source": "test"})
