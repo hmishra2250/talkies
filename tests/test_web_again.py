@@ -255,3 +255,25 @@ return { says, sent: sent("retry").at(-1), text: S.hist.items[0].text,
         "text": "As spoken",
         "gone": True,
     }
+
+
+def test_version_controls_escape_labels_and_carry_selection_through_confirmation(tmp_path):
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+item.edited = true;
+item.metadata.before.versions = [{ key: "candidate", saved_at: "2026-12-28T00:00:00Z",
+  model: "<model>", mode: "<Exact>", corrected: true }];
+updateHistory();
+const html = page();
+await click({ action: "put-back-version", version: "candidate" });
+const confirmation = page().includes("Replace the text you corrected?");
+await click({ action: "replace-confirm" });
+return { html, confirmation, sent: sent("put-back") };
+""",
+    )
+    assert "Earlier versions (1)" in result["html"]
+    assert "&lt;model&gt;" in result["html"] and "&lt;Exact&gt;" in result["html"]
+    assert result["confirmation"]
+    assert result["sent"] == [{"shown": "print", "replace_corrected": True, "version": "candidate"}]

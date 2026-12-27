@@ -1802,6 +1802,10 @@ pressed and no app is touched. Private and discarded items don't have the button
 - **The text before is kept.** **Put it back** restores it, with its mode and your corrections, and
   then the new one can be put back in turn. However many modes you try, the text kept is the one
   from before the first try, or the last one you corrected yourself.
+- **Earlier versions** lists up to five saved transcripts with the model, mode and time they were
+  kept. Choose **Restore version** to use one. Your current text becomes available to restore in
+  turn. Versions stay locally with this History item and are removed with it. They do not appear
+  in assistant reads or searches. Meetings keep no earlier versions.
 - **Your own corrections** are replaced only after you confirm it on the page. If you correct or
   discard the item while it is being transcribed, it stays as you left it. It also stays if its
   recording is deleted meanwhile, because the time you keep dictations for is over.

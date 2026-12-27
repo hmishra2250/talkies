@@ -343,6 +343,9 @@ async function onClick(event) {
     case "compare-use":
       if (item && S.compare?.model) await replaceText(item, action);
       break;
+    case "put-back-version":
+      if (item) await replaceText(item, "put-back", false, target.dataset.version || "");
+      break;
     case "put-back":
     case "again":
     case "as-spoken":
@@ -353,7 +356,7 @@ async function onClick(event) {
       updateHistory();
       break;
     case "replace-confirm":
-      if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true);
+      if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true, S.replacing.version || "");
       break;
     case "replace-cancel":
       S.replacing = null;

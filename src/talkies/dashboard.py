@@ -1109,6 +1109,8 @@ class _DashboardContext:
         for key in ("replace_corrected", "as_spoken"):
             if payload.get(key) is True:
                 request[key] = True
+        if command == "put_back_transcript" and payload.get("version"):
+            request["version"] = str(payload["version"])
         before = self._before(transcript_id)
         response = self.target.handle(request)
         if not isinstance(response, dict):

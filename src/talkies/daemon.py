@@ -5944,7 +5944,12 @@ class TalkiesService:
         }
 
     def put_back_transcript(
-        self, transcript_id: int, *, replace_corrected: bool = False, shown: str = ""
+        self,
+        transcript_id: int,
+        *,
+        replace_corrected: bool = False,
+        shown: str = "",
+        version: str = "",
     ) -> dict[str, Any]:
         """The text from before a recording was transcribed again, in History and in a voice note's
         file; the one it has now is kept in its place (earlier_text.py)."""
@@ -5958,7 +5963,7 @@ class TalkiesService:
         if row["status"] == "cancelled":
             raise RuntimeError("It was discarded: restore it first")
         earlier_text.check_shown(row, shown)
-        back = earlier_text.put_back(row, KEPT_ON_RETRY)
+        back = earlier_text.put_back(row, KEPT_ON_RETRY, version)
         if not replace_corrected and earlier_text.corrected(row):
             raise ValueError(earlier_text.CORRECTED)
         updated = self.store.update_transcription(
@@ -9924,6 +9929,7 @@ class TalkiesService:
         if command == "put_back_transcript":
             return self.put_back_transcript(
                 int(request["transcript_id"]),
+                version=str(request.get("version") or ""),
                 replace_corrected=request.get("replace_corrected") is True,
                 shown=str(request.get("shown") or ""),
             )
