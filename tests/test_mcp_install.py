@@ -18,11 +18,13 @@ ENTRY = {"command": "/opt/bin/talkies", "args": ["mcp"]}
 
 @pytest.fixture(autouse=True)
 def nowhere_real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Every assistant's files, in a folder of the test's; and no `claude` command to ask."""
+    """Every assistant's files, in a folder of the test's; and no `claude` command to ask, nor a
+    `talkies` one: an entry with that name would lead to this very Talkies, and be left alone."""
 
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(mcp_install, "_claude_cli", lambda: None)
