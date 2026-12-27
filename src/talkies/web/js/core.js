@@ -3,6 +3,8 @@
 /* Talkies window. Spec: docs/design-system/v2/index.html (draft 3). Every number on these pages is computed
    by the local service from this device's history (/api/insights); nothing is sent anywhere. */
 
+let savedContentRevision = 0; // removing saved words invalidates reads already in flight
+
 const POLL_MS = 4000;
 const LIVE_POLL_MS = 500;
 const DOWNLOAD_POLL_MS = 1000; // the speech model's download, while its progress bar shows
