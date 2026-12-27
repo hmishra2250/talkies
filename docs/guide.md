@@ -249,14 +249,14 @@ aren't counted.
 
 ## What Talkies keeps
 
-One choice covers the audio of dictations, voice notes and meetings, and the voices you name. It is
-asked in setup and before your first meeting, and is at the top of **Settings → Privacy → Recordings**:
+Choose how long to keep audio during setup, before your first meeting or under
+**Settings → Privacy → Recordings**. Voice recognition is a separate choice.
 
-| Choice | Audio | Voices you name |
-| --- | --- | --- |
-| **Everything** | Until you delete it | Recognised in later meetings |
-| **All text, and audio for** 1 week to 1 year | Deleted once it is that old | Recognised in later meetings |
-| **Only the text** | Deleted once it's written down | Not remembered |
+| Choice | What happens to new audio |
+| --- | --- |
+| **Everything** | It stays until you delete it. |
+| **All text, and audio for** 1 week to 1 year | Talkies deletes it once it reaches that age. |
+| **Only the text** | Talkies removes it after successful transcription. |
 
 The audio choice leaves your dictation text timer unchanged. With a timer, the first two
 choices read **Keep audio** and **Keep audio for**. **Keeps dictations for** (below the choice)
@@ -268,10 +268,10 @@ another day, in case it is wrong.
 One you take out of its folder, or whose folder you delete, is kept for that long once more. Insights and Your year
 count only what is there.
 
-Each of the three choices only sets ordinary settings (the switches and days under **Recordings**,
-and **Remembers the voices you name**), so you can change any of them by itself; the choice then
-reads **Your own choice**. Until you choose, dictation audio is kept for 14 days, and note and
-meeting audio until you delete it.
+Change the recording switches and days individually for **Your own choice**. Until you
+choose, dictation audio is kept for 14 days, and note and meeting audio until you delete it.
+All three choices leave **Remember voices across meetings** as you set it. If you want only
+text and no new voice profiles, choose **Only the text** and leave voice memory off.
 
 - A choice that would delete audio you already have says how many recordings first, and waits for
   you.
@@ -1500,6 +1500,12 @@ removes the item from History together with its recording, the sidecar beside it
 anything else Talkies keeps with it under the same name. That can't be undone. A file another
 History item also names is kept.
 
+If Talkies loses a reply while discarding, restoring or permanently deleting a selection,
+it checks the affected item in History before going on. It stops if it cannot verify the
+result. You can undo confirmed discards and restores. If an item disappeared but Talkies
+missed the deletion report, it cannot verify which files or chat sessions were removed.
+Check any published pages separately.
+
 **⌘Z** (Ctrl+Z on Linux) in the window takes back what you last did there, and **⇧⌘Z** does it
 again, up to 20 steps: a recording discarded, a text corrected or rewritten, a title, a folder, a
 to-do ticked, a word or snippet deleted, a mode, a template, a setting. A short message says what
@@ -1823,6 +1829,20 @@ automatically. Before recording, tell people why, who will have access and how l
 to keep the recording. Get the permissions you need. Check the audio source as well, since
 system audio can include other apps. See [meetings.md](meetings.md) for the design and measurements.
 
+- **Check sound.** On Meetings, use **Check sound** before starting. Speak into your mic,
+  then listen through headphones while the other person speaks or a test sound plays.
+  Check that **Microphone** and **Call audio** each respond. A system output can pick up
+  other apps. A moving meter alone cannot identify the speaker. The check runs locally for
+  up to 20 seconds without saving or transcribing audio. Stop it sooner with **Stop checking**.
+  Recheck after changing devices.
+- **Before recording.** When starting from the Talkies window, review the audio source,
+  retention and voice memory. Adapt the participant notice to say who will see the notes
+  and how you will use them. **Copy participant notice** copies it to your clipboard.
+  Share it with everyone yourself and wait for permission before confirming. Cancel to
+  leave recording off. The confirmation records your decision to start, without collecting
+  responses from participants. Starts from the tray, command line and automatic rules can
+  bypass this window. Choosing automatic recording in Settings asks for confirmation when
+  you set the rule. Use the offer setting to decide on each call.
 - **Recording.** Choose **Record a Meeting** in the menu bar or on the Meetings page, or run
   `talkies meeting`. Your microphone is the left channel and the other side the right, so the
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
@@ -1917,13 +1937,33 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   `talkies speakers --name them-2=Priya`): every line, the note and the assistant's copy use it,
   and giving two speakers the same name makes them one person. **Name the speakers** in its
   **More** menu changes a name later; **Tell the voices apart again** keeps the names.
-- **Recognised in later meetings.** People on the call you name are recognised by voice in later
-  meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
+- **Remove sensitive words.** Open a saved meeting, choose **More → Remove sensitive
+  words…**, enter the exact phrase and select **Preview changes**. Capital letters matter.
+  Check all occurrences in the preview and review the files listed. To correct a typo
+  without removing related material, use **Fix a word**.
+  - **Remove permanently** replaces every exact match with `[removed]`. There is no Undo.
+    This removes the **whole linked recording and Markdown file**, including your edits to
+    the file, even if you remove only one word. It also clears timing, speaker labels and
+    samples from this meeting, the title, summaries, typed notes, linked to-dos and local
+    meeting chat. The remaining transcript can be searched and written up again.
+  - Check the result for shared files, deletion errors, assistant sessions and published
+    pages that remain. A reading page can contain several meetings. Refresh it without
+    this one or remove the page yourself. Check exported files, the originals of imported
+    recordings, backups and copies already shared with other apps or providers separately.
+    Distinct spellings and paraphrases in the remaining text need a separate review.
+- **Remember voices across meetings** is off for new installations. Talkies keeps an existing
+  saved setting on upgrade. After getting permission, enable it in setup or under
+  **Settings → Meetings**. With it on, Talkies can recognise people you name on the call
+  in later meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
   ("It's Priya"). This covers voices on the call; people in the room can be named but are not
   recognised in later meetings. Voiceprints stay on this computer. Get permission before
   remembering voices. **Settings → Meetings → Forget voice** removes a named person's
   reusable profile (`talkies speakers --people`, `--forget Priya`). It leaves existing meeting
   files, speaker data and names in place.
+- **Forget my voice** in Meetings settings removes your own saved profile, including samples
+  from discarded dictations. It turns off voice memory for everyone so Talkies does not
+  immediately relearn your voice from saved dictations. Other people's profiles remain.
+  Turning memory on again can teach Talkies your voice again from those recordings.
 - **With voice memory off** (`behavior.remember_voices = false`), Talkies stops learning and
   matching saved profiles, including your own. It can still separate speakers within a meeting.
   New speaker labels are saved without voiceprints. When you run separation again, Talkies
@@ -2723,7 +2763,7 @@ Useful defaults:
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |
 | `behavior.live_speakers` | `false` | With `separate_speakers` and Nemotron, labels the call's speakers during the meeting too |
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
-| `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
+| `behavior.remember_voices` | `false` | Learns your voice from kept dictations and recognises people named on earlier calls. Independent of audio retention. |
 | `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
 | `behavior.search_by_meaning_older` | `false` | Reads meetings from before the last 90 days for that too. Otherwise they are found by their words alone |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
