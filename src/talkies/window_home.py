@@ -68,6 +68,8 @@ WRITES = {
     "/api/setup": ("setup_mark", ("step", "state")),
     # The talk key and the microphone's level now ({"meter": true} opens the microphone).
     "/api/setup/live": ("setup_live", ("meter", "key", "words")),
+    # Ask macOS only after the user chooses the permission's button in setup.
+    "/api/setup/access": ("setup_access", ("key",)),
     "/api/setup/paste": ("setup_ask_to_paste", ()),
     "/api/setup/prompts": ("setup_prompts", ()),
     "/api/setup/restart": ("restart_service", ()),
@@ -139,6 +141,18 @@ def _setup_live(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         key=request.get("key") is True,
         words=request.get("words") is True,
     )
+
+
+def _setup_access(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    key = request.get("key")
+    if key not in ("input_monitoring", "accessibility"):
+        raise ValueError("Choose Input Monitoring or Accessibility")
+    if not IS_MACOS:
+        raise ValueError("These permissions are available on macOS")
+    from .macos import request_permission
+
+    request_permission(key)
+    return service.first_run.status()
 
 
 def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
@@ -466,6 +480,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "setup_status": _setup_status,
     "setup_mark": _setup_mark,
     "setup_live": _setup_live,
+    "setup_access": _setup_access,
     "setup_did": _setup_did,
     "setup_ask_to_paste": _ask_to_paste,
     "setup_prompts": _setup_prompts,

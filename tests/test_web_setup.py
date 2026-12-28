@@ -697,7 +697,7 @@ return { first, stuck, fine: { main: part("step-main"), done: done() } };
 """,
     )
     assert "2 of 3 still needed" in result["first"]["status"]
-    assert "Privacy_ListenEvent" in result["first"]["main"]
+    assert 'data-action="setup-access" data-key="input_monitoring"' in result["first"]["main"]
     # An update can leave a switch on that no longer counts, and nothing in macOS says so.
     assert "Turn its switch off and on again" in result["first"]["main"]
     assert "won’t let Talkies hear keys until it starts again" in result["stuck"]["main"]
@@ -856,7 +856,8 @@ return { needed, restart, allowed: await at() };
     needed = {"state": "busy", "title": "Almost ready", "detail": "Permissions still needed"}
     assert result["needed"] == needed
     assert result["restart"] == {**needed, "detail": "Talkies needs a restart"}
-    assert result["allowed"]["title"] == "Ready" and "Hold" in result["allowed"]["detail"]
+    assert result["allowed"]["title"] == "Setting up"
+    assert result["allowed"]["detail"] == "Test the microphone"
 
 
 def test_why_a_download_was_refused_stays_until_the_next_press(tmp_path: Path) -> None:
@@ -1176,6 +1177,7 @@ setup.steps = {json.dumps(steps)};
 await open(); // two permissions are missing: that comes first
 const waits = part("home-fix");
 setup.access = [];
+setup.talk_key.works = true;  // recovered: the one-time tip can now appear
 S.setup = undefined;
 await open();
 const first = part("home-fix");

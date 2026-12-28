@@ -30,8 +30,19 @@ LOG = logging.getLogger(__name__)
 
 # Steps the user goes through that nothing else records: they chose or heard the microphone,
 # pressed the talk key, chose what to keep, dictated into the page, dictated into another app,
-# timed their typing; and the tip Home gives once, after the tenth dictation (home.js).
-STEPS = ("microphone", "key", "keep", "try", "elsewhere", "pace", "tip")
+# timed their typing, saw a Home tip, dismissed the update walkthrough or confirmed an
+# automatic paste after the live checks. Older "elsewhere" markers alone don't prove a paste.
+STEPS = (
+    "microphone",
+    "key",
+    "keep",
+    "try",
+    "elsewhere",
+    "pace",
+    "tip",
+    "updates-2026-12",
+    "paste-verified",
+)
 STATES = ("started", "done")
 # The page asks several times a second while a step needs it; this long after the last ask, the
 # talk key records again.

@@ -44,14 +44,39 @@ async function loadSetup() {
     S.setup = await getJson("/api/setup");
     S.setup.steps ||= [];
     S.setup.access ||= [];
-    if (S.setup.starting_again) { // said here at once: the health is asked less often
-      noteStarting(true);
-      renderStatus();
-    }
+    if (S.setup.starting_again) noteStarting(true);
   } catch {
     S.setup ||= null;
   }
   S.setupAt = Date.now();
+  renderStatus(); // health can arrive before setup, or a permission can change between polls
+}
+
+// Read actual access even on a Mac that has years of history or a completed setup.
+// A disabled talk key is a preference. Don't prompt someone to repair it on every launch.
+function setupBlocker() {
+  if (!S.setup || S.offline) return "";
+  if (S.setup.access?.some(lacking) || S.setup.talk_key?.needs_restart) return "access";
+  if (["missing", "failed"].includes(modelState(S.service || {}).state)) return "model";
+  if (S.setup.talk_key?.on && S.setup.talk_key.works === false) return "key";
+  return "";
+}
+
+// A "pasted" record only means the command was sent. A copy or manual paste can rescue the
+// words, but neither proves Talkies can type in the destination.
+function pasteChecked() {
+  const trial = S.step === "pace" ? S.rehearsal : S.trial;
+  return Boolean(trial?.elsewhere?.status === "pasted" && trial.externalConfirmed != null
+    && trial.externalConfirmed === trial.elsewhere.id
+    && !trial.copied && !trial.externalHelp && !["listening", "writing"].includes(trial.phase));
+}
+
+function pendingCheck() {
+  if (!S.setup || S.offline || !stepDone("model")) return "model";
+  if (!stepDone("access")) return "access";
+  if (!stepDone("microphone")) return "microphone";
+  if (!stepDone("key")) return "key";
+  return pasteChecked() ? "" : "try";
 }
 
 /* ---------- the steps ---------- */
@@ -60,7 +85,10 @@ function setupSteps() {
   const access = S.setup?.access || [];
   const steps = [["model", "Speech model"]];
   if (access.length) steps.push(["access", mac() ? "Permissions" : "Keyboard and pasting"]);
-  steps.push(["microphone", "Microphone"], ["key", "Talk key"], ["keep", "What to keep"], ["assistants", "Connect your assistants"], ["try", "Try it"], ["pace", "Typing and talking"]);
+  steps.push(["microphone", "Microphone"], ["key", "Talk key"]);
+  if (!S.repair) steps.push(["keep", "What to keep"], ["assistants", "Connect your assistants"]);
+  steps.push(["try", "Try it"]);
+  if (!S.repair) steps.push(["pace", "Typing and talking"]);
   return steps;
 }
 
@@ -71,6 +99,9 @@ function stepDone(key) {
   if (key === "assistants") return assistantsHere().some(isConnected);
   if (key === "microphone" && (S.setup?.access || []).some((item) => item.key === "microphone" && lacking(item))) return false;
   if (key === "key" && (keyIsDeaf() || S.setup?.talk_key?.needs_restart)) return false;
+  if (S.recheck && key === "microphone") return Boolean(S.micHeard);
+  if (S.recheck && key === "key") return Boolean(S.keySeen);
+  if (S.recheck && key === "try") return S.trial?.phase === "landed" || Boolean(S.trial?.elsewhere?.text);
   return Boolean(S.setup?.steps.includes(key));
 }
 
@@ -83,6 +114,7 @@ const onlyMicLeft = (access = []) => access.some((item) => item.key === "microph
   && !access.some((item) => item.key !== "microphone" && lacking(item));
 
 function nextStep(after = "") {
+  if (after === "model" && S.recheck && S.setup?.access?.length) return "access";
   // The last is only for who opens it; the assistants are passed by when none is known to be here.
   const keys = setupSteps().map(([key]) => key).filter((key) => key !== "pace" && (key !== "assistants" || assistantsHere().length));
   const from = keys.indexOf(after) + 1;
@@ -129,32 +161,42 @@ function stepStatus(key) {
   if (key === "assistants") return [assistantsStatus()];
   if (key === "pace") return [stepDone("pace") ? `You type ${typingNow()} words a minute` : "Optional, 40 seconds"];
   if (S.trial?.elsewhere && S.trial.externalConfirmed !== S.trial.elsewhere.id) return ["Check the other app"];
-  return [stepDone("elsewhere") ? "Tried another app" : stepDone("try") ? "Now try another app" : "Your first dictation"];
+  return [pasteChecked() ? "Paste confirmed" : stepDone("try") ? "Now try another app" : "Your first dictation"];
 }
 
 /* ---------- drawing ---------- */
 
 function mountSetup() {
   if (!S.setupOpen && S.setup && !S.setup.state) {
+    S.firstSetup = true;
     S.setup.state = "started"; // from now on it is setup's page until it is finished or skipped
     sendJson("/api/setup", "POST", { state: "started" }).catch(() => {});
   }
-  if (!S.step || !setupSteps().some(([key]) => key === S.step)) S.step = nextStep();
+  if (!S.step || !setupSteps().some(([key]) => key === S.step)) {
+    // Reinstalling over an existing profile should start on a quiet review, even if the model
+    // is cached and all permissions are already granted. Never open the meter on launch.
+    const first = nextStep();
+    if ((S.count && !S.setup?.steps?.length) || first === "microphone") S.recheck = true;
+    S.step = S.recheck ? "model" : first;
+  }
   S.trial ||= { ...NO_TRIAL };
   S.pace ||= { ...NO_PACE };
   drawSetup();
   updateSetup();
   watchSetup();
   if (!S.speech) loadSpeech().then(() => region("setup") && updateSetup());
-  loadConnections().then(() => region("setup") && updateSetup());
+  if (!S.repair) loadConnections().then(() => region("setup") && updateSetup());
 }
 
 const setupShape = () => JSON.stringify([setupSteps(), S.step, Boolean(S.setupOpen)]);
 
 function drawSetup() {
   S.setupShape = setupShape();
-  nodes.page.innerHTML = `<div class="head setup-head"><div><h2 class="big">Welcome to Talkies</h2>
-      <p class="lead">Hold a key, talk, and your words are typed wherever your cursor is. Speech becomes text on ${where()}, with no account, and Talkies never uploads the recording.</p></div>
+  const intro = S.repair
+    ? "Check permissions, test your microphone and key, then try pasting in a blank document. Your history and settings stay in place."
+    : `Hold a key, talk, and your words are typed wherever your cursor is. Speech becomes text on ${where()}, with no account, and Talkies never uploads the recording.`;
+  nodes.page.innerHTML = `<div class="head setup-head"><div><h2 class="big">${S.repair ? "Check dictation" : "Welcome to Talkies"}</h2>
+      <p class="lead">${intro}</p></div>
       <button type="button" class="link leave" data-action="setup-leave">${S.setupOpen ? "Close setup" : "Skip setup"}</button></div>
     <ol class="setup" data-region="setup">${setupSteps()
       .map(([key, label]) => {
@@ -162,7 +204,7 @@ function drawSetup() {
         return `<li><button type="button" class="step-b" data-action="setup-step" data-step="${key}" data-focus="step-${key}" aria-expanded="${open}"${open ? ' aria-controls="setup-pane"' : ""}><span data-region="tick-${key}"></span><span class="step-n"><b>${label}</b><span class="s" data-region="status-${key}"></span></span></button>${open ? `<section class="det pane" id="setup-pane" aria-labelledby="step-title">${stepFrame(key)}</section>` : ""}</li>`;
       })
       .join("")}</ol>
-    <p class="note setup-move">${MOVE_LINE}</p>
+    ${S.repair ? "" : `<p class="note setup-move">${MOVE_LINE}</p>`}
     <p class="sr-only" role="status" data-region="setup-say"></p>`;
 }
 
@@ -202,13 +244,19 @@ function updateSetup() {
   const leave = nodes.page.querySelector('[data-action="setup-leave"]');
   if (leave) leave.disabled = endingSetup;
   for (const [key] of setupSteps()) {
-    const done = stepDone(key);
+    const done = key === "try" ? !pendingCheck() : stepDone(key);
     paint(`tick-${key}`, `<span class="tick${done ? " done" : ""}">${done ? svg("check") : ""}</span><span class="sr-only">${done ? "Done:" : ""}</span>`);
     const [text, tone = ""] = stepStatus(key);
     paint(`status-${key}`, `<span class="${tone}">${esc(text)}</span>`);
   }
   STEP_VIEWS[S.step]();
   paint("step-on", stepOn());
+  // Meter samples arrive many times a second. Only sync the native sidebar when a check changes.
+  const check = pendingCheck();
+  if (S.setupCheck !== check) {
+    S.setupCheck = check;
+    renderStatus();
+  }
 }
 
 // What going on without this step means.
@@ -237,11 +285,19 @@ function stepOn() {
   if (S.step === "access" && onlyMicLeft(S.setup.access) && !S.setup.talk_key?.needs_restart) {
     return '<button type="button" class="btn pri" data-action="setup-next" data-focus="on">Continue to microphone</button>';
   }
+  if (S.step === "try") {
+    const check = pendingCheck();
+    const label = setupSteps().find(([key]) => key === check)?.[1];
+    const review = check && check !== "try" && label
+      ? `<button type="button" class="btn pri" data-action="setup-step" data-step="${check}">Check ${label.toLowerCase()}</button>` : "";
+    const pace = !S.repair && stepDone("try") && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : "";
+    return `${review}<button type="button" class="btn${check ? "" : " pri"}" data-action="setup-done" data-focus="on"${endingSetup ? " disabled" : ""}>${endingSetup ? "Saving…" : check ? "Finish later" : "Go to Home"}</button>${pace}`;
+  }
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "assistants" && noAssistants()) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
-  const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on"${endingSetup ? " disabled" : ""}>${endingSetup ? "Saving…" : label}</button>${!done && without() ? `<span class="dim">${without()}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
+  const [action, label] = S.step === "pace" ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on"${endingSetup ? " disabled" : ""}>${endingSetup ? "Saving…" : label}</button>${!done && without() ? `<span class="dim">${without()}</span>` : ""}`;
 }
 
 function say(text) {
@@ -365,7 +421,7 @@ function viewModel() {
     const action = pending || !ready || service.model_upgrade || failed;
     html = why + (meeting ? "" : setupModelChoices(pending));
     html += cached;
-    if (ready) html += `<p class="state ok">${svg("check")}Downloaded. ${esc(model.name)} is ready for dictation.</p>`;
+    if (ready) html += `<p class="state ok">${svg("check")}Downloaded. ${esc(model.name)} is ready on ${where()}.</p>`;
     if (meeting) {
       html += '<p class="state">A meeting model is downloading. You can choose another model when it finishes.</p>';
     } else if (action) {
@@ -402,6 +458,9 @@ function viewAccess() {
       if (item.state === "allowed") return row(label, esc(detail), allowed);
       if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`, true);
       if (item.state === "unasked") return row(label, `${esc(detail)}. macOS asks the first time`, '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
+      if (["input_monitoring", "accessibility"].includes(item.key) && !S.requestedAccess?.has(item.key)) {
+        return row(label, esc(detail), `<button type="button" class="btn" data-action="setup-access" data-key="${item.key}" data-focus="access-${item.key}" aria-label="Request ${esc(label)} access">Request access</button>`);
+      }
       return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
     });
     let restart = "";
@@ -417,7 +476,7 @@ function viewAccess() {
       ? "These permissions are on. You can change them in System Settings at any time."
       : onlyMicLeft(access)
         ? "Keyboard and paste access are on. You can allow microphone access when you test it next."
-        : "Use the buttons below to switch on Talkies in System Settings. You can allow the microphone when you test it.";
+        : "Request each permission, then turn on Talkies in System Settings if needed. You can allow the microphone when you test it.";
     paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
@@ -718,6 +777,8 @@ function tryFailure(trial) {
       return { what: "The paste was blocked.", how: trial.here ? "Talkies wrote your words down but couldn’t paste them. This page put them in the box for you." : `Talkies wrote your words down but couldn’t paste them into ${appLabel(trial.item?.app_name) || "the other app"}. They’re in History.`, ...(setupSteps().some(([step]) => step === "access") ? permissions : {}) };
     case "strayed":
       return { what: "The cursor wasn’t in the box.", how: "Talkies pasted your words where the cursor was. Click into the box above, then talk." };
+    case "unmatched":
+      return { what: "The text in the box changed.", how: "Talkies couldn’t confirm the paste. Your edits are still here and the dictation is in History. Copy any edits you want to keep before trying again." };
     case "failed":
       return { what: "Talkies couldn’t write it down.", how: "The recording is in History, where you can transcribe it again." };
     default:
@@ -737,11 +798,13 @@ function tryElsewhere(trial) {
     const help = trial.externalHelp ? `<p class="p">Click in a blank document and try again. Check the words before sending. ${setupSteps().some(([key]) => key === "access") ? '<button type="button" class="link" data-action="setup-step" data-step="access">Review permissions</button>' : '<button type="button" class="link" data-page-link="help">Open Help</button>'}</p>` : "";
     return `<div class="else"><h4>Check the other app</h4><p class="p">${result}</p>${question}${help}${trial.externalError ? `<p class="err" role="alert">${esc(trial.externalError)}</p>` : ""}</div>`;
   }
-  if (stepDone("elsewhere")) {
-    const said = trial.externalConfirmed === item?.id && app ? `You confirmed your words appeared in ${esc(app)}` : "You’ve tried dictating in another app";
-    return `<div class="else"><h4>${svg("check")}${said}</h4><p class="p">Talkies stays out of the way until you hold ${esc(talkKey())}. Review your words before sending anything.</p></div>`;
+  if (item && trial.externalConfirmed === item.id) {
+    const said = `You confirmed your words appeared in ${esc(app)}`;
+    const detail = !pasteChecked() ? "Your words are safe. Try again without copying to test automatic pasting."
+      : pendingCheck() ? "Complete the remaining checks before you finish." : "Dictation is ready. You checked the model, microphone, talk key and paste.";
+    return `<div class="else"><h4>${svg("check")}${said}</h4><p class="p">${detail}</p></div>`;
   }
-  return `<div class="else"><h4>Now try it in another app, if you like</h4><p class="p">Open a blank document, click into it, hold ${esc(talkKey())} and talk. Check the words before sending. Come back here to confirm whether they appeared, or finish setup now.</p></div>`;
+  return `<div class="else"><h4>Now try it in another app</h4><p class="p">Click in a blank document, hold ${esc(talkKey())} and talk. Come back here to confirm that your words appeared automatically. You don’t need to send anything.</p></div>`;
 }
 
 async function confirmExternal(target, { copy = false } = {}) {
@@ -754,10 +817,13 @@ async function confirmExternal(target, { copy = false } = {}) {
   try {
     const { item: saved } = await getJson(`/api/transcripts/${item.id}`);
     if (!current()) return;
-    if (!saved?.text?.trim() || saved.text !== item.text || !(["pasted", "saved"].includes(saved.status) || (deliveryFailed(saved) && !deliveryPartial(saved)))) throw new Error("That recording changed. Try a new dictation before confirming.");
+    if (!saved?.text?.trim() || saved.id !== item.id || saved.status !== item.status || saved.text !== item.text || !(["pasted", "saved"].includes(saved.status) || (deliveryFailed(saved) && !deliveryPartial(saved)))) throw new Error("That recording changed. Try a new dictation before confirming.");
     if (copy) {
       await sendJson(`/api/transcripts/${item.id}/paste`, "POST", {});
-      if (current()) showToast(`Copied. Paste into your draft with ${mac() ? "⌘V" : "Ctrl+V"}, then check it.`);
+      if (current()) {
+        trial.copied = true;
+        showToast(`Copied. Paste into your draft with ${mac() ? "⌘V" : "Ctrl+V"}, then check it.`);
+      }
     } else {
       if (!stepDone("elsewhere")) await sendJson("/api/setup", "POST", { step: "elsewhere" });
       if (current()) {
@@ -782,12 +848,13 @@ async function trialFinished(id) {
   } catch {
     return;
   }
-  if (!item || S.trial !== trial) return;
+  if (!item || S.trial !== trial || (item.mode && item.mode !== "dictation")) return;
   const words = compact(item.text);
   if (words) trial.did = await loadDid(id);
   if (S.trial !== trial) return;
   if (!trial.here) {
     trial.externalConfirmed = null;
+    trial.copied = false;
     trial.elsewhere = item;
     trial.externalHelp = false;
     trial.externalError = "";
@@ -810,9 +877,16 @@ async function trialFinished(id) {
   // Pasted into the box as into any app: only what arrives there counts. A failed paste is saved
   // as failed, with its words; one macOS drops is saved as pasted, and never comes.
   const box = () => nodes.page.querySelector('[data-input="setup-try"]');
-  const arrived = () => !box() || box().value !== trial.before;
+  const arrived = () => {
+    const value = box()?.value;
+    if (!value || value === trial.before || item.status !== "pasted") return false;
+    const start = trial.selectionStart ?? trial.before.length;
+    const end = trial.selectionEnd ?? start;
+    return compact(value) === compact(trial.before.slice(0, start) + item.text + trial.before.slice(end));
+  };
   const inBox = document.activeElement === box();
   if (item.status !== "failed" && !arrived()) await sleep(PASTE_WAIT_MS);
+  if (S.trial !== trial || !region("setup") || !box()) return;
   if (item.status !== "failed" && arrived()) {
     trial.phase = "landed";
     markStep("try");
@@ -822,7 +896,12 @@ async function trialFinished(id) {
     trial.phase = "strayed";
     return;
   }
-  if (box()) box().value = item.text;
+  if (box().value && box().value !== trial.before) {
+    trial.text = box().value; // leave a draft alone if the person typed while waiting
+    trial.phase = "unmatched";
+    return;
+  }
+  box().value = item.text;
   trial.text = item.text;
   trial.byHand = true;
   trial.phase = item.status === "saved" ? "landed" : "blocked";
@@ -842,8 +921,8 @@ function followTrial(live) {
       trial.idleAt = 0;
       trial.here = pageHasFocus();
       const field = nodes.page.querySelector('[data-input="setup-try"]');
-      trial.before = field?.value || "";
       if (trial.here) field?.focus();
+      rememberInsertion(trial, field);
     }
   } else if (live.busy) {
     if (trial.phase === "listening") trial.phase = "writing";
@@ -862,7 +941,7 @@ function followTrial(live) {
     const ready = modelState(S.service || {}).usable && pageHasFocus() && !keyIsDeaf();
     if (live.key_down || (live.key_presses || 0) > trial.presses) {
       trial.phase = "listening"; // too short for this page to have seen it record
-      trial.before = nodes.page.querySelector('[data-input="setup-try"]')?.value || "";
+      rememberInsertion(trial, nodes.page.querySelector('[data-input="setup-try"]'));
       trial.here = pageHasFocus();
       trial.idleAt = 0;
       trial.presses = live.key_presses || 0;
@@ -876,6 +955,12 @@ function followTrial(live) {
 }
 
 const pageHasFocus = () => typeof document.hasFocus !== "function" || document.hasFocus();
+
+function rememberInsertion(trial, field) {
+  trial.before = field?.value || "";
+  trial.selectionStart = field?.selectionStart;
+  trial.selectionEnd = field?.selectionEnd;
+}
 
 /* ---------- the live parts ---------- */
 
@@ -934,7 +1019,7 @@ async function setupLive(live) {
   if (S.step === "microphone" && live.meter) {
     S.meter = live.meter;
     paintWave(live.meter.level || 0);
-    if (live.meter.heard && !S.micHeard) {
+    if (live.meter.heard && !S.micHeard && !live.meter.silent && live.meter.state === "listening") {
       S.micHeard = true;
       markStep("microphone");
     }
@@ -975,15 +1060,20 @@ function markStep(step) {
 
 function openStep(step, { focus = "title" } = {}) {
   if (S.step === "model" && step !== "model" && pendingSetupModel()) S.speechPending = null;
+  if (S.step === "pace" && S.rehearsal) {
+    S.trial = S.rehearsal;
+    S.rehearsal = null;
+  }
   S.step = step;
   S.keep.ask = null;
   S.liveSetup = null;
   if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false, micAsked: false });
   if (step === "key") Object.assign(S, { keyBase: null, keySeen: false, capture: "" });
-  if (step === "try") S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, text: S.trial?.text || "", item: S.trial?.item || null, did: S.trial?.did || null, phase: S.trial?.item ? "landed" : "", elsewhere: S.trial?.elsewhere || null };
+  if (step === "try") S.trial = { ...NO_TRIAL, ...S.trial, latest: null, presses: null, since: 0, externalBusy: false };
   if (step === "pace") {
     S.pace = { ...NO_PACE };
-    S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, elsewhere: S.trial?.elsewhere || null };
+    S.rehearsal = S.trial;
+    S.trial = { ...NO_TRIAL, line: S.trial?.line || 0 };
   }
   if (step !== "microphone") stopLive();
   drawSetup();
@@ -1002,7 +1092,12 @@ async function endSetup() {
   endingSetup = true;
   updateSetup();
   try {
-    await sendJson("/api/setup", "POST", { state: "done" }, { within: SETUP_SAVE_MS });
+    const verified = !pendingCheck();
+    // "done" dismisses setup. Only a confirmed, automatic paste earns the separate check.
+    if (S.firstSetup && verified) await sendJson("/api/setup", "POST", { step: HOME_UPDATE });
+    const step = verified ? "paste-verified" : S.firstSetup ? HOME_UPDATE : null;
+    await sendJson("/api/setup", "POST", { state: "done", ...(step ? { step } : {}) }, { within: SETUP_SAVE_MS });
+    if (step && S.setup && !S.setup.steps.includes(step)) S.setup.steps.push(step);
   } catch (error) {
     showToast(`Setup wasn’t saved. ${error.message}`, "error");
     return false;
@@ -1012,6 +1107,10 @@ async function endSetup() {
   }
   leaveSetup();
   S.setupOpen = false;
+  S.setupCheck = null;
+  S.firstSetup = S.repair = S.recheck = false;
+  S.step = "";
+  S.trial = S.rehearsal = null;
   if (S.setup) S.setup.state = "done";
   nodes.scroller.scrollTop = 0;
   mountPage();
@@ -1024,6 +1123,23 @@ async function endSetup() {
 
 async function setupAction(action, target) {
   switch (action) {
+    case "setup-access": {
+      const key = target.dataset.key;
+      if (!mac() || !["accessibility", "input_monitoring"].includes(key) || S.step !== "access"
+          || !S.setup?.access?.some((item) => item.key === key && item.state === "needed")) break;
+      S.requestedAccess ||= new Set();
+      if (S.requestedAccess.has(key)) break;
+      S.requestedAccess.add(key);
+      updateSetup();
+      try {
+        await sendJson("/api/setup/access", "POST", { key });
+        await loadSetup();
+      } catch {
+        showToast("Open System Settings to allow access for Talkies.", "error");
+      }
+      if (region("setup")) updateSetup();
+      break;
+    }
     case "setup-example": {
       const line = Number(target.dataset.line);
       if (S.step !== "try" || !canChooseTrial() || ![0, 3, 4].includes(line)) break;
@@ -1047,9 +1163,14 @@ async function setupAction(action, target) {
       // Pressed in the list it stays where it was pressed; from inside a step it moves on there.
       openStep(target.dataset.step, { focus: target.dataset.focus ? "list" : "title" });
       break;
+    case "setup-repair":
     case "setup-open":
       S.setupOpen = true;
-      S.step = target.dataset.step || "";
+      S.repair = action === "setup-repair";
+      S.recheck = S.repair || !target.dataset.step;
+      S.step = S.repair ? setupBlocker() || "model" : target.dataset.step || "model";
+      Object.assign(S, { trial: null, rehearsal: null, meter: null, micHeard: false, micAsked: false, keySeen: false, keyBase: null, liveSetup: null });
+      nodes.scroller.scrollTop = 0;
       if (S.page === "home") mountPage();
       else go("home");
       break;

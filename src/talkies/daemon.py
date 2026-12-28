@@ -11392,7 +11392,9 @@ class Daemon:
         self.service.hold_hotkey_changed = self._hold_hotkey_changed
         self.service.listen_again = functools.partial(self._hold_hotkey_changed, True, ask=False)
         self.key_watch.start()
-        self._hold_hotkey_changed(True)
+        # Setup explains access before the user asks macOS for it. Already allowed keys
+        # still work at login, and the listener recovers when access is granted later.
+        self._hold_hotkey_changed(True, ask=False)
         self._open_dashboard()
         # A mute left behind by a crash or a forced quit.
         self.service.speakers.restore()

@@ -30,7 +30,9 @@ Codex have their own sign-in and usage terms.
 
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
 window and carry on later: it opens where you left off. **Go through setup again**, in Settings
-under General, opens it.
+under General, starts with a review of your speech model. You can use the downloaded files
+and keep your existing settings and History. If dictation loses access after an update, choose
+**Check dictation** on Home to review just the model, permissions, microphone, key and paste.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
 - **Speech model.** Choose your language before downloading. For Hindi or Hinglish, choose
@@ -40,7 +42,8 @@ under General, opens it.
   model to be ready before **Try it**. If an installed model already works, the upgrade
   is optional. If the files arrived but the model failed to load, **Try again** uses the
   files on this computer.
-- **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
+- **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland). On a Mac, choose
+  **Request access** for each missing permission, then **Open Settings** if needed. Each
   is ticked within a few seconds of being allowed, and Talkies starts hearing the talk key without
   a restart where the system lets it. Where macOS only tells an app when it starts, Talkies starts
   again by itself, and the page says so. On Wayland, joining the `input` group needs you to log
@@ -71,8 +74,9 @@ under General, opens it.
   **Code prompt** or **Follow-up** before you start. Talkies shows the words and what it
   tidied. To check a real destination, open a blank document in another app and dictate there.
   Return to setup and confirm whether your words appeared. **No, help me** shows how to
-  retry. **Copy saved words** puts the text on the clipboard. You can finish setup without
-  confirming a paste.
+  retry. **Copy saved words** puts the text on the clipboard. To check automatic pasting,
+  dictate again and confirm the words appeared without copying. **Finish later** returns
+  to Home and leaves the check incomplete. You can repeat it from Settings.
   If nothing arrives it says what failed: the key wasn't seen, the microphone was silent (with its
   name, and another to choose), no words were heard, the cursor had left the field, or the paste
   was blocked. **Try again** gives you the same line.
@@ -2565,8 +2569,8 @@ The permissions macOS asks for depend on the features you use.
 
 | Permission | Why | When it is asked |
 | --- | --- | --- |
-| **Input Monitoring** | hearing the talk key anywhere | when Talkies starts |
-| **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
+| **Input Monitoring** | hearing the talk key anywhere | when you request access or turn on the talk key |
+| **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when you request access or turn on the talk key |
 | **Microphone** | recording | when you press **Allow the microphone** in setup, check sound or first record |
 | **System Audio Recording** | capturing what the Mac plays in meetings | the first time a sound check or meeting uses the built-in call input |
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |

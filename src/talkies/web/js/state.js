@@ -36,6 +36,9 @@ const S = {
   // from Settings, whatever the service says.
   setup: undefined,
   setupOpen: false,
+  repair: false, // shorter setup after a permission, talk key or model stops working
+  recheck: false, // test the microphone and key afresh in a replay or repair
+  firstSetup: false,
   step: "",
   trial: null, // the rehearsal: { phase, item, text, ... }
   keep: { ask: null, days: 0, asked: false }, // what to keep: a choice waiting for its confirm
@@ -255,7 +258,9 @@ function route() {
   S.arriving = "";
   if (S.page !== "home") {
     leaveSetup();
+    if (S.setupOpen) S.step = "";
     S.setupOpen = false;
+    S.repair = S.recheck = false;
   }
   showSide(false, { back: false });
   // What plays goes on only where its player is.

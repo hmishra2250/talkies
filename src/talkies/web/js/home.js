@@ -84,6 +84,7 @@ function mountHome() {
   nodes.page.innerHTML = `<div class="head home-head"><div data-region="home-top"></div><div class="home-do"><span data-region="home-talk"></span><span class="acts" data-region="home-acts"></span></div></div>
     <div data-region="home-next"></div>
     <div data-region="home-fix"></div>
+    <div data-region="home-whats-new"></div>
     <div class="home-two"><div data-region="home-memory"></div><div data-region="home-recent"></div></div>
     <div data-region="home-ask"></div>
     <div class="home-foot"><div data-region="home-words"></div><div data-region="home-left"></div></div>`;
@@ -106,6 +107,7 @@ function updateHome() {
   paint("home-acts", homeActs());
   paint("home-next", !["recording", "next"].includes(leading()) && S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : "");
   paint("home-fix", homeRows());
+  paint("home-whats-new", homeUpdates());
   paintAsk();
   paint("home-memory", homeMemory());
   paint("home-recent", homeRecent());
@@ -248,6 +250,7 @@ async function startNext(target) {
 let homeRead = 0;
 async function pollHome() {
   if (settingUp()) return;
+  if (Date.now() - (S.setupAt || 0) > SETUP_STATUS_MS) await loadSetup();
   if (S.service?.state === "recording") await loadLive();
   if (Date.now() - homeRead > 30000) await Promise.all([loadRecall(), loadNotesModel()]);
   if (S.page === "home") updatePage();
@@ -291,6 +294,43 @@ function homeRows() {
   return rows ? `<div class="grp todo fix">${rows}</div>` : "";
 }
 
+// A significant update is explained once, when there is no immediate problem to solve.
+// Only dismissal is kept, and a failed save leaves the explanation available to try again.
+const HOME_UPDATE = "updates-2026-12";
+let homeUpdateSaving = false;
+
+function homeUpdates() {
+  const service = S.service || {};
+  if (settingUp() !== false || !S.setup?.steps || Number(S.count) <= 0 || S.setup.steps.includes(HOME_UPDATE)
+    || S.offline || document.hidden || service.state !== "idle" || service.busy
+    || service.writing_up?.length || service.separating?.length || !modelState(service).usable
+    || !stepDone("access") || homeFix() || leading() === "delivery") return "";
+  return `<section aria-labelledby="home-update-title"><div class="sh"><h2 id="home-update-title">What’s new in Talkies</h2><button type="button" class="link" data-action="home-update-dismiss"${homeUpdateSaving ? " disabled" : ""}>${homeUpdateSaving ? "Saving…" : "Got it"}</button></div>
+    <div class="grp todo">${homeRow(svg("search"), "Check the details", "Open a recording and choose Check details to review numbers, addresses and code before using the text.", '<button type="button" class="btn" data-page-link="history">Open History</button>')}
+    ${homeRow(svg("book"), "Reuse a phrase", "Save a recording’s words as a snippet, then copy it from Dictionary or the command palette.", '<button type="button" class="btn" data-page-link="dictionary">Open Dictionary</button>')}
+    ${homeRow(svg("info"), "Recover a missed paste", "When a paste can’t be confirmed, Home offers the saved recording so you can review and copy the words.", "")}</div></section>`;
+}
+
+async function dismissHomeUpdate() {
+  if (homeUpdateSaving || !S.setup || S.setup.steps.includes(HOME_UPDATE)) return;
+  homeUpdateSaving = true;
+  updateHome();
+  try {
+    await sendJson("/api/setup", "POST", { step: HOME_UPDATE });
+    if (S.setup && !S.setup.steps.includes(HOME_UPDATE)) S.setup.steps.push(HOME_UPDATE);
+    if (S.page === "home") {
+      updateHome();
+      focusPage();
+      tellReader("What’s new dismissed. The features are available in History and Dictionary.");
+    }
+  } catch (error) {
+    showToast(`Couldn’t save your choice. ${error.message}`, "error");
+  } finally {
+    homeUpdateSaving = false;
+    if (S.page === "home") updateHome();
+  }
+}
+
 // What went wrong, each with its one way out.
 function homeFix() {
   const service = S.service || {};
@@ -298,15 +338,17 @@ function homeFix() {
   const rows = [];
   if (homeError) rows.push(homeRow(svg("info"), "Couldn’t load your latest work", S.recall ? "Showing the last loaded work. Try again for the latest changes." : "Your saved recordings are still in History. Try again to load Home.", '<button type="button" class="btn" data-action="home-refresh">Try again</button>'));
   if (!S.offline && (service.model_ready === false || service.model_upgrade || fetching)) rows.push(modelStep(service, false));
-  const asked = (S.setup?.access || []).filter((item) => item.state === "needed");
-  const allow = '<button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button>';
-  if (asked.some((item) => item.key === "microphone")) {
-    rows.push(homeRow('<span class="tick"></span>', "Talkies can’t hear you yet", "macOS isn’t letting it use the microphone.", allow));
-  }
-  const needed = asked.filter((item) => item.key !== "microphone");
-  // On a Mac the banner above the page says so already.
-  if (needed.length && !service.permissions) {
-    rows.push(homeRow('<span class="tick"></span>', needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet", "", allow));
+  const blocker = setupBlocker();
+  if (blocker && service.state !== "recording") {
+    const issue = blocker === "key" ? "Talkies can’t hear the talk key yet"
+      : blocker === "model" ? "Check your speech model"
+      : S.setup.talk_key?.needs_restart ? "Talkies needs a restart"
+      : onlyMicLeft(S.setup.access) ? "Microphone access not requested"
+      : "Dictation needs permission";
+    const detail = blocker === "access" && !S.setup.talk_key?.needs_restart
+      ? S.setup.access.filter(lacking).map((item) => ACCESS[item.key]?.[0] || (item.key === "keyboards" ? "Keyboard" : "Pasting")).join(", ")
+      : "Check the model, microphone, talk key and pasting.";
+    rows.push(homeRow(svg("info"), issue, esc(detail), '<button type="button" class="btn" data-action="setup-repair">Check dictation</button>'));
   }
   const lost = S.recall?.to_retry;
   if (lost?.count) rows.push(lostRow(lost));
@@ -495,6 +537,7 @@ async function homeAction(action, target) {
   else if (action === "home-next") await startNext(target);
   else if (action === "home-retry") await retryLost(Number(target.dataset.id));
   else if (action === "home-refresh") await retryHome();
+  else if (action === "home-update-dismiss") await dismissHomeUpdate();
   else if (action === "home-day") {
     const day = homeDay();
     if (day) await openDay(day);
