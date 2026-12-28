@@ -93,7 +93,9 @@ def test_cohere_does_not_hide_meeting_selection_errors(tmp_path, monkeypatch):
     assert instance.active is None
 
 
-def test_explicit_retry_discards_the_failed_meeting_engine(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unsupported", [None, "No MLX on this computer"])
+def test_explicit_retry_discards_the_failed_meeting_engine(tmp_path, monkeypatch, unsupported):
+    monkeypatch.setattr(nano, "unsupported", lambda: unsupported)
     instance, _ = _service(tmp_path, monkeypatch, dictation=nano.NANO_4BIT)
     instance.config.transcription.language = "en"
 

@@ -1660,7 +1660,9 @@ class TalkiesService:
             if not speech_model.runs_here(chosen):
                 label = speech_model.version_label(name)
                 return {"ok": False, "error": f"{label} can’t run on this computer"}
-            if name != speech_model.wanted(self.config.transcription):
+            # Cohere keeps a separate meeting engine even when dictation falls back to
+            # the same Parakeet weights. Retry the engine that failed.
+            if self._nano_dictation() or name != speech_model.wanted(self.config.transcription):
                 if speech_model.on_disk(name):
                     if self._meeting_load_failed():
                         self._drop_meeting(now=False)
