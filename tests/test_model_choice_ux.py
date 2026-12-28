@@ -205,3 +205,319 @@ return { retry: page().includes('data-action="speech-retry"'),
 """,
     )
     assert result == {"retry": False, "model": True, "pickers": 0}
+
+
+COHERE = """
+speech.models.push(
+  { value: "cohere-transcribe-2.0-nano-4bit", label: "Cohere Nano 4-bit",
+    description: "Small download and fast short dictation", experimental: true,
+    speaks: true, downloaded: false, size: 907e6, weights_size: 367e6, runtime_size: 540e6 },
+  { value: "cohere-transcribe-2.0-4bit", label: "Cohere Large 4-bit",
+    description: "Lower transcription errors in our tests, more memory and storage",
+    experimental: true, speaks: true, downloaded: false, size: 2164e6,
+    weights_size: 1624e6, runtime_size: 540e6 }
+);
+"""
+
+
+@pytest.mark.parametrize("where", ["settings", "setup"])
+@pytest.mark.parametrize(
+    ("model", "description", "weights"),
+    [
+        ("cohere-transcribe-2.0-nano-4bit", "Small download and fast short dictation", "367 MB"),
+        (
+            "cohere-transcribe-2.0-4bit",
+            "Lower transcription errors in our tests, more memory and storage",
+            "1.6 GB",
+        ),
+    ],
+)
+def test_cohere_choice_explains_scope_and_runtime_before_explicit_download(
+    tmp_path: Path, where: str, model: str, description: str, weights: str
+):
+    from test_web_setup import SETUP
+
+    if where == "settings":
+        fixture = (
+            SPEECH
+            + COHERE
+            + """
+let service = { state: "idle", model_ready: true, model: "parakeet-tdt-0.6b-v3" };
+H.routes["/api/health"] = () => ({ ok: true, service });
+await loadHealth();
+go("settings");
+await H.advance(0);
+const panel = () => page();
+"""
+        )
+    else:
+        fixture = (
+            SETUP
+            + SPEECH.split("const click =")[0]
+            + COHERE
+            + """
+setup.state = "started";
+await open();
+await step("model");
+const panel = () => part("step-main");
+"""
+        )
+    result = run_page(
+        tmp_path,
+        fixture
+        + f'await click({{ action: "speech-preview", model: "{model}" }});'
+        + """
+await H.advance(0);
+const preview = panel();
+const before = { changes: H.sent("/api/options").length,
+  downloads: H.sent("/api/model/download").length, chosen: speech.model };
+await click({ action: "speech-cancel" });
+const cancelled = { chosen: speech.model,
+  confirming: panel().includes('data-action="speech-confirm"') };
+"""
+        + f'chooseSpeech("model", "{model}");'
+        + """
+await click({ action: "speech-confirm" });
+return { preview, before, cancelled,
+  changes: H.sent("/api/options").map(r => r.body),
+  downloads: H.sent("/api/model/download").length };
+""",
+    )
+    assert description in result["preview"]
+    assert (
+        f"{weights} model files + about 540 MB for the shared Cohere runtime" in result["preview"]
+    )
+    assert "Experimental English dictation" in result["preview"]
+    assert "Meetings and voice notes use their own model" in result["preview"]
+    assert "Currently using Parakeet v3" in result["preview"]
+    assert result["before"] == {"changes": 0, "downloads": 0, "chosen": "auto"}
+    assert result["cancelled"] == {"chosen": "auto", "confirming": False}
+    assert result["changes"] == [{"key": "model", "value": model}]
+    assert result["downloads"] == 1
+
+
+def test_cohere_cached_selection_shows_its_limits_and_actual_fallback(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+speech.model = "cohere-transcribe-2.0-nano-4bit";
+speech.models = speech.models.map(choice => ({ ...choice, downloaded: true }));
+H.routes["/api/health"] = () => ({ ok: true, service: {
+  state: "idle", model: "parakeet-tdt-0.6b-v3", model_ready: true, model_loaded: true } });
+await loadHealth();
+go("settings");
+await H.advance(0);
+return { scope: page().includes("Experimental English dictation"),
+  active: page().includes("Currently using Parakeet v3"),
+  runtime: page().includes("shared Cohere runtime"),
+  confirm: page().includes('data-action="speech-confirm"') };
+""",
+    )
+    assert result == {"scope": True, "active": True, "runtime": False, "confirm": False}
+
+
+def test_cohere_download_labels_and_shared_installed_runtime_are_unambiguous(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+speech.models = speech.models.map(choice => ({ ...choice, runtime_size: 0 }));
+go("settings");
+await H.advance(0);
+pick("speech-model", "cohere-transcribe-2.0-4bit");
+return { labels: [modelName("cohere-transcribe-2.0-nano-4bit"),
+  modelName("cohere-transcribe-2.0-4bit"), modelName("cohere-transcribe-2.0-nano")],
+  weights: page().includes("1.6 GB model files"),
+  runtime: page().includes("shared Cohere runtime") };
+""",
+    )
+    assert result == {
+        "labels": ["Cohere Nano 4-bit", "Cohere Large 4-bit", "Cohere Nano"],
+        "weights": True,
+        "runtime": False,
+    }
+
+
+def test_cohere_suggestions_are_visible_without_opening_picker_and_respect_language(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+go("settings");
+await H.advance(0);
+const shown = page().includes('data-action="speech-preview"');
+speech.models = speech.models.map(choice =>
+  choice.experimental ? { ...choice, speaks: false } : choice);
+await loadSpeech();
+return { shown, after: page().includes('data-action="speech-preview"'),
+  disabled: options("speech-model").filter(o => o[0].startsWith("cohere-")).every(o => o[3]),
+  changes: H.sent("/api/options").length };
+""",
+    )
+    assert result == {"shown": True, "after": False, "disabled": True, "changes": 0}
+
+
+def test_cached_cohere_is_offered_once_through_the_existing_local_model_action(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+speech.cached_models = [{ value: "cohere-transcribe-2.0-nano-4bit",
+  label: "Cohere Nano 4-bit", bytes: 367e6 }];
+speech.models = speech.models.map(choice => choice.value === "cohere-transcribe-2.0-nano-4bit"
+  ? { ...choice, downloaded: true } : choice);
+go("settings");
+await H.advance(0);
+const cached = page();
+await click({ action: "speech-reuse", model: "cohere-transcribe-2.0-nano-4bit" });
+await H.advance(0);
+return { duplicate: cached.includes('aria-label="Choose Cohere Nano 4-bit"'),
+  cached: cached.includes('data-action="speech-reuse"'),
+  alternative: cached.includes('aria-label="Choose Cohere Large 4-bit"'),
+  downloads: H.sent("/api/model/download").length };
+""",
+    )
+    assert result == {"duplicate": False, "cached": True, "alternative": True, "downloads": 0}
+
+
+@pytest.mark.parametrize("model", ["cohere-transcribe-2.0-nano-4bit", "cohere-transcribe-2.0-4bit"])
+def test_cohere_default_meeting_choice_names_its_separate_engine_and_recovers_missing_model(
+    tmp_path: Path, model: str
+):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + f'speech.model = speech.in_use = "{model}";'
+        + """
+speech.meeting_model = "";
+speech.meeting_models = [
+  { value: "", label: "Parakeet v3",
+    description: "Parakeet v3 handles meetings and voice notes by default",
+    downloaded: true, speaks: true, runs: true },
+  { value: "parakeet-tdt-0.6b-v3", label: "Parakeet v3",
+    description: "25 European languages", downloaded: false, speaks: true, size: 2500e6 },
+];
+go("settings");
+await H.advance(0);
+const ready = { selected: options("meeting-model").find(o => o[2])[1],
+  independent: page().includes("Parakeet v3 handles meetings and voice notes by default"),
+  wrong: page().includes("Voice notes use the dictation model") };
+speech.meeting_needed = "parakeet-tdt-0.6b-v3";
+speech.meeting_notice = "Parakeet v3 isn’t downloaded. Meetings can use Whisper small.en";
+await loadSpeech();
+const missing = { offered: page().includes('data-action="meeting-model-download">Download<'),
+  wrong: /so meetings use Cohere/.test(page()),
+  notice: page().includes(speech.meeting_notice) };
+await click({ action: "meeting-model-download" });
+return { ready, missing, downloads: H.sent("/api/model/download").map(r => r.body) };
+""",
+    )
+    assert result == {
+        "ready": {"selected": "Parakeet v3", "independent": True, "wrong": False},
+        "missing": {"offered": True, "wrong": False, "notice": True},
+        "downloads": [{"for": "meetings"}],
+    }
+
+
+def test_both_cached_cohere_choices_remain_marked_experimental(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+speech.cached_models = speech.models.filter(c => c.experimental)
+  .map(c => ({ value: c.value, label: c.label, bytes: c.weights_size }));
+speech.models = speech.models.map(c => ({ ...c, downloaded: true }));
+go("settings");
+await H.advance(0);
+const cards = cachedModelChoices(speech);
+return { experimental: (cards.match(/Experimental English dictation/g) || []).length,
+  downloads: H.sent("/api/model/download").length,
+  duplicate: page().includes('data-action="speech-preview"') };
+""",
+    )
+    assert result == {"experimental": 2, "downloads": 0, "duplicate": False}
+
+
+def test_missing_runtime_installer_is_explained_before_confirmation_and_escaped(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+const choice = speech.models.find(c => c.value === "cohere-transcribe-2.0-nano-4bit");
+choice.runtime_note = "Install uv from docs.astral.sh/uv before downloading <model>";
+go("settings");
+await H.advance(0);
+pick("speech-model", choice.value);
+const before = page();
+choice.runtime_size = 0;
+updatePage();
+return { explained:
+  before.includes("Install uv from docs.astral.sh/uv before downloading &lt;model&gt;"),
+  raw: before.includes("downloading <model>"),
+  noLongerNeeded: !page().includes("Install uv"),
+  downloads: H.sent("/api/model/download").length };
+""",
+    )
+    assert result == {"explained": True, "raw": False, "noLongerNeeded": True, "downloads": 0}
+
+
+def test_failed_cached_meeting_model_offers_retry_without_claiming_a_download(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+speech.model = speech.in_use = "cohere-transcribe-2.0-nano-4bit";
+speech.meeting_model = "";
+speech.meeting_needed = "parakeet-tdt-0.6b-v3";
+speech.meeting_notice = "Parakeet v3 could not load. Meetings can use Whisper small.en";
+speech.meeting_load_failed = true;
+speech.meeting_models = [
+  { value: "", label: "Parakeet v3 (default)", description: "For meetings and voice notes",
+    downloaded: true, speaks: true },
+  { value: "parakeet-tdt-0.6b-v3", label: "Parakeet v3", downloaded: true, speaks: true },
+];
+go("settings");
+await H.advance(0);
+const before = page();
+await click({ action: "meeting-model-download" });
+return { retry: before.includes('data-action="meeting-model-download">Try again<'),
+  next: before.includes("Retry when you start the next recording. No download needed."),
+  wrong: before.includes("so meetings use Cohere"),
+  requests: H.sent("/api/model/download").map(r => r.body) };
+""",
+    )
+    assert result == {
+        "retry": True,
+        "next": True,
+        "wrong": False,
+        "requests": [{"for": "meetings"}],
+    }
+
+
+def test_changing_to_default_meetings_with_cohere_names_parakeet_in_confirmation(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + COHERE
+        + """
+S.speech = { ...speech, model: "cohere-transcribe-2.0-nano-4bit", meeting_model: "",
+  meeting_models: [{ value: "", label: "Parakeet v3 (default)" }] };
+const cohere = modelsChanged({ model: S.speech.model, meeting_model: "whisper:small.en" });
+S.speech.model = "whisper:small.en";
+const other = modelsChanged({ model: S.speech.model, meeting_model: "whisper:small" });
+return { cohere, other };
+""",
+    )
+    assert result == {
+        "cohere": "Meetings now use Parakeet v3 (default)",
+        "other": "Meetings now use the same model as dictation",
+    }

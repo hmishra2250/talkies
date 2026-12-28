@@ -40,15 +40,18 @@ function speechRows(speech, service, loaded) {
     disabled: !choice.speaks && choice.value !== speech.model,
     text: modelText(choice),
   }));
-  const chosenModel = models.find((choice) => choice.value === speech.model);
-  const active = service.model_upgrade && (speech.in_use || service.model);
-  const modelDetail = `${chosenModel ? `${chosenModel.description}. ` : ""}${loaded}${active ? `. Currently using ${modelName(active)}` : ""}`;
+  const chosenModel = models.find((choice) => choice.value === model);
+  const active = speech.in_use || service.model;
+  const differs = service.model_ready !== false && active && (service.model_upgrade || (model !== "auto" && active !== model));
+  const modelDetail = `${speechModelDetail(chosenModel)}${loaded}${differs ? `. Currently using ${modelName(active)}` : ""}`;
   const rows = [
     settingRow("microphone", "Microphone", microphoneDetail(speech), pick("speech-microphone", "Microphone", microphoneChoices(speech), microphoneNow(speech)), { tone: speech.microphone_missing ? " warn" : "" }),
     settingRow("language", "Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
     settingRow("model", "Speech model", modelDetail, pick("speech-model", "Speech model", modelChoices, model)),
   ];
-  if (!pending && !["downloading", "loading"].includes(service.model_download?.state)) rows.push(cachedModelChoices(speech));
+  if (!pending && !["downloading", "loading"].includes(service.model_download?.state)) {
+    rows.push(speechModelSuggestions(speech), cachedModelChoices(speech));
+  }
   // A choice for meetings waits under Meetings (meetingModelRows), not here.
   const waiting = pending && pending.key !== "meeting_model" && speechNeeds(speech, pending);
   if (waiting) {
@@ -70,6 +73,35 @@ function speechRows(speech, service, loaded) {
   }
   if (speech.pending && service.state === "recording") rows.push(`<div class="fr"><span><b>Applies when this recording ends</b></span><span></span></div>`);
   return rows;
+}
+
+// The same model explanation before confirmation in Settings and setup.
+function speechModelDetail(choice) {
+  if (!choice) return "";
+  const sentences = [String(choice.description || "").replace(/[.\s]+$/, "")];
+  if (choice.experimental && /^cohere-/.test(choice.value) && !/experimental/i.test(choice.description || "")) {
+    sentences.push("Experimental English dictation. Meetings and voice notes use their own model");
+  }
+  if (!choice.downloaded && choice.weights_size) {
+    sentences.push(`${sizeLabel(choice.weights_size)} model files${choice.runtime_size ? ` + about ${sizeLabel(choice.runtime_size)} for ${/^cohere-/.test(choice.value) ? "the shared Cohere runtime" : "its runtime"}` : ""}`);
+  }
+  if (!choice.downloaded && choice.runtime_size && choice.runtime_note) {
+    sentences.push(String(choice.runtime_note).replace(/[.\s]+$/, ""));
+  }
+  return sentences.filter(Boolean).map(sentence => `${sentence}. `).join("");
+}
+
+function speechModelSuggestions(speech, setup = false) {
+  const choices = (speech?.models || []).filter(choice => choice.speaks
+    && ["cohere-transcribe-2.0-nano-4bit", "cohere-transcribe-2.0-4bit"].includes(choice.value)
+    && choice.value !== speech.model
+    && !(speech.cached_models || []).some(cached => cached.value === choice.value));
+  if (!choices.length) return "";
+  const detail = "Experimental English dictation. Nano uses less space and is suited to short dictation. Large had fewer transcription errors in our tests.";
+  const buttons = choices.map(choice => `<button type="button" class="btn" data-action="speech-preview" data-model="${esc(choice.value)}" aria-label="Choose ${esc(choice.label)}">Choose ${esc(choice.label.replace(/^Cohere /, ""))}</button>`).join("");
+  return setup
+    ? `<div class="model-offer"><div><b>Try Cohere</b></div><p class="p">${detail}</p><div class="acts">${buttons}</div></div>`
+    : `<div class="fr"><span><b>Try Cohere</b><span class="s">${detail}</span></span><span class="acts" style="margin:0">${buttons}</span></div>`;
 }
 
 // The microphone picker's parts, for Settings and for setup's own step.
@@ -125,11 +157,12 @@ function meetingModelRows(speech, service) {
   const pending = S.speechPending?.key === "meeting_model" ? S.speechPending : null;
   const current = pending ? pending.value : speech.meeting_model || "";
   const dictating = modelName(speech.in_use || service.model);
+  const cohere = /^cohere-/.test(speech.model || "");
   const languageName = (speech.languages || []).find((choice) => choice.value === speech.language)?.label || speech.language;
   const options = choices
     .map((choice) => {
       const text = choice.value === ""
-        ? `Same as dictation${dictating ? ` (${dictating})` : ""}`
+        ? cohere ? `${choice.label}${choice.downloaded ? "" : ` (not downloaded${choice.size ? `, ${sizeLabel(choice.size)}` : ""})`}` : `Same as dictation${dictating ? ` (${dictating})` : ""}`
         : !choice.speaks
           ? `${choice.label} (${speech.language === "auto" ? "English only" : `not for ${languageName}`})`
           : choice.downloaded
@@ -142,9 +175,10 @@ function meetingModelRows(speech, service) {
   const chosen = choices.find((choice) => choice.value === (speech.meeting_model || ""));
   const notice = speech.meeting_notice;
   const detail = notice
-    ? `${notice}, so meetings use ${dictating || "the dictation model"}.`
+    ? cohere ? notice : `${notice}, so meetings use ${dictating || "the dictation model"}.`
     : chosen && chosen.value
       ? `${chosen.description}. Used from the next meeting`
+      : cohere ? chosen?.description || "Meetings and voice notes use Parakeet v3"
       : "Voice notes use the dictation model";
   const rows = [
     ...speechStatusRows("meeting_model_status"),
@@ -157,12 +191,17 @@ function meetingModelRows(speech, service) {
     );
   }
   const download = service.model_download || {};
+  const needed = choices.find(choice => choice.value === speech.meeting_needed) || chosen;
   const fetching = service.model_download_for === "meetings" && download.model === speech.meeting_needed && ["downloading", "loading", "failed"].includes(download.state);
   if (fetching) {
     rows.push(speechDownloadRow(download, "meeting-model-download"));
-  } else if (!waiting && notice && chosen?.value && chosen.speaks && chosen.runs !== false && !chosen.downloaded) {
+  } else if (!waiting && notice && needed?.value && needed.speaks && needed.runs !== false && (!needed.downloaded || speech.meeting_load_failed)) {
+    const retry = speech.meeting_load_failed && needed.downloaded;
+    const title = retry ? `Try ${needed.label} again` : `Download ${needed.label}`;
+    const detail = retry ? "Retry when you start the next recording. No download needed."
+      : `${needed.size ? `${sizeLabel(needed.size)}. ` : ""}Meetings use it once it’s here`;
     rows.push(
-      `<div class="fr"><span><b>Download ${esc(chosen.label)}</b><span class="s">${chosen.size ? `${esc(sizeLabel(chosen.size))}. ` : ""}Meetings use it once it’s here</span></span><button type="button" class="btn pri" data-action="meeting-model-download">Download</button></div>`,
+      `<div class="fr"><span><b>${esc(title)}</b><span class="s">${esc(detail)}</span></span><button type="button" class="btn pri" data-action="meeting-model-download">${retry ? "Try again" : "Download"}</button></div>`,
     );
   }
   return rows;
@@ -247,9 +286,11 @@ function chooseSpeech(key, value) {
 function modelsChanged(was) {
   const { model, models = [], meeting_model: meetings, meeting_models: forMeetings = [] } = S.speech || {};
   const label = (choices, value) => choices.find((choice) => choice.value === value)?.label || value;
+  const meetingDefault = /^cohere-/.test(model || "")
+    ? label(forMeetings, "") || "Parakeet v3" : "the same model as dictation";
   return [
     model && model !== was.model ? `The speech model is now ${label(models, model)}` : "",
-    meetings === was.meeting_model || meetings === undefined ? "" : meetings ? `Meetings now use ${label(forMeetings, meetings)}` : "Meetings now use the same model as dictation",
+    meetings === was.meeting_model || meetings === undefined ? "" : meetings ? `Meetings now use ${label(forMeetings, meetings)}` : `Meetings now use ${meetingDefault}`,
   ].filter(Boolean).join(". ");
 }
 
@@ -294,7 +335,12 @@ function availableCachedModels(speech) {
 function cachedModelChoices(speech) {
   const models = availableCachedModels(speech);
   if (!models.length) return "";
-  return `<div class="grp"><div class="fr"><span><b>Already on this computer</b><span class="s">Use an existing speech model without a download. Its files stay where they are.</span></span></div>${models.map(m => `<div class="fr"><span><b>${esc(m.label)}</b><span class="s">${esc(sizeLabel(m.bytes))} already here · no download</span></span><button type="button" class="btn" data-action="speech-reuse" data-model="${esc(m.value)}"${S.setupSavingSpeech ? " disabled" : ""}>Use this model</button></div>`).join("")}</div>`;
+  const cards = models.map(model => {
+    const choice = (speech.models || []).find(item => item.value === model.value);
+    const detail = choice?.experimental ? speechModelDetail({ ...choice, downloaded: true }).trim() : "";
+    return `<div class="fr"><span><b>${esc(model.label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}<span class="s">${esc(sizeLabel(model.bytes))} already here · no download</span></span><button type="button" class="btn" data-action="speech-reuse" data-model="${esc(model.value)}"${S.setupSavingSpeech ? " disabled" : ""}>Use this model</button></div>`;
+  });
+  return `<div class="grp"><div class="fr"><span><b>Already on this computer</b><span class="s">Use an existing speech model without a download. Its files stay where they are.</span></span></div>${cards.join("")}</div>`;
 }
 
 async function reuseSpeechModel(value) {

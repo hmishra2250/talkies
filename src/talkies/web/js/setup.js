@@ -381,7 +381,9 @@ function setupModelChoices(pending) {
   };
   const select = pick("language", "Language", languages, language)
     + (pending?.key === "language" ? "" : pick("model", "Speech model", models.filter((m) => m.speaks), model));
-  return select ? `<div class="model-pick">${select}</div>` : "";
+  const selected = !pending && models.find(choice => choice.value === model);
+  const detail = speechModelDetail(selected);
+  return select ? `<div class="model-pick">${select}</div>${detail ? `<p class="p dim">${esc(detail.trim())}</p>` : ""}` : "";
 }
 
 function viewModel() {
@@ -421,11 +423,13 @@ function viewModel() {
     const action = pending || !ready || service.model_upgrade || failed;
     html = why + (meeting ? "" : setupModelChoices(pending));
     html += cached;
+    if (!meeting && !pending) html += speechModelSuggestions(S.speech, true);
     if (ready) html += `<p class="state ok">${svg("check")}Downloaded. ${esc(model.name)} is ready on ${where()}.</p>`;
+    else if (pending && model.usable) html += `<p class="p dim">Currently using ${esc(model.name)}. It stays available while your new model is prepared.</p>`;
     if (meeting) {
       html += '<p class="state">A meeting model is downloading. You can choose another model when it finishes.</p>';
     } else if (action) {
-      const detail = model.loadFailed && !pending ? "Try loading the files already here." : choice?.description
+      const detail = model.loadFailed && !pending ? "Try loading the files already here." : speechModelDetail(choice).trim()
         || (/^Parakeet v3$/i.test(name) ? "Supports 25 European languages. For Hindi or Hinglish, choose Hindi." :
           /^Qwen3-ASR/i.test(name) ? "For Hindi, English or both in one sentence. Also installs PyTorch if needed." : "");
       const label = pending ? "Download and use" : failed ? "Try again" : ready ? "Download upgrade" : "Download";

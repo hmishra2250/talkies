@@ -464,6 +464,9 @@ async function onClick(event) {
     case "speech-reuse":
       await reuseSpeechModel(target.dataset.model);
       break;
+    case "speech-preview":
+      chooseSpeech("model", target.dataset.model);
+      break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
       break;
