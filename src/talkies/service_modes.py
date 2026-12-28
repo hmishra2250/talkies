@@ -13,7 +13,7 @@ from . import command_key, languages, modes, nano, sites, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
-from .platform import tilde
+from .platform import settings_page, tilde
 from .transforms import guess
 
 if TYPE_CHECKING:
@@ -334,8 +334,8 @@ class ServiceModes:
             elif problem := service._meeting_problem(chosen):
                 if service._nano_dictation():
                     said.append(
-                        f"{problem}. This mode needs a local meeting model; "
-                        "download one in Settings."
+                        f"{problem}. This mode needs a local meeting model. "
+                        f"Download one in {settings_page()}."
                     )
                 else:
                     said.append(f"{problem}, so this mode uses dictation’s speech model.")

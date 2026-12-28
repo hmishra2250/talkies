@@ -978,7 +978,7 @@ class MeetingEngine:
         if not failure:
             return None
         if self.failure and self._dictation is None:
-            return f"{failure}. Download a meeting model in Settings to transcribe this recording."
+            return f"{failure}. Download a meeting model in {settings_page()} to retry."
         return f"{failure}, so meetings use {speech_model.version_label(current)}"
 
     def load(self) -> None:
@@ -1405,9 +1405,7 @@ class TalkiesService:
             if speech_model.ready(config):
                 label = speech_model.version_label(key[0])
                 return engine, f"{problem}, so meetings use {label}"
-            return engine, (
-                f"{problem}. Download a meeting model in Settings to transcribe this recording."
-            )
+            return engine, (f"{problem}. Download a meeting model in {settings_page()} to retry.")
 
     def _drop_meeting(self, *, now: bool = True) -> None:
         """Let go of the transcriber made for meetings. ``now``: it is closed at once (_close_apart)
