@@ -332,7 +332,13 @@ class ServiceModes:
                     "Meetings have no speech model of their own, so this mode uses dictation’s."
                 )
             elif problem := service._meeting_problem(chosen):
-                said.append(f"{problem}, so this mode uses dictation’s speech model.")
+                if service._nano_dictation():
+                    said.append(
+                        f"{problem}. This mode needs a local meeting model; "
+                        "download one in Settings."
+                    )
+                else:
+                    said.append(f"{problem}, so this mode uses dictation’s speech model.")
         # Asked only for a mode that names a model, and where editing stays on this computer.
         asked = mode.local_model and not service._cloud_choice()[0]
         if asked and (problem := service.no_such_editor(mode.local_model)):
