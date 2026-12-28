@@ -235,3 +235,31 @@ return { playing: S.playing, at: nodes.player.currentTime };
 """,
     )
     assert result == {"playing": None, "at": 30}
+
+
+@pytest.mark.parametrize("come_back", [False, True])
+def test_leaving_note_cancels_pending_resume_even_if_selected_again(
+    tmp_path: Path, come_back: bool
+):
+    result = run_page(
+        tmp_path,
+        PLAYER
+        + """
+const item = serve(talk({}, {mode:"note",duration_seconds:900}));
+go("notes");
+await H.advance(0);
+await leaveAt(item, 200);
+let finish;
+H.routes["/api/transcripts/7"] = () => new Promise(resolve => { finish = resolve; });
+const pending = resumeListening(item);
+await H.settle();
+go("home"); await H.advance(0);
+"""
+        + ('go("notes"); await H.advance(0);' if come_back else "")
+        + """
+finish({ ok: true, item });
+await pending;
+return {playing:S.playing,paused:nodes.player.paused};
+""",
+    )
+    assert result == {"playing": None, "paused": True}

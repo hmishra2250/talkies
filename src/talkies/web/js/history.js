@@ -46,18 +46,25 @@ function updateHistory() {
   detail.hidden = narrow() && !page;
   const notes = notesOnly();
   const above = (notes ? noteTop() : `<div data-region="files"></div>${failureKinds()}${discardedNote()}`) + historyScope();
+  // The place field lives in the list. While it has focus draw() intentionally defers
+  // replacing the parent, so update the matching rows independently of that field.
+  const results = (html) => {
+    if (!S.hist.placeOpen) return draw(list, above + html);
+    draw(list, `${above}<div data-region="hist-results">${html}</div>`);
+    if (document.activeElement?.dataset?.input === "hist-place") draw(region("hist-results"), html);
+  };
   if (!S.hist.loaded) {
-    draw(list, `${above}<p class="empty">Loading…</p>`);
+    results('<p class="empty">Loading…</p>');
     draw(detail, "", { now: true });
     return;
   }
   if (S.hist.error) {
-    draw(list, `${above}${historyLoadError(S.hist.error, false)}`);
+    results(historyLoadError(S.hist.error, false));
     draw(detail, "", { now: true });
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : discardedEnd()}`);
+    results(nothingHere() + (notes ? noteFoot() : discardedEnd()));
     paintFiles();
     draw(detail, "", { now: true });
     return;
@@ -66,7 +73,7 @@ function updateHistory() {
   const stop = (item || inSight()[0])?.id; // the row that Tab comes to
   // What a search found is one list, each row with its day: a heading for every one of them
   // would leave room for half as many.
-  const found = Boolean(S.hist.query);
+  const found = Boolean(S.hist.query || S.hist.place?.trim());
   const oneDay = found && new Set(S.hist.items.map((entry) => isoDay(new Date(entry.created_at)))).size === 1; // then the time tells them apart
   const groups = [];
   for (const entry of kept) {
@@ -75,9 +82,7 @@ function updateHistory() {
     groups[groups.length - 1][1].push(entry);
   }
   const row = (entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found && (notes || !oneDay) });
-  draw(
-    list,
-    above +
+  results(
     (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}${readAsDay()}${S.hist.forms ? " with other forms of what you typed" : ""}</p>` : "") +
     groups
       .map(

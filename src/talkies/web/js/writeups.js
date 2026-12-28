@@ -94,14 +94,25 @@ async function setPrivate(target) {
   const said = (on) => (on ? "Private: kept away from AI assistants" : "Can be shared with assistants again");
   const put = (on) => async () => {
     await sendJson("/api/meeting/private", "POST", { ...body, private: on });
-    await sawPrivate(body.transcript_id);
+    await sawPrivate(body.transcript_id, on);
   };
-  await sawPrivate(body.transcript_id);
+  await sawPrivate(body.transcript_id, body.private);
   did({ item: body.transcript_id, said: `${said(body.private)}${pages ? "." : ""}${pagesSaid(pages)}`, undone: said(!body.private), back: put(!body.private), again: put(body.private) });
 }
 
-async function sawPrivate(id) {
-  if (id) await refreshWritten([id]);
+async function sawPrivate(id, on) {
+  if (id) {
+    // The privacy write has succeeded. Clear previews even if its follow-up read fails.
+    const item = knownItem(id) || S.recent?.find((one) => one.id === id);
+    if (item) replaceItem({ ...item, metadata: { ...item.metadata, private: on } });
+    else {
+      forgetPin(id);
+      forgetListeningPlace(id);
+    }
+    homeAsked++;
+    S.recall = null;
+    await refreshWritten([id]);
+  }
   if (S.page === "meetings") {
     await Promise.all([loadLive(), loadMeetings()]);
     mountMeetings();

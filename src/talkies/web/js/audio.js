@@ -92,9 +92,12 @@ async function resumeListening(item) {
   const identity = listeningIdentity(item);
   const request = seekRequest;
   const intent = ++resumeRequest;
+  const page = pageRevision;
+  const here = () => page === pageRevision && showsItem() && shownItem()?.id === item.id &&
+    request === seekRequest && intent === resumeRequest && listeningPlace(shownItem()) === at;
   try {
     const { item: current } = await getJson(`/api/transcripts/${item.id}`);
-    if (shownItem()?.id !== item.id || request !== seekRequest || intent !== resumeRequest) return;
+    if (!here()) return;
     if (!canResumeListening(current) || listeningIdentity(current) !== identity || current.text !== item.text) {
       forgetListeningPlace(item.id);
       paintResumeListening(item);
@@ -105,6 +108,7 @@ async function resumeListening(item) {
     await playFrom(current, at);
     paintResumeListening(item);
   } catch (error) {
+    if (!here()) return;
     if (error.body) forgetListeningPlace(item.id);
     paintResumeListening(item);
     showToast(`Can’t resume this recording: ${error.message}`, "error");

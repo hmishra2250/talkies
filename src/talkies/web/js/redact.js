@@ -139,6 +139,8 @@ async function previewRedact() {
 function forgetRedactedView(item) {
   const { id } = item;
   savedContentRevision += 1;
+  forgetListeningPlace(id);
+  forgetPin(id);
   cannot("Sensitive words were removed permanently, which cannot be undone");
   replaceEverywhere(item);
   S.drafts.delete(id);

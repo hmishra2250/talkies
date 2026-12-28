@@ -99,16 +99,17 @@ const beforeFill = S.words.snipAdapt.text;
 await press("snip-adapt-fill");
 const filled = S.words.snipAdapt.text;
 const filledDisabled = fillButton().disabled;
+const locked = region("snip-adapt").querySelector('[data-slot="0"]').disabled;
 editCopy(filled + "\nPersonal note.");
 fillValue(0, "Another client");
 await press("snip-adapt-fill");
 await send("snip-adapt", {});
-return { blocked, blankDisabled, filledDisabled, blockedRequests, beforeFill, filled,
+return { blocked, blankDisabled, filledDisabled, locked, blockedRequests, beforeFill, filled,
   sent, copies: adaptRequests(), snippets };
 """,
     )
     assert "Fill the named fields" in result["blocked"]
-    assert result["blankDisabled"] is result["filledDisabled"] is True
+    assert result["blankDisabled"] is result["filledDisabled"] is result["locked"] is True
     assert result["blockedRequests"] == []
     assert "{{client}}" in result["beforeFill"]
     assert result["filled"] == "Hi Priya $& <Acme>,\nThanks for today.\nBye Priya $& <Acme>"

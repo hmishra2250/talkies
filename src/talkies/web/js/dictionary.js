@@ -31,12 +31,12 @@ const dictionary = () => S.settings?.replacements || [];
 
 function mountDictionary() {
   Object.assign(S.words, { said: "", fresh: [], open: null, snipOpen: null, snipSaid: "" });
-  const draftFirst = Boolean(S.words.snipDraft);
+  const draftFirst = Boolean(S.words.snipDraft || S.words.snipAdapt);
   const snippetFields = `
     <div class="sh"><h2>Snippets</h2><span class="aside" data-region="snip-cap"></span></div>
+    <div data-region="snip-adapt"></div>
     <div data-region="snip-add"></div>
     <div data-region="snip-state" role="status"></div>
-    <div data-region="snip-adapt"></div>
     <div data-region="snips"></div>`;
   nodes.page.innerHTML = `
     ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
@@ -456,7 +456,7 @@ function updateSnippetState() {
   const problem = (trigger || (!draft && text)) && snippetProblem(trigger, text);
   const line = there
     ? `“${esc(there.trigger)}” is there already. <button type="button" class="link" data-action="snip-open" data-trigger="${esc(there.trigger)}">Show it</button>`
-    : problem || `${S.words.snipSaid ? `${S.words.snipSaid} ` : ""}${keyCap(cmd(), "↵")} adds it. Say the phrase in a dictation or a note, and your text is written in its place.`;
+    : problem || `${S.words.snipSaid ? `${S.words.snipSaid} ` : ""}${keyCap(cmd(), "↵")} adds it. Say the phrase to insert the saved text. Use {{name}} for a fill-in field with <b>Adapt a copy</b>. Voice and Copy insert {{name}} as written.`;
   const source = draft ? `<p class="wsay">Copied from ${esc(draft.source)}. Choose a phrase to say and review the text. Saved snippets stay in Dictionary until you delete them, even if you discard the recording.</p>` : "";
   paint("snip-state", `${source}<p class="wsay">${line}</p>`);
 }
@@ -529,6 +529,12 @@ function updateSnippetAdapt() {
   const box = region("snip-adapt");
   if (!box) return;
   const draft = S.words.snipAdapt;
+  const add = region("snip-add");
+  const adding = S.words.snipDraft || add?.querySelector('[name="trigger"]')?.value || add?.querySelector('[name="expansion"]')?.value;
+  for (const name of ["snip-add", "snip-state"]) {
+    const area = region(name);
+    if (area) area.hidden = Boolean(draft) && !adding;
+  }
   if (!draft) {
     if (box.innerHTML) box.innerHTML = "";
     return;
@@ -537,7 +543,7 @@ function updateSnippetAdapt() {
   if (!box.querySelector('[data-form="snip-adapt"]')) {
     box.innerHTML = `<form class="edit snip-adapt" data-form="snip-adapt" autocomplete="off" aria-label="${esc(`Adapt a copy of ${draft.trigger}`)}">
       <div class="snip-adapt-intro"><h3>Adapt “${esc(draft.trigger)}”</h3><p class="note">Personalize this copy. The saved snippet stays as it is, and saying “${esc(draft.trigger)}” still inserts the original text.</p><p class="note">This draft stays only in this window until you copy or close it. Copying puts it on your clipboard.</p></div>
-      ${draft.fields.length ? `<fieldset class="snip-adapt-fields"><legend>Fill in this copy</legend>${draft.fields.map((name, i) => `<label>${esc(name)}<input class="field" name="adapt-${i}" data-input="snip-adapt-value" data-slot="${i}" value="${esc(draft.values[i] || "")}" maxlength="4000" autocomplete="off"></label>`).join("")}<button type="button" class="btn" data-action="snip-adapt-fill">Fill fields</button><p class="note">Fill fields replaces matching names still present in your copy. After filling, make further changes in the text below.</p></fieldset>` : ""}
+      ${draft.fields.length ? `<fieldset class="snip-adapt-fields"><legend>Fill in this copy</legend>${draft.fields.map((name, i) => `<label>${esc(name)}<input class="field" name="adapt-${i}" data-input="snip-adapt-value" data-slot="${i}" value="${esc(draft.values[i] || "")}" maxlength="4000" autocomplete="off"></label>`).join("")}<button type="button" class="btn" data-action="snip-adapt-fill">Fill fields</button><p class="note">After applying a field, edit its value in Your copy below.</p></fieldset>` : ""}
       <label class="snip-adapt-copy">Your copy<textarea class="field" name="text" data-input="snip-adapt-text" maxlength="4000" rows="${Math.min(12, Math.max(4, draft.text.split("\n").length + 1))}" spellcheck="true" aria-describedby="snip-adapt-status">${esc(draft.text)}</textarea></label>
       <div class="snip-adapt-status" id="snip-adapt-status" data-region="snip-adapt-status" role="status" aria-live="polite"></div>
       <div class="acts" data-region="snip-adapt-actions"></div></form>`;
@@ -545,6 +551,10 @@ function updateSnippetAdapt() {
   const remaining = snippetFieldsIn(draft.text).map(snippetFieldName);
   const fill = box.querySelector('[data-action="snip-adapt-fill"]');
   if (fill) {
+    draft.fields.forEach((name, i) => {
+      const input = box.querySelector(`[data-slot="${i}"]`);
+      if (input) input.disabled = !remaining.includes(name);
+    });
     fill.disabled = !remaining.some((name) => draft.values[draft.fields.indexOf(name)]?.trim());
     fill.textContent = remaining.length ? "Fill fields" : "Fields filled";
   }
@@ -761,7 +771,7 @@ function wordInput(field) {
   const kind = field.dataset.input;
   if (kind === "snip-adapt-text" || kind === "snip-adapt-value") {
     const draft = w.snipAdapt;
-    if (!draft) return true;
+    if (!draft || field.disabled) return true;
     draft.version++;
     if (kind === "snip-adapt-text") {
       draft.text = field.value;

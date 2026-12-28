@@ -3,8 +3,7 @@
 /* ---------- actions ---------- */
 
 // ``at``: the line to show it at (a citation's): { start, end, speaker, quote, kind }.
-async function openItem(id, at = null) {
-  let item = knownItem(id);
+async function openItem(id, at = null, item = knownItem(id)) {
   if (!item) {
     try {
       item = (await getJson(`/api/transcripts/${id}`)).item;
@@ -21,7 +20,8 @@ async function openItem(id, at = null) {
   const all = page === "notes" ? "note" : "all";
   useList(page);
   if (page === "notes" && item.status === "cancelled") S.thrownOpen = true;
-  const shown = S.hist.filter === all && !S.hist.query && S.hist.loaded && !S.hist.stale;
+  const shown = S.hist.filter === all && !S.hist.query && historySearch() === "" && S.hist.loaded && !S.hist.stale;
+  clearHistScope();
   S.at = at && { ...at, id, fresh: true };
   S.sel = id;
   S.hist.filter = all;
@@ -95,6 +95,10 @@ function watchVoices(id) {
 }
 
 function replaceItem(updated) {
+  const old = knownItem(updated.id);
+  if (!canResumeListening(updated) || (old && (old.text !== updated.text || listeningIdentity(old) !== listeningIdentity(updated)))) forgetListeningPlace(updated.id);
+  refreshRecent(updated);
+  pinSourceChanged(old, updated);
   if (S.meeting?.id === updated.id) S.meeting.item = updated;
   for (const list of everyList()) {
     const at = list.findIndex((item) => item.id === updated.id);
@@ -166,6 +170,8 @@ async function deleteItem(item) {
   await withBusy(item, async () => {
     if (item.status !== "cancelled") await putStatus(item.id, "cancelled"); // only what is discarded is deleted
     const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
+    forgetListeningPlace(item.id);
+    forgetPin(item.id);
     S.deleting = null;
     cannot("It was deleted permanently, which can’t be undone");
     const rows = inSight();
@@ -189,6 +195,9 @@ async function joinParts(id, first) {
   updatePage();
   try {
     await sendJson("/api/meeting/join", "POST", { transcript_id: id });
+    forgetPin(id);
+    forgetListeningPlace(id);
+    forgetListeningPlace(first);
     S.meetings = null;
     S.insights.clear();
     cannot("Two parts joined into one meeting can’t be taken apart");

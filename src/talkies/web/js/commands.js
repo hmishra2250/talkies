@@ -18,6 +18,7 @@
    run      does it */
 
 Object.assign(IC, {
+  pin: '<path d="m14 3 7 7-3 1-4 4v4l-9-9h4l4-4zM9.5 14.5 3 21"/>',
   next: '<path d="m9 6 6 6-6 6"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
   bin: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12a1 1 0 0 0 1 1h7.4a1 1 0 0 0 1-1l.8-12"/>',
@@ -172,6 +173,7 @@ const COMMANDS = [
   // The dictation, note or meeting that is open.
   { id: "copy", group: THIS, name: "Copy", also: ["clipboard"], icon: "copy", when: () => Boolean(openThing()?.text), here: () => true, run: () => press("copy") },
   { id: "check-details", group: THIS, name: "Check details…", also: ["check numbers", "review email", "identifiers", "code", "written copy"], icon: "search", when: () => canCheckDetails(openThing()), here: () => true, run: () => press("check-details") },
+  { id: "pin-toggle", group: THIS, name: () => pinLabel(openThing()), also: ["bookmark", "favorite", "keep on home"], icon: "pin", when: () => canPin(openThing()), run: () => press("pin-toggle") },
   { id: "save-as-snippet", group: THIS, name: "Save as snippet…", also: ["reuse text", "spoken shortcut", "template"], icon: "book", when: () => canSnippet(openThing()), here: () => true, run: () => press("save-as-snippet") },
   { id: "copy-notes", group: THIS, name: "Copy the notes", also: ["summary", "write-up"], icon: "copy", when: () => isLong(openThing()) && Boolean(openThing().metadata?.summary), here: () => true, run: () => press("copy-notes") },
   { id: "read-out", group: THIS, name: () => (openThing()?.metadata?.summary ? "Read the notes aloud" : "Read it aloud"), also: ["speak", "listen", "voice", "say"], icon: "play", when: () => Boolean(openThing()) && canRead(openThing()), run: () => press("read-out") },
@@ -220,6 +222,8 @@ const COMMANDS = [
   { id: "never-send", group: CHANGE, name: () => (S.settings?.switches?.never_send ? "Allow sending again" : "Never send anything"), also: ["offline", "private", "privacy", "cloud", "local only"], icon: "lock", rare: true, when: () => "never_send" in (S.settings?.switches || {}), here: () => S.page === "left", run: () => setNeverSend(!S.settings.switches.never_send) },
   { id: "word", group: CHANGE, name: "Add a word to the dictionary", also: ["vocabulary", "spelling", "new word", "name"], icon: "book", when: () => !S.offline, here: () => S.page === "dictionary", ask: { hint: "The word, or what is heard -> what is meant", does: (typed) => wordSaid(typed), run: addWord } },
   { id: "word-lists", group: CHANGE, name: "Client and project dictionaries", also: ["client dictionary", "project dictionary", "client words", "client names", "named dictionary", "word list", "separate dictionary"], icon: "book", when: () => !S.offline, detail: () => "On the Modes page", run: () => openWordLists() },
+  { id: "open-pin", group: FIND, name: "Open a pinned item…", also: ["bookmark", "favorite"], icon: "pin", when: () => S.pins.length > 0, choices: () => S.pins.map(({ id, label }) => ({ id: `pin ${id}`, icon: "pin", name: label, run: () => openPin(id) })) },
+  { id: "adapt-snippet", group: FIND, name: "Adapt a snippet…", also: ["customize a copy", "fill template", "reuse a phrase"], icon: "book", when: () => snippets().length > 0, choices: () => snippets().map(({ trigger }, i) => ({ id: `adapt ${i}`, icon: "book", name: trigger, run: () => openSnippetAdapt(trigger) })) },
   { id: "copy-snippet", group: FIND, name: "Copy a snippet…", also: ["reuse a phrase", "copy template", "insert snippet"], icon: "book", when: () => snippets().length > 0, choices: () => snippets().map(({ trigger }, i) => ({ id: `snippet ${i}`, icon: "book", name: trigger, run: () => copySnippet(trigger) })) },
   { id: "snippet", group: CHANGE, name: "Add a snippet", also: ["shortcut text", "template", "expansion"], icon: "book", here: () => S.page === "dictionary", run: () => toField("dictionary", '[name="trigger"]') },
   { id: "todo-add", group: CHANGE, name: "Add a to-do", also: ["task", "reminder", "action item", "remember to"], icon: "tick", when: () => !S.offline, here: () => S.page === "todos", ask: ownAsk },

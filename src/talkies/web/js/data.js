@@ -157,9 +157,17 @@ async function loadInsights(days) {
   }
 }
 
+let recentAsked = 0;
 async function loadRecent() {
+  const asked = ++recentAsked;
   const response = await getJson("/api/history?mode=dictation&limit=8");
-  S.recent = response.items || [];
+  if (asked === recentAsked) S.recent = (response.items || []).filter(canPin);
+}
+
+function refreshRecent(item) {
+  if (item.mode !== "dictation" && !S.recent?.some((one) => one.id === item.id)) return;
+  recentAsked++;
+  if (S.recent) S.recent = S.recent.map((one) => one.id === item.id ? item : one).filter(canPin);
 }
 
 // Quick filters use the same server-side query language as typed searches, across all pages.

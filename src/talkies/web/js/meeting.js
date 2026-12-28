@@ -203,6 +203,7 @@ function moreMenu(item) {
       wantsNames(item, { all: true }) ? entry("mt-names", "Name the speakers…") : "",
       timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
+      canPin(item) ? entry("pin-toggle", pinLabel(item)) : "",
       canCheckDetails(item) ? entry("check-details", "Check details…") : "",
       canRedact(item) ? entry("redact-open", "Remove sensitive words…") : "",
       item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
