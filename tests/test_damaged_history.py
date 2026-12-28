@@ -89,7 +89,14 @@ def test_talkies_starts_keeps_the_old_file_and_what_can_be_read(
     assert len(kept) >= least
     for number, text, metadata in kept:
         assert text.startswith(f"Row {number}: ")
-        assert json.loads(metadata) == ({"private": True} if number % 10 == 0 else {})
+        original = f"Row {number}: " + "tea at four, " * 20
+        if text != original:
+            # A cut through a leaf page can leave the start of one row. Check the exact
+            # bytes left in the old file, independently of how many schema pages preceded it.
+            assert how is cut_in_half and original.startswith(text) and old.endswith(text.encode())
+            assert json.loads(metadata) == {"private": True, "history_partial": True}
+        else:
+            assert json.loads(metadata) == ({"private": True} if number % 10 == 0 else {})
 
     instance.handle({"command": "start", "mode": "dictation"})
     said = instance.handle({"command": "stop"})
@@ -423,3 +430,20 @@ def test_a_long_history_is_brought_over_in_seconds(tmp_path) -> None:
     began = time.monotonic()
     history_rescue.opened(database)
     assert time.monotonic() - began < 20
+
+
+@pytest.mark.parametrize("metadata", ["{}", "{", None, '{"title":"Check"}'])
+def test_recovered_zero_filled_text_keeps_only_the_readable_prefix_private(metadata) -> None:
+    row = {
+        "id": 127,
+        "mode": "note",
+        "text": "Review the latest " + "\0" * 61,
+        "metadata_json": metadata,
+        "created_at": "2026-12-01T10:00:00+00:00",
+    }
+    assert history_rescue._recording(row)
+    assert row["text"] == "Review the latest "
+    kept = json.loads(row["metadata_json"])
+    assert kept["private"] and kept["history_partial"]
+    if metadata and "title" in metadata:
+        assert kept["title"] == "Check"

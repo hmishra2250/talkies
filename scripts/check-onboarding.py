@@ -9,6 +9,7 @@ This checks the source dashboard. Packaged-app and genuine permission checks rem
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import selectors
@@ -17,9 +18,42 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def remove_work(work: Path) -> None:
+    """Chrome's children can briefly finish writing after the browser itself has exited."""
+
+    for attempt in range(5):
+        try:
+            shutil.rmtree(work)
+            return
+        except OSError as exc:
+            if exc.errno != errno.ENOTEMPTY or attempt == 4:
+                raise
+            time.sleep(0.1 * 2**attempt)
+
+
+@contextmanager
+def scenario_directory(scenario: str) -> Iterator[Path]:
+    work = Path(tempfile.mkdtemp(prefix=f"talkies-{scenario}-"))
+    failure: BaseException | None = None
+    try:
+        yield work
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        try:
+            remove_work(work)
+        except OSError as exc:
+            if failure is None:
+                raise
+            failure.add_note(f"Could not remove the temporary scenario directory {work}: {exc}")
 
 
 def main() -> None:
@@ -42,8 +76,8 @@ def main() -> None:
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     for scenario in ("onboarding", "everyday-mac", "everyday-gnome"):
-        with tempfile.TemporaryDirectory(prefix=f"talkies-{scenario}-") as folder:
-            check_scenario(browser, output, Path(folder), scenario)
+        with scenario_directory(scenario) as work:
+            check_scenario(browser, output, work, scenario)
     print(f"Onboarding and everyday checks passed. Screenshots and summaries in {output}")
 
 

@@ -70,7 +70,8 @@ takes words in any order, other forms of them ("pricing" finds "price") and plai
 ("tuesday"). ⌘K finds a recording, a setting or a command from any page, and on a Mac ⌃⌘K does so
 from any app. ⌘Z takes back what you did.
 
-A missed paste can be recovered from Home. [Check details](docs/guide.md#check-details)
+Narrow the list by date, app or folder. [Pin an original](docs/guide.md#pinned-recordings)
+to Home to reopen it or copy its current text. A missed paste can be recovered from Home. [Check details](docs/guide.md#check-details)
 highlights addresses, numbers and code in context. Hear a matching passage, fix the selected
 words or copy a formatted version while keeping the original.
 
@@ -125,7 +126,8 @@ Names and terms spelled your way: "post gress" becomes PostgreSQL, and a name cl
 yours is fixed. Hold Shift with the talk key and say the right word: only that is changed. Fix a
 misheard name where you dictated it, and Talkies offers to add it. Turn a reviewed dictation
 or voice note into a [snippet](docs/guide.md#snippets). Say the phrase to reuse it, or find
-**Copy a snippet** from the keyboard.
+**Copy a snippet** from the keyboard. **Adapt a copy** lets you change a name or date for
+one reply while keeping your saved phrase intact.
 
 </td>
 <td valign="top">
@@ -149,7 +151,8 @@ latest day and see which dictations had delivery problems. Calculated from local
 
 Press a shortcut, think out loud, press it again. The note is kept as Markdown and audio, and
 never pasted anywhere. The list is on the left and the note beside it: read it as you said it,
-tidied, as a list, a message, or a prompt for an agent.
+tidied, as a list, a message, or a prompt for an agent. Return to a longer recording in the
+same window and choose [Resume](docs/guide.md#resume-listening) to pick up where you paused.
 
 </td>
 <td valign="top">

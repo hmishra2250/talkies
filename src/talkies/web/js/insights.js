@@ -41,6 +41,7 @@ function insightsPage() {
 // History, searched for ``query`` as if it had been typed there.
 function openHistory(query, filter = "all") {
   useList("history");
+  clearHistScope();
   Object.assign(S.hist, { query, filter, loaded: false });
   S.sel = null;
   S.reading = false;

@@ -123,8 +123,8 @@ how to use it.
   date. Choose what goes in the update. Private recordings stay out. With only private
   recordings, open History directly.
 
-Below are your last four dictations, each with its number: pressing it, on the page or on the
-keyboard, copies that one. If a model can answer, a box to ask your meetings a question follows
+The last four eligible dictations have number keys. Private dictations and held results
+stay out of this list. Click an item’s number or press the matching key to copy it. If a model can answer, a box to ask your meetings a question follows
 (`/`). A local model answers at once; with a cloud one, the Meetings page first says what would be
 sent, and waits for its button. When nothing on your computer can answer, the Meetings page says so,
 and **Set it up** there lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is
@@ -162,6 +162,44 @@ here and on Home, and isn't copied or given to an assistant.
 
 At the foot of Home are the week's words, with the rest in **Insights**, and whether anything of
 yours has left this computer, with a link to the record.
+
+### Pinned recordings
+
+In **History** or **Voice notes**, open a saved item and choose the pin beside its date.
+On a meeting’s page choose **More › Pin to Home**. You can also find **Pin to Home** with
+⌘K on Mac or Ctrl+K on Linux. The title or first words become visible on Home. Keep that
+in mind when you share your screen.
+
+Home links to the original. Correct it once and the pin follows. Select the preview to
+open it, or **Copy** for the full saved text. For a meeting this copies the transcript.
+On Mac, ⌃⌘K and **Copy a pinned item** let you copy from another app. Press Return in that
+picker to copy. You choose where to paste. In the main window, **Open a pinned item**
+opens the source.
+
+Keep up to eight. Choose **Show all** after the fourth. At eight, unpin one to make room.
+Unpinning only removes the link. A private, held or discarded item cannot be pinned.
+Making an item private, removing sensitive words, discarding or deleting it also removes
+the pin. Restoring the recording leaves the pin off until you choose it again.
+
+### Find a recording by date or app
+
+Try **Yesterday** and **App or folder** in History. Type part of the app name, for example
+“Slack”, or part of a folder name. Combine these with a word from the recording. The filters
+search the saved library including older pages. **7 days** includes today and the six
+previous local calendar days. **Clear filters** keeps the words in the search box.
+Voice notes keeps its own filters. Opening a particular recording from Home clears filters
+that could hide it.
+
+### Resume listening
+
+Pause a saved voice note or meeting at least two minutes long, then return to it in the same
+window. Choose **Resume at** to listen from that time. Nothing plays when you open the item.
+The position becomes available after ten seconds and clears in the final fifteen seconds.
+Playing a short cited passage leaves the position alone.
+
+Up to twenty positions live in window memory. Closing the window clears them. Private
+recordings, held results and recordings without retained audio have no resume position.
+A changed recording may need to be opened again.
 
 ### Your day, and an update made of it
 
@@ -1036,6 +1074,18 @@ the phrase in Dictionary, or press ⌘K on Mac or Ctrl+K on Linux and choose **C
 On Mac you can also open the panel over another app with ⌃⌘K, search for “snippet”, press
 Return and select a phrase. Only the phrase names appear there. Copying leaves the next
 paste to you.
+
+To personalize a single reply, choose **Adapt a copy** beside the snippet, or find
+**Adapt a snippet** in the main window’s command palette. Edit the text directly. For
+repeated fields, try a saved phrase like `Hi {{name}}, can we meet on {{day}}?`.
+Type each value and choose **Fill fields**. The same name fills every matching field.
+Edit the result in **Your copy**, then choose **Copy this version**. Resolve all fields
+first. Speaking the phrase or using ordinary **Copy** always uses the original, including
+any literal braces.
+
+The draft stays in this window until you copy it or choose **Close copy**. Switching
+pages keeps it. A changed or deleted source blocks copying the stale draft. The clipboard
+is separate from Talkies and may be visible to other apps.
 
 Snippets write saved text when you say a phrase: "my calendar link" becomes the link, "sign off"
 your signature, line breaks included. Add them on the Dictionary page or in `[snippets]`:

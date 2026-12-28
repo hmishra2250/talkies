@@ -20,6 +20,7 @@ function itemCommands(item) {
     (failed || (deliveryFailed(item) && deliveryPartial(item))) && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Try again", key: failed ? "Enter" : "", main: failed, busy },
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
     canCheckDetails(item) && { action: "check-details", name: "Check details…", menu: true },
+    canPin(item) && { action: "pin-toggle", name: pinLabel(item), menu: true, busy },
     canSnippet(item) && { action: "save-as-snippet", name: "Save as snippet…", menu: true },
     canShare(item) && { action: "share-open", name: "Share…", key: "s", menu: true },
     canRead(item) && { action: "read-out", name: "Read aloud", menu: true },

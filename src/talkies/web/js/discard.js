@@ -248,7 +248,11 @@ async function wipe() {
   if (gone || removed) cannot(removed ? "They were removed from History, which can’t be undone" : "They were deleted permanently, which can’t be undone");
   Object.assign(S, { wiping: null, meetings: null, recent: null });
   staleLists();
-  for (const id of finished) S.multi.delete(id);
+  for (const id of finished) {
+    forgetListeningPlace(id);
+    forgetPin(id);
+    S.multi.delete(id);
+  }
   S.insights.clear();
   loadStats();
   await loadHistory({ reset: true });

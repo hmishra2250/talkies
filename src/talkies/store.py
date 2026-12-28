@@ -14,7 +14,7 @@ import wave
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -38,6 +38,7 @@ INSIGHT_DAYS = 30
 INSIGHT_WEEKS = 12
 INSIGHT_APPS = 6
 RETRY_DAYS = 7  # how long a recording that wasn't written asks to be tried again
+HOME_PINS = 8
 VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
@@ -326,6 +327,44 @@ class TranscriptStore:
                 connection,
                 """CREATE TRIGGER transcripts_deleted_todos AFTER DELETE ON transcripts
                    BEGIN DELETE FROM own_todos WHERE transcript_id = old.id; END""",
+            )
+            # Keep identities only: Home reads today's title and text, never a second copy.
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS home_pins (
+                    transcript_id INTEGER PRIMARY KEY,
+                    transcript_created_at TEXT NOT NULL,
+                    pinned_at TEXT NOT NULL
+                )"""
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_pins AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM home_pins WHERE transcript_id = old.id; END""",
+            )
+            # Privacy and discard undo must not silently restore a pin. Redaction removes it
+            # too; the user can explicitly pin the cleaned recording again afterwards.
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_hidden_pins
+                   AFTER UPDATE OF created_at, mode, status, metadata_json ON transcripts
+                   WHEN new.created_at IS NOT old.created_at
+                     OR new.mode NOT IN ('dictation', 'note', 'meeting')
+                     OR new.status NOT IN ('saved', 'pasted')
+                     OR CASE WHEN json_valid(new.metadata_json) THEN
+                       json_type(new.metadata_json) != 'object'
+                       OR coalesce(json_type(new.metadata_json, '$.private'), 'null')
+                         NOT IN ('null', 'false')
+                       OR coalesce(json_type(new.metadata_json, '$.guard'), 'null')
+                         NOT IN ('null', 'false')
+                       OR (coalesce(json_extract(new.metadata_json, '$.transform.fallback'), '')
+                             != ''
+                           AND coalesce(json_type(new.metadata_json, '$.transform.guard'), 'null')
+                             NOT IN ('null', 'false'))
+                       OR json_extract(new.metadata_json, '$.redacted') IS NOT
+                         CASE WHEN json_valid(old.metadata_json)
+                           THEN json_extract(old.metadata_json, '$.redacted') END
+                     ELSE 1 END
+                   BEGIN DELETE FROM home_pins WHERE transcript_id = old.id; END""",
             )
             # Text changed (by this Talkies or an older one, which knows nothing of the folded
             # copy or the count): folded and counted again when next needed. Plain SQL, so any
@@ -728,6 +767,124 @@ class TranscriptStore:
 
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
         return self.search(limit=limit)
+
+    _PINNABLE = """mode IN ('dictation', 'note', 'meeting') AND status IN ('saved', 'pasted')
+        AND CASE WHEN json_valid(metadata_json) THEN
+          json_type(metadata_json) = 'object'
+          AND coalesce(json_type(metadata_json, '$.private'), 'null') IN ('null', 'false')
+          AND coalesce(json_type(metadata_json, '$.guard'), 'null') IN ('null', 'false')
+          AND NOT (coalesce(json_extract(metadata_json, '$.transform.fallback'), '') != ''
+                   AND coalesce(json_type(metadata_json, '$.transform.guard'), 'null')
+                     NOT IN ('null', 'false'))
+        ELSE 0 END"""
+
+    def _home_pins(self, connection: sqlite3.Connection) -> list[dict[str, Any]]:
+        # The small pin table drives this join, not the whole history. Read only the
+        # current label fields, leaving a long recording's segments out of the response.
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            f"""SELECT transcripts.id, mode, created_at, substr(text, 1, 1024) AS text,
+                       CASE WHEN json_type(metadata_json, '$.title') = 'text'
+                         THEN substr(json_extract(metadata_json, '$.title'), 1, 1024) END AS title,
+                       CASE WHEN json_type(metadata_json, '$.calendar.title') = 'text'
+                         THEN substr(json_extract(metadata_json, '$.calendar.title'), 1, 1024)
+                       END AS calendar_title
+                FROM home_pins CROSS JOIN transcripts
+                  ON transcripts.id = home_pins.transcript_id
+                  AND transcripts.created_at = home_pins.transcript_created_at
+                WHERE {self._PINNABLE}
+                ORDER BY home_pins.pinned_at DESC, home_pins.transcript_id DESC LIMIT ?""",
+            (HOME_PINS,),
+        )
+        pins = []
+        for row in rows:
+            label = next(
+                (
+                    " ".join(value.split())
+                    for value in (row["title"], row["calendar_title"], row["text"])
+                    if isinstance(value, str) and value.strip()
+                ),
+                {"dictation": "Dictation", "note": "Voice note", "meeting": "Meeting"}[row["mode"]],
+            )
+            pins.append(
+                {
+                    "id": row["id"],
+                    "mode": row["mode"],
+                    "created_at": row["created_at"],
+                    "label": label[:96],
+                }
+            )
+        return pins
+
+    def home_pins(self) -> list[dict[str, Any]]:
+        """The user's selected recordings, resolved against today's visibility and text."""
+        with self._connect() as connection:
+            # Read-only tools can open an older history without migrating it.
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'home_pins'"
+            ).fetchone():
+                return []
+            return self._home_pins(connection)
+
+    def set_home_pin(self, transcript_id: int, pinned: bool) -> list[dict[str, Any]]:
+        if type(transcript_id) is not int or not 0 < transcript_id < 1 << 63:
+            raise ValueError("Choose a recording by its positive whole-number id")
+        if not isinstance(pinned, bool):
+            raise ValueError("Choose whether the recording is pinned")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not pinned:
+                connection.execute(
+                    "DELETE FROM home_pins WHERE transcript_id = ?", (transcript_id,)
+                )
+                return self._home_pins(connection)
+            row = connection.execute(
+                f"SELECT created_at FROM transcripts WHERE id = ? AND {self._PINNABLE}",
+                (transcript_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("That recording cannot be pinned. Choose a saved item in History")
+            # External/older tools may not have installed the triggers, or may have reused
+            # a deleted row's number. Clean only these chosen identities.
+            connection.execute(
+                f"""DELETE FROM home_pins WHERE NOT EXISTS (
+                    SELECT 1 FROM transcripts WHERE transcripts.id = home_pins.transcript_id
+                    AND created_at = home_pins.transcript_created_at AND {self._PINNABLE})"""
+            )
+            exists = connection.execute(
+                "SELECT 1 FROM home_pins WHERE transcript_id = ?", (transcript_id,)
+            ).fetchone()
+            if not exists:
+                if connection.execute("SELECT count(*) FROM home_pins").fetchone()[0] >= HOME_PINS:
+                    raise ValueError(
+                        "Home has 8 pinned recordings. Unpin one before adding another"
+                    )
+                connection.execute(
+                    "INSERT INTO home_pins VALUES (?, ?, ?)",
+                    (transcript_id, row[0], datetime.now(UTC).isoformat()),
+                )
+            return self._home_pins(connection)
+
+    def pinned_text(self, transcript_id: int, created_at: str, shown: str) -> str:
+        """Copy only the currently shown pin's current words, from one read snapshot."""
+        if type(transcript_id) is not int or not 0 < transcript_id < 1 << 63:
+            raise ValueError("Choose a recording by its positive whole-number id")
+        stale = "This pin changed or was removed. Refresh Home and try again"
+        if not isinstance(created_at, str) or not isinstance(shown, str):
+            raise ValueError(stale)
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            pin = next(
+                (item for item in self._home_pins(connection) if item["id"] == transcript_id), None
+            )
+            if pin is None or pin["created_at"] != created_at or pin["label"] != shown:
+                raise ValueError(stale)
+            text = connection.execute(
+                "SELECT text FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()[0]
+            if not text or not text.strip():
+                raise ValueError("That recording has no text to copy. Open it in History")
+            return text
 
     # Only failures with retained audio need a transcription retry. Paste failures
     # already have a transcript. Check the actual file before offering playback.

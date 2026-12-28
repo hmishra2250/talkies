@@ -695,8 +695,23 @@ def expect_a_call(service) -> None:
     service.check_calendar(announce=False)
 
 
-def everyday(service) -> None:
-    """Two invented saved dictations for the browser's everyday workflow checks."""
+def everyday(service, recordings: Path) -> None:
+    """Two invented dictations and a silent note for the browser workflow checks."""
+
+    recordings.mkdir(parents=True, exist_ok=True)
+    audio = recordings / "review.wav"
+    _tone(audio, 180)
+    service.store.save(
+        mode="note",
+        text="Ask Sam to review the launch checklist before Thursday’s call.",
+        app_name="Voice notes",
+        metadata={"title": "Launch checklist"},
+        audio_path=audio,
+        note_path=None,
+        status="saved",
+        duration_seconds=180,
+        created_at=datetime.now().astimezone() - timedelta(days=2),
+    )
 
     for text, state in (
         (
@@ -754,7 +769,7 @@ def main() -> None:
         config.save_snippets(data.SNIPPETS)
     service = TalkiesService()
     if first and given.everyday:
-        everyday(service)
+        everyday(service, home / "data" / "talkies" / "recordings")
     if first and not given.empty:
         fill(service.store, home / "data" / "talkies" / "recordings", big=given.big)
         (home / "filled").touch()

@@ -2,7 +2,7 @@
 
 ## Source of truth
 
-Active desktop product brief, 28 December 2026. This covers dictation, voice notes, meetings,
+Active desktop product brief, 29 December 2026. This covers dictation, voice notes, meetings,
 History, setup and settings. The rules below guide changes to the product. The open questions
 are hypotheses to test with people using their own machines.
 
@@ -28,6 +28,9 @@ when the app is listening. Step aside once the words are where the speaker wants
 2. When something goes wrong, preserve the work, explain what is known and offer a safe next step.
 3. Make a repeated task easier the second time. Let a reviewed correction become a dictionary
    entry, a useful paragraph become a snippet and a meeting decision lead back to its source.
+4. Make a later visit useful on its own. Let the speaker choose the work worth keeping close.
+   A search should work from partial memory of when or where something happened. A clip should
+   wait quietly for the listener to choose a starting point.
 
 Measure successful first tasks, time to correct usable text, recoveries, voluntary use on
 another day and time spent getting help. Use consented observation and invented tasks.
@@ -50,8 +53,11 @@ These are working scenarios for design and validation.
 - **Home** puts an active recording first. Then come an unhandled missed paste, the upcoming
   meeting, unfinished work, a recent call and the latest eligible day. Keep time-sensitive
   information reachable when another task leads. Show the talk key without repeating a tutorial.
+  Place a person's pins after urgent fixes. Leave the space empty until the first pin.
+  Two rows of choices are enough before offering **Show all** on a wide screen.
 - **History, Voice notes and Meetings** hold the originals, corrections, playback and exports.
   Keep the common actions on the item. Put infrequent operations in More and the command palette.
+  Preserve separate filters for each list. A link to an exact item clears conflicting filters.
 - **Dictionary, Modes and Shortcuts** change future behavior. Preview the effect and scope
   before saving a rule. Let people copy a phrase without starting a recording.
 - **Insights** answers a question about saved work. A count needs a definition, a range
@@ -69,6 +75,9 @@ These are working scenarios for design and validation.
 | Prefer reuse where work already happens | Starting from a saved note, create a phrase, find it from the keyboard and copy it with line breaks intact. |
 | Keep attention proportional to urgency | Dismiss a recovery reminder. The item stays in History and the dismissal earns no copy credit. A new failure can surface. |
 | Keep private material out of surprises | Private words stay out of the missed-paste prompt, shared day update and snippet creation. Test with a private-only history. |
+| Keep one source of truth | Correct a pinned transcript. Does Home reflect the change? Make it private. Its preview and pin must disappear even if the next read fails. |
+| Protect the destination | Fill a name in an adapted reply. Does the text shown match the clipboard exactly? Does the original shortcut still say what it said before? |
+| Respect the listener’s attention | Return to an unfinished note. Is it silent? Request Resume, then leave during loading. It should stay silent on the new page. |
 | Link claims back to evidence | Offer Hear only when retained audio and matching timestamps exist. Explain gaps even after a successful retry. |
 
 ## Visual language
@@ -132,6 +141,23 @@ Keep transcription local. Make optional external destinations and their boundari
 Do not put recording text, snippet expansions or access keys into persistent UI preferences.
 Use the service to check the current saved version and privacy at handoff. Never require live
 customer recordings for screenshots or automated tests.
+
+## Testing a return visit
+
+Use a test clipboard, invented names and a silent clip for the [desktop walkthrough](scripts/e2e/everyday.cjs).
+For a usability session, ask for the outcome in the first column without naming the control.
+Separate the time to find the right source from the time to finish a correct task.
+
+| Task | Pass condition | Failure to watch for |
+| --- | --- | --- |
+| Find yesterday’s paragraph from a known app | The correct text opens without scrolling through unrelated days | The field has a cursor but the visible rows belong to an earlier search |
+| Keep a note for tomorrow, then use its corrected words | The speaker finds the edited original and copies the right version | The chosen preview is stale, disappears at capacity or reveals a private item |
+| Address the same reply to a new person | Recipient, dates, punctuation and spacing match the reviewed copy | Someone edits an inactive name field, a placeholder reaches the destination or the original changes |
+| Return to a half-heard recording | The correct point is offered within one second of the pause and starts only on request | A citation replaces the listening position, a late response starts sound or a private note retains a mark |
+
+A coached task measures usability. Record voluntary return separately when someone completes
+another real task on another day without a reminder. Keep names and transcript contents out of
+research logs. Report incomplete attempts and serious mistakes alongside completion times.
 
 ## Open questions
 

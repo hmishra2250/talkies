@@ -264,6 +264,32 @@ async function onClick(event) {
     case "save-as-snippet":
       saveAsSnippet(item);
       break;
+    case "pin-toggle":
+      if (canPin(item) && (!target.dataset.id || Number(target.dataset.id) === item.id)) await setPin(item.id, !isPinned(item.id));
+      break;
+    case "pin-remove":
+      await setPin(Number(target.dataset.id), false);
+      break;
+    case "pin-copy":
+      await copyPin(Number(target.dataset.id));
+      break;
+    case "pin-open":
+      await openPin(Number(target.dataset.id));
+      break;
+    case "pin-expand":
+      pinsExpanded = !pinsExpanded;
+      paint("home-pins", homePins());
+      region("home-pins")?.querySelector('[data-action="pin-expand"]')?.focus();
+      break;
+    case "hist-period":
+      await setHistPeriod(target.dataset.value);
+      break;
+    case "hist-place-toggle":
+      toggleHistPlace();
+      break;
+    case "hist-scope-clear":
+      await resetHistScope();
+      break;
     case "hist-kind":
       await setHistFilter(target.dataset.value);
       break;
@@ -274,12 +300,14 @@ async function onClick(event) {
       return lookFor(target.dataset.query);
     case "hist-more":
       {
-        const shown = S.hist.items.length;
+        const list = S.hist;
+        const shown = list.items.length;
         const byKey = document.activeElement === target;
-        await loadHistory({ append: true });
+        const loaded = await loadHistory({ append: true });
+        if (S.hist !== list || !onList()) return;
         updateHistory();
         // By keyboard: on at the first of those that came, not after the last of them.
-        const next = byKey && S.hist.items[shown];
+        const next = byKey && loaded && list.items[loaded.appended ? shown : 0];
         if (next) region("list").querySelector(`[data-action="select"][data-id="${next.id}"]`)?.focus({ preventScroll: true });
       }
       break;
@@ -783,6 +811,8 @@ function onInput(event) {
     S.reading = false;
     S.hist.query = event.target.value.trim();
     searchHistory();
+  } else if (kind === "hist-place") {
+    setHistPlace(event.target.value);
   } else if (kind === "set-query") {
     searchSettings(event.target.value);
   } else if (kind === "mtg-notes") {

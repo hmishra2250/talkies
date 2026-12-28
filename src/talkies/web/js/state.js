@@ -24,6 +24,7 @@ const S = {
   insightErrors: new Map(), // one range can fail while the others remain available
   insightDays: 30,
   recent: null, // Home's last dictations
+  pins: [],
   recall: null, // Home's decisions and open action items from meetings (/api/home)
   // All of them (todos.js): { text, say, done, whose, group, older, meeting_id, title, created_at,
   // turned }, and which are shown: the open or the done ones, and the older ones of which groups.
@@ -229,7 +230,10 @@ function focusPage() {
   nodes.page.focus({ preventScroll: true });
 }
 
+let pageRevision = 0;
+
 function route() {
+  pageRevision++;
   const [key, pane] = window.location.hash.slice(1).split("/"); // settings/keys: one of its panes
   if (key === "settings" && pane) openPane(pane);
   // "live", the live panel's page, has no place in the sidebar; nor has "left", which opens
@@ -264,7 +268,7 @@ function route() {
   }
   showSide(false, { back: false });
   // What plays goes on only where its player is.
-  if (S.playing !== null && S.playing !== shownItem()?.id) stopAudio();
+  if (S.playing !== null && (!showsItem() || S.playing !== shownItem()?.id)) stopAudio();
   renderNav();
   nodes.scroller.scrollTop = 0;
   mountPage();
@@ -331,7 +335,7 @@ async function load(page, { fresh = false } = {}) {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.again = null; // a mode, or who edits text, may have changed on another page
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadPins(), loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "meetings") {
       await Promise.all([loadLive(), loadNotesModel(), loadFolders(), !S.meetings || fresh ? loadMeetings() : null]);
       if (S.page === page) updatePage(); // the list, before what is asked about its folder
@@ -339,7 +343,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "live") {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "meeting") {
-      await loadMeeting();
+      await Promise.all([loadPins(), loadMeeting()]);
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "things") {

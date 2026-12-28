@@ -45,19 +45,26 @@ function updateHistory() {
   list.hidden = Boolean(page);
   detail.hidden = narrow() && !page;
   const notes = notesOnly();
-  const above = notes ? noteTop() : `<div data-region="files"></div>${failureKinds()}${discardedNote()}`;
+  const above = (notes ? noteTop() : `<div data-region="files"></div>${failureKinds()}${discardedNote()}`) + historyScope();
+  // The place field lives in the list. While it has focus draw() intentionally defers
+  // replacing the parent, so update the matching rows independently of that field.
+  const results = (html) => {
+    if (!S.hist.placeOpen) return draw(list, above + html);
+    draw(list, `${above}<div data-region="hist-results">${html}</div>`);
+    if (document.activeElement?.dataset?.input === "hist-place") draw(region("hist-results"), html);
+  };
   if (!S.hist.loaded) {
-    draw(list, `${above}<p class="empty">Loading…</p>`);
+    results('<p class="empty">Loading…</p>');
     draw(detail, "", { now: true });
     return;
   }
   if (S.hist.error) {
-    draw(list, `${notes ? above : ""}${historyLoadError(S.hist.error, false)}`);
+    results(historyLoadError(S.hist.error, false));
     draw(detail, "", { now: true });
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : discardedEnd()}`);
+    results(nothingHere() + (notes ? noteFoot() : discardedEnd()));
     paintFiles();
     draw(detail, "", { now: true });
     return;
@@ -66,7 +73,7 @@ function updateHistory() {
   const stop = (item || inSight()[0])?.id; // the row that Tab comes to
   // What a search found is one list, each row with its day: a heading for every one of them
   // would leave room for half as many.
-  const found = Boolean(S.hist.query);
+  const found = Boolean(S.hist.query || S.hist.place?.trim());
   const oneDay = found && new Set(S.hist.items.map((entry) => isoDay(new Date(entry.created_at)))).size === 1; // then the time tells them apart
   const groups = [];
   for (const entry of kept) {
@@ -75,9 +82,7 @@ function updateHistory() {
     groups[groups.length - 1][1].push(entry);
   }
   const row = (entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found && (notes || !oneDay) });
-  draw(
-    list,
-    above +
+  results(
     (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}${readAsDay()}${S.hist.forms ? " with other forms of what you typed" : ""}</p>` : "") +
     groups
       .map(
@@ -351,11 +356,12 @@ function readAsDay() {
 
 // A search that found nothing says which of its words is the rare one, and looks for the others.
 function nothingHere() {
-  if (notesOnly() && !S.hist.query) return '<p class="lead">No voice notes yet. Record one, and it is here to read, copy or hand on.</p>';
-  if (!S.hist.query && S.hist.filter === "all") return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
+  const scoped = (S.hist.period || "all") !== "all" || Boolean(S.hist.place?.trim());
+  if (notesOnly() && !S.hist.query && !scoped) return '<p class="lead">No voice notes yet. Record one, and it is here to read, copy or hand on.</p>';
+  if (!S.hist.query && S.hist.filter === "all" && !scoped) return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
   const held = (S.hist.query && S.hist.held) || [];
   if (!held.length) {
-    const said = S.hist.query ? `Nothing has “${esc(S.hist.query)}”${S.hist.filter === "all" ? "" : " among these"}.` : "Nothing of this kind.";
+    const said = S.hist.query ? `Nothing has “${esc(S.hist.query)}”${S.hist.filter === "all" ? "" : " among these"}.` : scoped ? "Nothing matches these filters." : "Nothing of this kind.";
     return `<p class="lead">${said}</p><button type="button" class="btn show-all" data-action="hist-all">Show everything</button>`;
   }
   const several = held.length > 2 || held.some((part) => part.anywhere) ? "all of that" : "both words";
@@ -368,12 +374,51 @@ function nothingHere() {
   return `<p class="lead">Nothing has ${several}.</p><ul class="held">${rows.join("")}</ul>`;
 }
 
+// Each list remembers its own quick filters. External searches and exact-item links reset them.
+function clearHistScope(list = S.hist) {
+  Object.assign(list, { period: "all", place: "", placeOpen: false });
+}
+
+async function refreshHistScope() {
+  const list = S.hist;
+  list.loaded = false;
+  S.reading = false;
+  updateHistory();
+  await loadHistory();
+  if (S.hist === list && onList()) updateHistory();
+}
+
+async function setHistPeriod(period) {
+  if (!HISTORY_PERIODS.some(([value]) => value === period)) return;
+  S.hist.period = period;
+  return refreshHistScope();
+}
+
+function toggleHistPlace() {
+  S.hist.placeOpen = !S.hist.placeOpen;
+  updateHistory();
+  const selector = S.hist.placeOpen ? '[data-input="hist-place"]' : '[data-action="hist-place-toggle"]';
+  region("list")?.querySelector(selector)?.focus({ preventScroll: true });
+}
+
+function setHistPlace(value) {
+  S.hist.place = value;
+  S.reading = false;
+  searchHistory();
+}
+
+function resetHistScope() {
+  clearHistScope();
+  return refreshHistScope();
+}
+
 // Out of a search or a filter that found nothing.
 function showEverything() {
+  clearHistScope();
   S.hist.query = "";
   const field = document.querySelector('[data-input="hist-query"]');
   if (field) field.value = "";
-  return setHistFilter("all");
+  return setHistFilter(notesOnly() ? "note" : "all");
 }
 
 function lookFor(query) {
@@ -524,14 +569,18 @@ function recoveryDetails(item) {
   return rows.length ? `<details class="why"><summary>${item.metadata?.error ? "Error details" : "Recording details"}</summary>${rows.join("")}</details>` : "";
 }
 
+function partialHistoryNote(item) {
+  return item.metadata?.history_partial ? '<p class="why">Only part of this transcript could be recovered from damaged History. Check it before using it.</p>' : "";
+}
+
 function detailCard(item) {
   const failed = item.status === "failed";
   const titled = item.mode === "meeting" || item.mode === "note";
   const renaming = titled && S.titleEdit?.id === item.id;
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
-    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
-  const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${html}</div>${itemBar(item)}</div>`;
+    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span>${pinButton(item)}</div>`;
+  const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${partialHistoryNote(item)}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `${S.hist.filter === DISCARDED ? "" : '<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>'}${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {

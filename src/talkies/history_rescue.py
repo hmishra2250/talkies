@@ -277,11 +277,18 @@ def _recording(row: dict[str, Any]) -> bool:
     except (KeyError, ValueError):
         return False
     try:
-        sound = isinstance(json.loads(row["metadata_json"]), dict)
+        metadata = json.loads(row["metadata_json"])
     except (KeyError, TypeError, ValueError):
-        sound = False
-    if not sound:
-        row["metadata_json"] = json.dumps({"private": True})
+        metadata = None
+    if not isinstance(metadata, dict):
+        metadata = {"private": True}
+        row["metadata_json"] = json.dumps(metadata)
+    # SQLite can pad a truncated final page with zeros while still returning a row.
+    # Keep the readable prefix, but never treat it as a complete or shareable transcript.
+    if row["text"].endswith("\0"):
+        row["text"] = row["text"].rstrip("\0")
+        metadata.update(private=True, history_partial=True)
+        row["metadata_json"] = json.dumps(metadata)
     return True
 
 

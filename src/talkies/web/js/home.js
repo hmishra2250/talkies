@@ -84,6 +84,7 @@ function mountHome() {
   nodes.page.innerHTML = `<div class="head home-head"><div data-region="home-top"></div><div class="home-do"><span data-region="home-talk"></span><span class="acts" data-region="home-acts"></span></div></div>
     <div data-region="home-next"></div>
     <div data-region="home-fix"></div>
+    <div data-region="home-pins"></div>
     <div data-region="home-whats-new"></div>
     <div class="home-two"><div data-region="home-memory"></div><div data-region="home-recent"></div></div>
     <div data-region="home-ask"></div>
@@ -107,6 +108,7 @@ function updateHome() {
   paint("home-acts", homeActs());
   paint("home-next", !["recording", "next"].includes(leading()) && S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : "");
   paint("home-fix", homeRows());
+  paint("home-pins", homePins());
   paint("home-whats-new", homeUpdates());
   paintAsk();
   paint("home-memory", homeMemory());
@@ -128,7 +130,7 @@ const hasHomeActivity = () => Boolean(Object.values(S.stats?.by_mode || {}).some
 // Only offer a day for a known, eligible recording. Resolve its local date afresh, including
 // today's first recording, instead of inheriting an older range left open on the Day page.
 function homeDay() {
-  const dates = [S.recall?.latest?.created_at, ...homeSaid().filter((item) => !item.metadata?.private).map((item) => item.created_at)]
+  const dates = [S.recall?.latest?.created_at, ...homeSaid().map((item) => item.created_at)]
     .filter(Boolean).map((value) => new Date(value).getTime()).filter(Number.isFinite);
   return dates.length ? isoDay(new Date(Math.max(...dates))) : "";
 }
@@ -252,7 +254,7 @@ async function pollHome() {
   if (settingUp()) return;
   if (Date.now() - (S.setupAt || 0) > SETUP_STATUS_MS) await loadSetup();
   if (S.service?.state === "recording") await loadLive();
-  if (Date.now() - homeRead > 30000) await Promise.all([loadRecall(), loadNotesModel()]);
+  if (Date.now() - homeRead > 30000) await Promise.all([loadRecall(), loadRecent(), loadNotesModel()]);
   if (S.page === "home") updatePage();
 }
 
@@ -464,7 +466,7 @@ async function tickAction(box) {
 let homeCopied = 0; // the dictation just copied from Home: its button says so for a moment
 let copiedTimer = null;
 
-const homeSaid = () => (S.recent || []).filter((item) => !["failed", "cancelled"].includes(item.status) && compact(item.text)).slice(0, HOME_SAID);
+const homeSaid = () => (S.recent || []).filter((item) => canPin(item) && compact(item.text)).slice(0, HOME_SAID);
 
 // The first words of a longer text, ending at a word.
 function firstWords(text, most) {
@@ -616,18 +618,23 @@ let homeAsked = 0;
 
 async function loadRecall() {
   const asked = ++homeAsked;
+  const pinRead = ++pinsAsked;
   homeRead = Date.now();
   const revision = savedContentRevision;
   try {
-    const recalled = await getJson("/api/home");
+    const { pins, ...recalled } = await getJson("/api/home");
     if (asked !== homeAsked) return;
+    takePins(pinRead, pins);
     S.recall = recalled;
     homeError = false;
     loadProofs([...(S.recall.actions || []), ...(S.recall.decisions || [])].map((item) => item.meeting_id), { again: true });
   } catch (error) {
     if (asked !== homeAsked) return;
     // Do not restore words removed during this request, or retain them after an auth refusal.
-    if (revision !== savedContentRevision || error.body?.auth) S.recall = null;
+    if (revision !== savedContentRevision || error.body?.auth) {
+      S.recall = null;
+      takePins(pinRead, []);
+    }
     homeError = true;
   }
 }

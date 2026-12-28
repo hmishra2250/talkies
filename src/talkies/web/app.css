@@ -898,7 +898,7 @@ html[data-skin="gnome"] .page[data-layout="split"] .list { overflow-y: auto; min
 .day ~ .day, .head + .day { margin-top: 24px; }
 html[data-skin="gnome"] .day { height: 20px; margin: 0 0 10px; font-size: 14.5px; line-height: 20px; font-weight: 700; }
 html[data-skin="gnome"] .day ~ .day, html[data-skin="gnome"] .head + .day { margin-top: 24px; }
-.list > .older { margin-top: 16px; }
+.list > .older, [data-region="hist-results"] > .older { margin-top: 16px; }
 .day:has(> .link) { display: flex; justify-content: space-between; gap: 12px; }
 
 /* Files being transcribed, above the days: a name, where it has got to, and Cancel or Open. */
@@ -2884,4 +2884,68 @@ html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 1
   .check-sheet .sh-foot { padding-block: 10px; }
   .check-sheet .seg button { font-size: 13px; padding-inline: 7px; }
   .check-sheet .sh-opts { max-height: 26vh; overflow: auto; }
+}
+
+/* Pins lead to the saved source. Leave the shelf out until somebody chooses a first item. */
+[data-region="home-pins"]:not(:empty) { margin-top: 24px; }
+.pin-toggle, .pin-remove {
+  display: inline-grid; place-items: center; flex: none; align-self: center;
+  width: 30px; height: 30px; color: var(--ink2); background: transparent;
+  border: 0; border-radius: 8px; padding: 0;
+}
+.pin-toggle:has(span) { width: auto; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; color: var(--accInk); background: var(--sel); }
+.dh .pin-toggle span { color: inherit; font-size: 12px; font-weight: var(--ui-strong); }
+.pin-toggle svg, .pin-remove svg { width: 17px; height: 17px; }
+.pin-remove, .pin-toggle[aria-pressed="true"] { color: var(--accInk); }
+.pin-toggle[aria-pressed="true"] { background: var(--sel); }
+.pin-remove svg, .pin-toggle[aria-pressed="true"] svg { fill: currentColor; }
+.pin-toggle:hover, .pin-remove:hover, .pin-open:hover { background-color: var(--hover); }
+.dh:has(.pin-toggle) { align-items: center; gap: 8px; }
+.dh:has(.pin-toggle) b { flex: 1; }
+ul.pins { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; }
+.pins li { display: flex; align-items: center; gap: 4px; padding-right: 6px; min-width: 0; }
+.pins li:only-child { grid-column: 1 / -1; }
+.pin-open { flex: 1; display: flex; gap: 10px; align-items: center; padding: 9px 10px; text-align: left; min-width: 0; background: transparent; border: 0; border-radius: 10px; }
+.pin-open svg { flex: none; width: 18px; height: 18px; color: var(--ink2); }
+.pin-open span { min-width: 0; }
+.pin-open strong, .pin-open small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pin-open strong { color: var(--ink1); font-size: 14px; font-weight: var(--ui-strong); }
+.pin-open small { color: var(--ink2); margin-top: 3px; font-size: 12px; }
+.pin-copy { flex: none; }
+.listen-resume:not(:empty) { flex-wrap: wrap; margin: 8px 0; }
+.listen-resume:empty { display: none; }
+@media (max-width: 760px) { ul.pins { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .dh:has(.pin-toggle) { flex-wrap: wrap; } }
+@media (max-width: 900px) { .dh .pin-toggle span { display: none; } }
+
+/* Date recall is available in both desktop shells, with optional place search. */
+.history-scope { margin: 12px 0 16px; }
+.history-periods { margin: 0; gap: 6px; flex-wrap: wrap; }
+.history-place-toggle { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-place-toggle[aria-expanded="true"] { background: var(--sel); color: var(--accInk); }
+.history-scope-clear { margin-inline-start: auto; padding: 5px 0; }
+.history-place { display: grid; gap: 6px; margin-top: 10px; }
+.history-place label { font-size: 13px; color: var(--ink2); }
+.history-place input { width: 100%; min-width: 0; }
+.history-place p { margin: 0; font-size: 12px; }
+
+/* Temporary snippet copies use the existing inline editor and preserve skin tokens. */
+.snippet-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.snippet-row .snippet-actions .btn { margin-right: 0; }
+.words .snippet-row { flex-wrap: wrap; padding-right: 8px; }
+.snippet-row .word { flex-basis: 220px; }
+.snip-adapt { margin: 12px 0 20px; }
+.snip-adapt-intro, .snip-adapt-copy, .snip-adapt-status, .edit .snip-adapt-fields { grid-column: 1 / -1; }
+.snip-adapt-intro h3 { margin: 0 0 6px; font: var(--ui-strong) 16px/1.4 var(--f-ui); overflow-wrap: anywhere; }
+.snip-adapt-intro .note { margin: 4px 0; max-width: none; }
+.edit .snip-adapt-fields { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px 16px; }
+.snip-adapt-fields > .note { grid-column: 1 / -1; margin: 0; }
+.snip-adapt-fields > .btn { align-self: end; justify-self: start; }
+.snip-adapt .field { width: 100%; min-width: 0; }
+.snip-adapt textarea { min-height: 120px; max-height: 50vh; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
+.snip-adapt-status .note { margin: 0; max-width: none; }
+@media (max-width: 470px) {
+  .snippet-actions { padding: 0 8px 6px; }
+  .snippet-row .word { flex-basis: 100%; }
+  .snip-adapt .acts { flex-wrap: wrap; }
 }

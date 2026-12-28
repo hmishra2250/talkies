@@ -152,7 +152,7 @@ function updateMeeting() {
   paint("mt-tabs", failed || S.editing ? "" : tabsHtml(item, tab, wide));
   paint("mt-acts", failed ? moreMenu(item) : S.editing ? "" : actsHtml(item, tab, wide));
   paint("mt-title", meetingHead(item));
-  paint("mt-facts", meetingFacts(item));
+  paint("mt-facts", meetingFacts(item) + partialHistoryNote(item));
   paint("mt-said", failed ? "" : meetingSaid(item));
   const left = wide && tab === "words" ? "notes" : tab;
   const chatting = chatFocus();
@@ -203,6 +203,7 @@ function moreMenu(item) {
       wantsNames(item, { all: true }) ? entry("mt-names", "Name the speakers…") : "",
       timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
+      canPin(item) ? entry("pin-toggle", pinLabel(item)) : "",
       canCheckDetails(item) ? entry("check-details", "Check details…") : "",
       canRedact(item) ? entry("redact-open", "Remove sensitive words…") : "",
       item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
