@@ -45,18 +45,21 @@ const read = () => {
   return {x:r.x,y:r.y,width:r.width,height:r.height,
     position:css.position,background:css.backgroundColor};
 };
+// Chrome's virtual timers can advance without a compositor frame. Finish each
+// transition before measuring its endpoint, as the onboarding screenshots do.
+const toggle = down => {
+  key.classList.toggle('lit', down);
+  for (const animation of key.getAnimations()) animation.finish();
+  return read();
+};
 const before = read();
-key.classList.add('lit');
-setTimeout(() => {
-  const pressed = read();
-  const tint = document.querySelector('.lit-in > .lit');
-  const marker = tint.querySelector('i');
-  const playback = {position:getComputedStyle(tint).position,
-    behind:getComputedStyle(tint).zIndex,marker:getComputedStyle(marker).position};
-  key.classList.remove('lit');
-  setTimeout(() => document.querySelector('pre').textContent =
-    JSON.stringify({before,pressed,released:read(),playback}), 160);
-}, 160);
+const pressed = toggle(true);
+const tint = document.querySelector('.lit-in > .lit');
+const marker = tint.querySelector('i');
+const playback = {position:getComputedStyle(tint).position,
+  behind:getComputedStyle(tint).zIndex,marker:getComputedStyle(marker).position};
+const released = toggle(false);
+document.querySelector('pre').textContent = JSON.stringify({before,pressed,released,playback});
 </script></body></html>""",
         encoding="utf-8",
     )
@@ -69,7 +72,6 @@ setTimeout(() => {
             "--disable-background-networking",
             "--no-first-run",
             f"--user-data-dir={tmp_path / 'browser'}",
-            "--virtual-time-budget=1000",
             "--dump-dom",
             page.as_uri(),
         ],
