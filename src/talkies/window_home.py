@@ -49,6 +49,7 @@ READS = {
     # What was done with the dictation just made in setup (did.py): ?id=12.
     "/api/setup/did": "setup_did",
     "/api/home": "home_recall",
+    "/api/home/pins": "home_pins",
     # Every to-do of the same meetings, done ones too: the list Home's few open (todos.js).
     "/api/todos": "home_todos",
     # A day as it was said, and an update made of it (day.js): ?first=2026-12-23&days=1.
@@ -82,6 +83,7 @@ WRITES = {
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
     # was done, for a tick put back (⌘Z). One added by hand (own_todos.py) by its number: {"own"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at", "own")),
+    "/api/home/pin": ("home_pin", ("id", "pinned")),
     # The day one is due, {"day": "2026-12-31"}, or "" for none: {"meeting_id", "text", "day"}.
     "/api/todos/due": ("set_due", ("meeting_id", "text", "day", "own")),
     # The next meeting on Home, recorded and, with "join", its call opened: {"uid", "start"}.
@@ -96,6 +98,7 @@ WRITES = {
     "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
     "/api/panel/join": ("panel_join", ("start",)),
     "/api/panel/snippets/copy": ("panel_copy_snippet", ("trigger",)),
+    "/api/panel/snippets/adapt": ("panel_adapt_snippet", ("trigger", "shown", "text")),
     # What the banner says of a damaged settings file or history was read: {"short"}, its name.
     "/api/troubles/seen": ("trouble_seen", ("short",)),
 }
@@ -321,7 +324,19 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
         "ended": meeting_recall.ended(rows),
         "to_retry": service.store.to_retry(),
         "to_copy": service.store.to_copy(),
+        "pins": service.store.home_pins(),
     }
+
+
+def _home_pin(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "pins": service.store.set_home_pin(request.get("id"), request.get("pinned")),
+    }
+
+
+def _home_pins(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "pins": service.store.home_pins()}
 
 
 def _next_meeting(service: Any) -> dict[str, Any] | None:
@@ -488,6 +503,8 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "trouble_seen": lambda service, request: service.trouble_seen(str(request.get("short") or "")),
     "set_retention": _set_retention,
     "home_recall": _home_recall,
+    "home_pin": _home_pin,
+    "home_pins": _home_pins,
     "home_todos": _home_todos,
     "home_day": _home_day,
     "home_year": _home_year,
