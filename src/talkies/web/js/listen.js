@@ -360,7 +360,7 @@ function listenPlayer(item) {
     <span class="track" data-action="seek" role="slider" tabindex="0" aria-label="Place in the recording" aria-valuemin="0" aria-valuemax="${Math.round(length)}" aria-valuenow="0" aria-valuetext="${esc(placeInWords(0, length))}"><i></i></span>
     <span class="time" data-part="length">${clock(Math.round(length))}</span>
     <details class="more"><summary class="btn" title="Speed"><span data-part="speed"></span></summary><div class="menu-pop" role="menu" data-part="speeds"></div></details>
-  </div>`;
+  </div><div class="acts listen-resume" data-listen-resume="${item.id}">${resumeListeningButton(item)}</div>`;
 }
 
 function listenBar(id) {
@@ -387,6 +387,7 @@ function paintListening() {
     Object.assign(listening, { on: -1, word: -1 });
   }
   if (!bar) return;
+  paintResumeListening(item);
   paintVoicesHeard();
   const playing = S.playing === item.id && !(voiceHeard && sound.until !== null);
   const button = nodes.page.querySelector(`[data-listen="${item.id}"] [data-action="play"]`);
@@ -435,7 +436,9 @@ function paintPlace({ moved = false, playing = false } = {}) {
 // What its buttons do; true when ``action`` was one of them.
 function listenAction(action, target) {
   const item = shownItem();
-  if (action === "listen-speed") {
+  if (action === "listen-resume") {
+    if (item) resumeListening(item);
+  } else if (action === "listen-speed") {
     listening.speed = Number(target.dataset.value);
     keepChoice("speed", listening.speed);
     nodes.player.playbackRate = soundSpeed();

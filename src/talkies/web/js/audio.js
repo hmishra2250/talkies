@@ -24,6 +24,93 @@ const sound = { until: null, spans: null, at: null };
 let seekRequest = 0; // Two passages of the same recording may finish loading in reverse order.
 const PASSAGE_LEAD = 0.5; // a passage starts a little before its first word, or that is cut off
 
+// A bounded place in this window's memory, never a preference or part of the saved recording.
+const listeningPlaces = new Map();
+let forgottenListeningPlace = null;
+let resumeRequest = 0;
+const RESUME_MIN_LENGTH = 120;
+const RESUME_END_MARGIN = 15;
+
+function listeningIdentity(item) {
+  return JSON.stringify([item.audio_path, item.duration_seconds, savedContentRevision]);
+}
+
+function canResumeListening(item) {
+  return Boolean(item && ["meeting", "note"].includes(item.mode) && item.audio_path &&
+    ["saved", "pasted"].includes(item.status) && !item.metadata?.private && !item.metadata?.guard &&
+    !(item.metadata?.transform?.fallback && item.metadata?.transform?.guard) &&
+    Number(item.duration_seconds) >= RESUME_MIN_LENGTH);
+}
+
+function forgetListeningPlace(id) {
+  listeningPlaces.delete(id);
+  // A later pause event from deleted or changed audio must not recreate the old place.
+  if (S.playerFor === id) forgottenListeningPlace = id;
+}
+
+function listeningPlace(item) {
+  const mark = listeningPlaces.get(item?.id);
+  if (!mark) return null;
+  if (!canResumeListening(item) || mark.identity !== listeningIdentity(item)) {
+    forgetListeningPlace(item.id);
+    return null;
+  }
+  return mark.seconds;
+}
+
+function rememberListeningPlace() {
+  const old = listening.item;
+  if (!old || S.playing !== old.id || S.playerFor !== old.id || sound.until !== null || forgottenListeningPlace === old.id) return;
+  const shown = shownItem();
+  const item = shown?.id === old.id ? shown : old;
+  if (!canResumeListening(item)) return forgetListeningPlace(item.id);
+  const length = Number(nodes.player.duration) || Number(item.duration_seconds);
+  const at = Number(nodes.player.currentTime);
+  if (!Number.isFinite(at)) return;
+  if (at < 10 || at >= length - RESUME_END_MARGIN) listeningPlaces.delete(item.id);
+  else if (at >= 10) {
+    listeningPlaces.delete(item.id);
+    listeningPlaces.set(item.id, { seconds: Math.floor(at), identity: listeningIdentity(item) });
+    if (listeningPlaces.size > 20) listeningPlaces.delete(listeningPlaces.keys().next().value);
+  }
+}
+
+function resumeListeningButton(item) {
+  const at = listeningPlace(item);
+  return at === null || S.playing === item.id ? "" :
+    `<button type="button" class="btn" data-action="listen-resume" title="Last place in this window">Resume at ${clock(at)}</button><span class="dim">Kept while this window is open</span>`;
+}
+
+function paintResumeListening(item) {
+  const row = nodes.page.querySelector(`[data-listen-resume="${item.id}"]`);
+  if (row) setHtml(row, resumeListeningButton(item));
+}
+
+async function resumeListening(item) {
+  const at = listeningPlace(item);
+  if (at === null) return;
+  const identity = listeningIdentity(item);
+  const request = seekRequest;
+  const intent = ++resumeRequest;
+  try {
+    const { item: current } = await getJson(`/api/transcripts/${item.id}`);
+    if (shownItem()?.id !== item.id || request !== seekRequest || intent !== resumeRequest) return;
+    if (!canResumeListening(current) || listeningIdentity(current) !== identity || current.text !== item.text) {
+      forgetListeningPlace(item.id);
+      paintResumeListening(item);
+      showToast("This recording changed. Open it again to listen.");
+      return;
+    }
+    nodes.page.querySelector(`[data-listen="${item.id}"] [data-action="play"]`)?.focus();
+    await playFrom(current, at);
+    paintResumeListening(item);
+  } catch (error) {
+    if (error.body) forgetListeningPlace(item.id);
+    paintResumeListening(item);
+    showToast(`Can’t resume this recording: ${error.message}`, "error");
+  }
+}
+
 async function loadPlayer(item) {
   if (S.playerFor === item.id) return;
   const revision = savedContentRevision;
@@ -45,6 +132,7 @@ function whenReady(apply) {
 // Play from a moment (seconds from the start): a citation, a line's time, or a word.
 async function playFrom(item, seconds, { until = null } = {}) {
   const request = ++seekRequest;
+  forgottenListeningPlace = null;
   S.playing = item.id;
   sound.until = null; // the passage before it, if one was playing, is over
   sound.at = null;
@@ -80,7 +168,9 @@ async function playPassage(item, start, end, { into = null } = {}) {
 }
 
 async function togglePlay(item) {
+  resumeRequest++;
   if (S.playing === item.id) {
+    rememberListeningPlace();
     nodes.player.pause();
     S.playing = null;
     paintPlayer();
@@ -90,6 +180,7 @@ async function togglePlay(item) {
     await playFrom(item, sound.at.seconds);
     return;
   }
+  forgottenListeningPlace = null;
   S.playing = item.id;
   listenTo(item);
   paintPlayer();
@@ -110,9 +201,9 @@ async function togglePlay(item) {
 function soundTick() {
   if (S.playing === null) return;
   const now = nodes.player.currentTime;
+  rememberListeningPlace();
   if (sound.until !== null) {
     if (now >= sound.until) {
-      sound.until = null;
       stopAudio();
       paintPlayer();
       return;
@@ -137,6 +228,8 @@ function soundFrames() {
   window.requestAnimationFrame(soundFrames);
 }
 nodes.player.addEventListener("playing", () => framing || soundFrames());
+nodes.player.addEventListener("pause", rememberListeningPlace);
+nodes.player.addEventListener("ended", () => listeningPlaces.delete(S.playerFor));
 nodes.player.addEventListener("timeupdate", soundTick); // no frames are drawn for a window out of view
 
 function seek(item, event, bar) {
@@ -177,6 +270,7 @@ function placeInWords(now, length) {
 }
 
 async function seekTo(item, place) {
+  resumeRequest++;
   sound.until = null;
   if (S.playerFor !== item.id && item.duration_seconds && listenBar(item.id)) {
     // Not fetched yet, and a long meeting is hundreds of megabytes: it is once it is played.
@@ -199,6 +293,7 @@ async function seekTo(item, place) {
 }
 
 function stopAudio() {
+  rememberListeningPlace();
   seekRequest++;
   if (S.playing !== null) nodes.player.pause();
   S.playing = null;
