@@ -81,6 +81,27 @@ return { ...page, back: S.page };
     assert result["back"] == "home"
 
 
+def test_a_failed_meeting_load_does_not_remove_its_ready_notes_from_home(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = serve(talk({ summary: "# Notes\\nThe review is complete." }));
+S.recall = { ended: [{ meeting_id: 7, written: true, ended_at: item.created_at }] };
+S.meeting = { id: 7, item: null };
+H.routes["/api/transcripts/7"] = () => ({ ok: false, error: "The service is busy" });
+let failed = false;
+try { await loadMeeting(); } catch { failed = true; }
+const before = callJustEnded()?.meeting_id;
+serve(item);
+await loadMeeting();
+return { failed, before, after: callJustEnded() ?? null };
+""",
+    )
+    assert result == {"failed": True, "before": 7, "after": None}
+
+
 def test_a_meeting_pressed_in_history_opens_its_page_and_history_waits(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

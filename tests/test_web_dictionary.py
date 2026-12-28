@@ -238,8 +238,8 @@ return { rows, form, gone, sent, last: snippets };
     assert 'data-form="snip-edit"' in result["form"]
     assert result["gone"] == "Deleted “goodbye”"
     assert result["sent"] == [
-        {"trigger": "my link", "expansion": "https://cal.com/sam"},
-        {"trigger": "goodbye", "expansion": "Best,\nSam"},
+        {"trigger": "my link", "expansion": "https://cal.com/sam", "only_new": True},
+        {"trigger": "goodbye", "expansion": "Best,\nSam", "only_new": True},
         {"trigger": "sign off", "expansion": None},
         {"trigger": "goodbye", "expansion": None},
         {"trigger": "goodbye", "expansion": "Best,\nSam"},

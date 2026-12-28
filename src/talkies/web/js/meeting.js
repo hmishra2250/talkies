@@ -86,9 +86,9 @@ function returnToPlace({ last = false } = {}) {
 
 async function loadMeeting() {
   const { id } = S.meeting;
-  callOpened(id); // Home no longer points at it
   const [answer] = await Promise.all([getJson(`/api/transcripts/${id}`), loadNotesModel(), loadFolders(), loadDestinations()]);
   if (S.meeting?.id !== id) return;
+  callOpened(id); // Read notes may leave Home. Unwritten or stale follow-up stays until put away.
   const { found } = knownItem(id) || {};
   replaceItem(found ? { ...answer.item, found } : answer.item); // a search's row stays as it was found
   loadWordTimes(S.meeting.item);
@@ -203,6 +203,7 @@ function moreMenu(item) {
       wantsNames(item, { all: true }) ? entry("mt-names", "Name the speakers…") : "",
       timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
+      canCheckDetails(item) ? entry("check-details", "Check details…") : "",
       canRedact(item) ? entry("redact-open", "Remove sensitive words…") : "",
       item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
       canRead(item) && about.summary ? entry("read-out", "Read the notes aloud") : "",

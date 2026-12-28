@@ -12,13 +12,15 @@ const KEY_NAMES = {
 const keyName = (key) => (mac() ? KEY_NAMES.mac : KEY_NAMES.gnome)[key] || key.toUpperCase();
 
 function itemCommands(item) {
-  const failed = item.status === "failed";
+  const failed = item.status === "failed" && !deliveryFailed(item);
   const busy = S.busy.has(item.id);
   const canPlay = Boolean(item.audio_path);
   return [
     !failed && { action: "copy", name: "Copy", key: "Enter", main: true, icon: "copy", busy },
-    failed && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Try again", key: "Enter", main: true, busy },
+    (failed || (deliveryFailed(item) && deliveryPartial(item))) && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Try again", key: failed ? "Enter" : "", main: failed, busy },
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
+    canCheckDetails(item) && { action: "check-details", name: "Check details…", menu: true },
+    canSnippet(item) && { action: "save-as-snippet", name: "Save as snippet…", menu: true },
     canShare(item) && { action: "share-open", name: "Share…", key: "s", menu: true },
     canRead(item) && { action: "read-out", name: "Read aloud", menu: true },
     !failed && !isGone(item) && { action: "edit", name: "Fix a word", key: "f" },
@@ -54,6 +56,7 @@ function moreSheet(item, open) {
   const row = (label, html) => (html ? `<div class="more-row"><span class="note">${label}</span><div>${html}</div></div>` : "");
   const failed = item.status === "failed";
   const rows = [
+    row("Text", canCheckDetails(item) || canSnippet(item) ? `<div class="acts">${canCheckDetails(item) ? '<button type="button" class="btn" data-action="check-details" aria-haspopup="dialog">Check details…</button>' : ""}${canSnippet(item) ? '<button type="button" class="btn" data-action="save-as-snippet">Save as snippet…</button>' : ""}</div>` : ""),
     row("Recording", failed ? "" : `${againRow(item, busy)}${item.audio_path ? '<div class="acts"><button type="button" class="btn" data-action="compare-open">Compare models…</button></div>' : ""}`),
     folderRow([item.id], item.folder_id),
     failed || !long || !item.text ? "" : row("Save as", `<div class="acts">${saveFormats(item).map(([format, label]) => `<button type="button" class="btn" data-action="save-as" data-format="${format}">${label}</button>`).join("")}</div>`),

@@ -50,6 +50,7 @@ until you put it in place: **Settings → Connections → Terminal command**.
 
 ## Speech experiment
 
-The [local 4-bit Nano reader](nano-local-fast.md) is an opt-in experiment for English
-dictation on Apple silicon. It requires a compatible local runtime and model. It leaves automatic
-model selection, meeting transcription and Linux defaults unchanged.
+On Apple silicon, select English in setup or Settings to try
+[Cohere Nano or Large 4-bit](nano-local-fast.md) for dictation. The picker shows
+the model size and any shared runtime download before you confirm. Automatic selection,
+meeting transcription and Linux defaults stay unchanged.

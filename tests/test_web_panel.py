@@ -75,6 +75,157 @@ return { names: names(), foot: foot(), strip: strip(),
     assert result["page"] is False  # the window's own pages aren't loaded for it
 
 
+SNIPPETS = """
+let gets = 0;
+H.routes["/api/panel/snippets"] = () => {
+  gets++;
+  return { ok: true, triggers: ["my greeting", "sign off"] };
+};
+H.routes["/api/panel/snippets/copy"] = () => ({ ok: true, copied: true });
+inWindow();
+"""
+
+
+def test_snippets_are_loaded_only_after_the_explicit_command_and_only_copy(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+const initial = { gets, names: names() };
+typed("snippet");
+await H.advance(200);
+const command = names();
+key("Enter");
+await H.advance(0);
+const choices = names();
+const label = foot();
+mod("1");
+typed("sign");
+await H.advance(0);
+key("Enter");
+await H.advance(800);
+return { initial, command, choices, label, gets, posts: posts(), asked,
+  settings: H.requests.some(r => r.path === "/api/settings") };
+""",
+    )
+    assert result["initial"]["gets"] == 0
+    assert result["command"] == ["Copy a snippet…"]
+    assert result["choices"] == ["my greeting", "sign off"]
+    assert result["label"] == "Copy|Back|"
+    assert result["gets"] == 1 and result["settings"] is False
+    assert result["posts"] == [["/api/panel/snippets/copy", {"trigger": "sign off"}]]
+    assert result["asked"] == [{"panel": "close"}]
+
+
+def test_snippet_escape_returns_to_recent_dictations_and_clears_on_close(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+await panelSnippets();
+key("Escape");
+const back = { names: names(), step: P.snippetStep, phrases: P.snippets, asked: [...asked] };
+await panelSnippets();
+panelClosed();
+return { back, names: names(), phrases: P.snippets, step: P.snippetStep };
+""",
+    )
+    assert result["back"]["names"] == ["words 1", "words 2", "Private dictation"]
+    assert result["back"]["step"] is False
+    assert result["back"]["phrases"] == [] and result["back"]["asked"] == []
+    assert result["phrases"] == [] and result["step"] is False
+
+
+def test_snippet_copy_errors_stay_visible_and_do_not_close_the_panel(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+H.routes["/api/panel/snippets/copy"] = () => ({ ok: false, error: "Snippet was removed" });
+await panelSnippets();
+key("Enter");
+await H.advance(1000);
+return { foot: foot(), asked, step: P.snippetStep, busy: P.copyingSnippet };
+""",
+    )
+    assert result == {"foot": "Snippet was removed", "asked": [], "step": True, "busy": False}
+
+
+def test_late_snippet_list_does_not_reopen_a_closed_panel(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+let resolve;
+H.routes["/api/panel/snippets"] = () => new Promise(done => { resolve = done; });
+const loading = panelSnippets();
+await H.advance(0);
+panelClosed();
+resolve({ ok: true, triggers: ["sign off"] });
+await loading;
+return { phrases: P.snippets, names: names(), step: P.snippetStep };
+""",
+    )
+    assert result["phrases"] == [] and result["step"] is False
+    assert result["names"] == ["words 1", "words 2", "Private dictation"]
+
+
+def test_empty_snippets_cannot_paste_or_copy_an_unrelated_recording(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+H.routes["/api/panel/snippets"] = () => ({ ok: true, triggers: [] });
+await panelSnippets();
+const empty = foot();
+mod("1");
+key("Enter");
+mod("Enter");
+await H.advance(1000);
+return { empty, posts: posts(), asked, names: names() };
+""",
+    )
+    assert "Add one" in result["empty"]
+    assert result["posts"] == [] and result["asked"] == [] and result["names"] == []
+
+
+def test_loading_snippets_reports_errors_and_preserves_the_query(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+H.routes["/api/panel/snippets"] = () => ({ ok: false, error: "Try again when Talkies starts" });
+typed("snippet");
+await panelSnippets();
+return { foot: foot(), query: panelField().value, step: P.snippetStep, asked };
+""",
+    )
+    assert result == {
+        "foot": "Try again when Talkies starts",
+        "query": "snippet",
+        "step": False,
+        "asked": [],
+    }
+
+
+def test_a_copy_confirmation_cannot_close_a_new_panel_query(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+await panelSnippets();
+key("Enter");
+await H.advance(0);
+typed("another phrase");
+await H.advance(1000);
+return { asked, posts: posts(), query: panelField().value };
+""",
+    )
+    assert result["asked"] == []
+    assert result["posts"] == [["/api/panel/snippets/copy", {"trigger": "my greeting"}]]
+    assert result["query"] == "another phrase"
+
+
 def test_the_keys_name_what_to_paste_and_the_window_does_it(tmp_path: Path) -> None:
     result = panel(
         tmp_path,
@@ -242,3 +393,26 @@ return { first, after: sheet(), posts: posts().length };
     )
     assert "would be sent to Example" in result["first"][0] and result["first"][1] == 1
     assert "Maya has it" in result["after"] and result["posts"] == 2
+
+
+def test_snippet_choice_hides_join_and_backspace_clears_names(tmp_path: Path):
+    result = panel(
+        tmp_path,
+        SNIPPETS
+        + """
+const start = new Date(Date.now() + 120000).toISOString();
+await show({next: { title: "Design review", start, link: true }});
+await panelSnippets();
+const during = strip();
+mod("j");
+typed("zzzz");
+const noMatch = foot();
+typed("");
+key("Backspace");
+await H.advance(200);
+return { during, noMatch, after:strip(), posts:posts(), step:P.snippetStep, names:P.snippets };
+""",
+    )
+    assert "Design review" not in result["during"] and "Back" in result["noMatch"]
+    assert "Design review" in result["after"] and result["posts"] == []
+    assert not result["step"] and result["names"] == []

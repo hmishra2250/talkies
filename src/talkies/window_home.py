@@ -36,6 +36,7 @@ from . import (
     things,
     window_proof,
     words,
+    written,
     year,
 )
 from .config import runtime_dir, write_private_file
@@ -59,6 +60,7 @@ READS = {
     # The panel over any app (panel.py), and what it finds: ?query=launch.
     "/api/panel": "panel_view",
     "/api/panel/find": "panel_find",
+    "/api/panel/snippets": "panel_snippets",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -66,6 +68,8 @@ WRITES = {
     "/api/setup": ("setup_mark", ("step", "state")),
     # The talk key and the microphone's level now ({"meter": true} opens the microphone).
     "/api/setup/live": ("setup_live", ("meter", "key", "words")),
+    # Ask macOS only after the user chooses the permission's button in setup.
+    "/api/setup/access": ("setup_access", ("key",)),
     "/api/setup/paste": ("setup_ask_to_paste", ()),
     "/api/setup/prompts": ("setup_prompts", ()),
     "/api/setup/restart": ("restart_service", ()),
@@ -74,6 +78,7 @@ WRITES = {
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # The update of a day, as the user left it: {"text"}.
     "/api/day/copy": ("copy_update", ("text",)),
+    "/api/check/copy": ("copy_checked", ("transcript_id", "shown", "detail", "written")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
     # was done, for a tick put back (⌘Z). One added by hand (own_todos.py) by its number: {"own"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at", "own")),
@@ -90,6 +95,7 @@ WRITES = {
     "/api/panel": ("panel", ()),
     "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
     "/api/panel/join": ("panel_join", ("start",)),
+    "/api/panel/snippets/copy": ("panel_copy_snippet", ("trigger",)),
     # What the banner says of a damaged settings file or history was read: {"short"}, its name.
     "/api/troubles/seen": ("trouble_seen", ("short",)),
 }
@@ -135,6 +141,18 @@ def _setup_live(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         key=request.get("key") is True,
         words=request.get("words") is True,
     )
+
+
+def _setup_access(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    key = request.get("key")
+    if key not in ("input_monitoring", "accessibility"):
+        raise ValueError("Choose Input Monitoring or Accessibility")
+    if not IS_MACOS:
+        raise ValueError("These permissions are available on macOS")
+    from .macos import request_permission
+
+    request_permission(key)
+    return service.first_run.status()
 
 
 def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
@@ -302,6 +320,7 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
         "next": _next_meeting(service),
         "ended": meeting_recall.ended(rows),
         "to_retry": service.store.to_retry(),
+        "to_copy": service.store.to_copy(),
     }
 
 
@@ -461,6 +480,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "setup_status": _setup_status,
     "setup_mark": _setup_mark,
     "setup_live": _setup_live,
+    "setup_access": _setup_access,
     "setup_did": _setup_did,
     "setup_ask_to_paste": _ask_to_paste,
     "setup_prompts": _setup_prompts,
@@ -472,6 +492,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "home_day": _home_day,
     "home_year": _home_year,
     "copy_update": _copy_update,
+    "copy_checked": written.copy_checked,
     "home_next": _start_next,
     "tick_action": _tick_action,
     "set_due": window_proof.set_due,

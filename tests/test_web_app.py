@@ -876,7 +876,8 @@ await loadHealth();
 return { before, step: step(), status: S.status.title };
 """,
     )
-    assert result == {"before": True, "step": "", "status": "Ready"}
+    # The model is available. This profile skipped the live dictation checks.
+    assert result == {"before": True, "step": "", "status": "Running"}
 
 
 def test_a_better_model_is_offered_while_v2_dictates(tmp_path: Path) -> None:
@@ -884,6 +885,9 @@ def test_a_better_model_is_offered_while_v2_dictates(tmp_path: Path) -> None:
         tmp_path,
         MODEL
         + """
+// An optional model upgrade leaves a previously verified setup ready.
+H.routes["/api/setup"] = () => ({ ok: true, state: "done", access: [],
+  steps: ["microphone", "key", "try", "elsewhere", "paste-verified"] });
 service = { ...service, model_ready: true, model: "parakeet-tdt-0.6b-v2",
   model_upgrade: "parakeet-tdt-0.6b-v3" };
 await refreshAll();

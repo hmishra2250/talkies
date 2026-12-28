@@ -522,7 +522,15 @@ def recognise(run: Finish, capture: Capture) -> Words:
             metadata = {**metadata, "model_notice": notice}
             if not active.model_notice:  # it couldn't load once the meeting began
                 LOG.warning("Meeting model: %s", notice)
-                run.notify("Transcribed this meeting with dictation’s model", notice)
+                if service._nano_dictation():
+                    title = (
+                        "Voice note transcription switched models"
+                        if active.mode == "note"
+                        else "Meeting transcription switched models"
+                    )
+                else:
+                    title = "Transcribed this meeting with dictation’s model"
+                run.notify(title, notice)
         run.timing["transcribe"] = run.since_last()
         take_stats = getattr(engine, "take_stats", None)
         if active.mode == "dictation" and take_stats is not None:
@@ -680,6 +688,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
     if metadata.get("voices"):  # told apart live: what to suggest, until told apart after
         hints = service._voice_hints(metadata, known=active.known_voices or {})
         metadata = {**metadata, "voice_hints": hints}
+    if active.cut_short:
+        metadata = {**metadata, "cut_short": True}
     if capture.endings:
         metadata = {**metadata, "inputs_ended": capture.endings}
     if active.pauses.gaps:
@@ -936,6 +946,10 @@ def save_late(
     unplaced = bool(delivery.error or delivery.held or delivery.aside or delivery.ungiven)
     pasted = route is not None and route.paste and route.question is None and not unplaced
     status = "failed" if delivery.error else "pasted" if pasted else "saved"
+    if delivery.error:
+        words = words.noting(
+            delivery={"state": "failed", "at": datetime.now().astimezone().isoformat()}
+        )
     # Talkies may be clearing History's file itself: that has a firm limit, and then a try as ever.
     cleared = service.store.wait_for_clearing()
     saved = save(run, capture, words, status=status, tried=tried)
@@ -1252,7 +1266,8 @@ def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> 
         parts,
     )
     if words.engine_stats:
-        LOG.info("Nano (experimental): %s", nano.stats_line(words.engine_stats))
+        label = "Large" if words.engine_stats.get("candidate") == "large-4bit" else "Nano"
+        LOG.info("%s (experimental): %s", label, nano.stats_line(words.engine_stats))
 
 
 def follow_up(

@@ -167,6 +167,26 @@ class Panel:
             found[group] = [_hidden(row) if row.get("private") else row for row in found[group]]
         return {"ok": True, **found}
 
+    def snippets(self) -> dict[str, Any]:
+        """Only the spoken names, requested explicitly by the panel's second step."""
+
+        return {"ok": True, "triggers": sorted(self._service.config.snippets, key=str.casefold)}
+
+    def copy_snippet(self, trigger: str) -> dict[str, Any]:
+        """Resolve the current text at copy time. Snippets stay on this computer's clipboard."""
+
+        name = " ".join(trigger.split()).casefold()
+        text = next(
+            (text for key, text in self._service.config.snippets.items() if key.casefold() == name),
+            None,
+        )
+        if text is None:
+            raise ValueError("That snippet is no longer there. Open Copy a snippet again.")
+        if not text.strip():
+            raise ValueError("That snippet has no text to copy")
+        self._copy(text, private=True)
+        return {"ok": True, "copied": True}
+
     # ---- what is next ----------------------------------------------------------------------------
 
     def _next(self) -> calendars.Event | None:
@@ -314,4 +334,8 @@ def _hidden(row: dict[str, Any]) -> dict[str, Any]:
 COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "panel_view": lambda service, _request: service.panel.view(),
     "panel_find": lambda service, request: service.panel.find(str(request.get("query") or "")),
+    "panel_snippets": lambda service, _request: service.panel.snippets(),
+    "panel_copy_snippet": lambda service, request: service.panel.copy_snippet(
+        str(request.get("trigger") or "")
+    ),
 }

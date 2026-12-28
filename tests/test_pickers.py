@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from test_service import FakeRecorder, FakeTranscriber, service
 
-from talkies import audio, daemon, parakeet, qwen, speech_model, transcriber
+from talkies import audio, daemon, nano, parakeet, qwen, speech_model, transcriber
 from talkies.audio import AudioError
 from talkies.config import TranscriptionConfig, load_config
 from talkies.transcriber import AUTO_LANGUAGE, candidates, whisper_language
@@ -126,23 +126,26 @@ def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
     monkeypatch,
 ) -> None:
     _have(monkeypatch, V3, "small.en")
+    monkeypatch.setattr(nano, "unsupported", lambda: None)
     choices = speech_model.model_choices(TranscriptionConfig())
     assert [choice["value"] for choice in choices] == [
         "auto",
         V3,
         V2,
+        nano.NANO_4BIT,
+        nano.LARGE_4BIT,
         "whisper:small.en",
         "whisper:small",
         "whisper:distil-large-v3",
         "whisper:large-v3-turbo",
     ]
     auto, v3, v2 = choices[:3]
-    assert auto["description"] == "Picks the best one for your language, now Parakeet v3"
+    assert auto["description"] == "Chooses a model for your language, now Parakeet v3"
     assert auto["downloaded"] is True
     assert v3 == {
         "value": V3,
         "label": "Parakeet v3",
-        "description": "Most accurate, 25 European languages",
+        "description": "Dictation and meetings in 25 European languages",
         "downloaded": True,
         "size": 2_508_532_829,
         "speaks": True,
@@ -156,6 +159,7 @@ def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
 
 def test_models_that_dont_know_the_language_say_so(monkeypatch) -> None:
     _have(monkeypatch, V3)
+    monkeypatch.setattr(nano, "unsupported", lambda: None)
     choices = {
         choice["value"]: choice["speaks"]
         for choice in speech_model.model_choices(TranscriptionConfig(language="de"))
@@ -164,6 +168,8 @@ def test_models_that_dont_know_the_language_say_so(monkeypatch) -> None:
         "auto": True,
         V3: True,
         V2: False,
+        nano.NANO_4BIT: False,
+        nano.LARGE_4BIT: False,
         "whisper:small.en": False,
         "whisper:small": True,
         "whisper:distil-large-v3": False,

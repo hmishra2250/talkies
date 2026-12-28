@@ -26,11 +26,11 @@ function insightsPage() {
   const total = `${numberLink(fmt(data.words), data.words, "", spanQuery(data), kindOf(data.notes))} ${plural(data.words, "word")} ${RANGE_NAMES[S.insightDays]}`;
   const tag = offer ? "mid" : "big";
   return `${range}${fix}
-    <div class="ins-total"><h2 class="${tag}">${total}</h2><p class="lead">${esc(timeSentence(data))}</p>${dates}</div>
+    <div class="ins-total"><h2 class="${tag}">${total}</h2><p class="lead">${esc(timeSentence(data))}</p>${savedDays(data)}${dates}</div>
     ${data.words ? wordsChart(data) : ""}
     <div class="two">
       <div><div class="sh"><h2>Where you dictate</h2></div>${appRows(data)}</div>
-      <div><div class="sh"><h2>Written or not</h2></div>${writtenRows(data)}${sinceRows()}</div>
+      <div><div class="sh"><h2>Recording outcomes</h2></div>${writtenRows(data)}${sinceRows()}</div>
     </div>
     ${data.words ? `<div class="grp ins-speed">${optionRows(S.settings?.options || {}, ["typing_wpm"]).join("")}</div>` : ""}
     <p class="note">Counted on ${where()} from your dictations and voice notes. Meetings aren’t counted.${data.words ? ' <button type="button" class="link" data-page-link="year">Your year as a picture</button>' : ""}</p>`;
@@ -73,7 +73,10 @@ function numberLink(shown, value, what, query, filter) {
 
 async function insightAction(action, target) {
   if (action === "insight-open") openHistory(target.dataset.query, target.dataset.filter);
-  else if (action === "insight-retry") await load("insights");
+  else if (action === "insight-day") {
+    const day = S.insights.get(S.insightDays)?.latest_day;
+    if (day && target.dataset.day === day) await openDay(day);
+  } else if (action === "insight-retry") await load("insights");
   else if (action === "insight-add") await addFixed(target);
   else if (action === "insight-refuse") await answerMisspelled({ do: "refuse", offered: target.dataset.name }, `“${target.dataset.name}” won’t be offered again`);
   else return false;
@@ -135,7 +138,18 @@ function timeSentence(data) {
   const typing = data.typing_wpm || TYPING_WPM;
   const spoken = Number(data.seconds || 0) / 60;
   if (!spoken) return "";
-  return `You talked for ${fmtMin(spoken)}. Typing your dictations at ${typing} words a minute would have taken ${fmtMin(spoken + Number(data.saved_minutes || 0))}.`;
+  const estimated = data.typing_minutes ?? (spoken + Number(data.saved_minutes || 0));
+  return `You talked for ${fmtMin(spoken)}. Typing your dictations at ${typing} words a minute would have taken ${fmtMin(estimated)}.`;
+}
+
+function savedDays(data) {
+  const days = Number(data.active_days || 0);
+  const review = data.latest_day ? ` <button type="button" class="link" data-action="insight-day" data-day="${esc(data.latest_day)}">Review your latest day</button>` : "";
+  const saved = days ? `<p class="note">Words saved on ${fmt(days)} ${plural(days, "day")}.${review}</p>` : "";
+  const imports = data.imported ? ` ${fmt(data.imported)} imported ${plural(data.imported, "recording")} included.` : "";
+  const privacy = data.private ? " Local totals include private recordings. Shared updates leave them out." : "";
+  const estimate = Number(data.seconds) > 0 ? "Typing time is an estimate. Waiting and corrections aren’t measured." : "";
+  return `${saved}${estimate || imports || privacy ? `<p class="note">${estimate}${imports}${privacy}</p>` : ""}`;
 }
 
 function barUnit() {
@@ -238,8 +252,12 @@ function writtenRows(data) {
     `<button type="button" class="row" ${openAttrs(query, filter)}><span><span class="say">${says}</span>${under ? `<span class="app-n">${under}</span>` : ""}</span><span class="tm">Show</span></button>`;
   const rows = [];
   const all = data.dictations + (data.failed || 0);
-  if (data.failed) rows.push(row(`${fmt(data.failed)} of ${fmt(all)} dictations ${data.failed === 1 ? "wasn’t" : "weren’t"} written`, "Where the sound is kept, it can be tried again", span, "failed:dictation"));
-  else if (all) rows.push(row(all === 1 ? "The one dictation was written" : `All ${fmt(all)} dictations were written`, "", span, "dictation"));
+  if (data.failed) {
+    const complete = Number(data.delivery_failed || 0);
+    const copied = Number(data.delivery_copied || 0);
+    const delivery = complete ? `${fmt(complete)} ${complete === 1 ? "has" : "have"} text saved after a paste failure.${copied ? ` ${fmt(copied)} copied since.` : ""} ` : "";
+    rows.push(row(`${fmt(data.failed)} of ${fmt(all)} dictations had a problem`, `${delivery}Open for saved text and recording recovery options`, span, "failed:dictation"));
+  } else if (all) rows.push(row(all === 1 ? "The one dictation has text saved" : `All ${fmt(all)} dictations have text saved`, "Automatic pasting may depend on the receiving app", span, "dictation"));
   if (data.notes) rows.push(row(`${fmt(data.notes)} voice ${plural(data.notes, "note")}`, "", span, "note"));
   return `<div class="grp">${rows.join("") || '<p class="empty">Nothing was said in this time.</p>'}</div>`;
 }

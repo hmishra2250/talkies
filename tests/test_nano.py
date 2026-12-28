@@ -49,7 +49,7 @@ def _have(monkeypatch, *names: str, runtime: bool = True) -> None:
     monkeypatch.setattr(parakeet, "available", lambda name: name in names)
     monkeypatch.setattr(nano, "unsupported", lambda: None)
     monkeypatch.setattr(nano, "runtime_installed", lambda: runtime)
-    monkeypatch.setattr(nano, "weights_here", lambda: NANO in names)
+    monkeypatch.setattr(nano, "weights_here", lambda model=NANO: model in names)
     monkeypatch.setattr(transcriber_module, "nvidia_gpu", lambda _config: False)
 
 
@@ -714,7 +714,9 @@ def test_fetch_installs_the_runtime_then_the_pinned_weights(tmp_path, monkeypatc
     monkeypatch.setattr(nano, "runtime_installed", lambda: False)
     monkeypatch.setattr(nano, "install_runtime", lambda **_kw: steps.append("runtime"))
     monkeypatch.setattr(
-        nano, "model_path", lambda offline=True: steps.append(f"weights {offline}") or tmp_path
+        nano,
+        "model_path",
+        lambda offline=True, **_kw: steps.append(f"weights {offline}") or tmp_path,
     )
     assert speech_model.fetch(NANO) == tmp_path
     assert steps == ["runtime", "weights False"]
@@ -745,7 +747,7 @@ def test_download_model_says_experimental_and_installs_the_runtime(monkeypatch, 
 
 
 def test_weights_cut_short_are_not_here(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(nano, "model_path", lambda offline=True: tmp_path)
+    monkeypatch.setattr(nano, "model_path", lambda offline=True, **_kw: tmp_path)
     for name in nano.FILES[:-1]:
         (tmp_path / name).write_text("{}")
     assert nano.weights_here() is False

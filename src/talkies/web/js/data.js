@@ -96,7 +96,7 @@ function hasUnsavedWork() {
   if (S.tpl.editing) return true;
   if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
   if (S.newFolder?.name.trim() || S.titleEdit || S.calAddress.trim()) return true;
-  if (S.words.text.trim() || S.words.parts || S.wordDrafts.size || S.things.file?.ticked) return true; // a word half typed, a file looked at
+  if (S.words.text.trim() || S.words.parts || S.words.snipDraft || S.wordDrafts.size || S.things.file?.ticked) return true; // a word half typed, a file looked at
   if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]):not([data-form="chat"]) input, form[data-form] textarea');
@@ -177,44 +177,94 @@ function historyQuery(extra = {}) {
   return query;
 }
 
-async function loadHistory({ reset = false, append = false } = {}) {
-  // The last item's id and date: the next page starts after it, by date, even once it's deleted.
+// Every list keeps the latest request only. A slower response may belong to an earlier
+// search, filter or page of results, even while the same list is still open.
+const historyRequests = new WeakMap();
+
+async function loadHistory({ append = false } = {}) {
   const list = S.hist;
-  const asked = S.hist.query;
-  const query = historyQuery(append && S.hist.next ? { before_id: String(S.hist.next), ...(S.hist.nextAt ? { before_at: S.hist.nextAt } : {}) } : {});
+  const asked = list.query;
+  const filter = list.filter;
+  // A typed search can change before its debounce fires. Its older-page button must
+  // start a fresh search, instead of joining unrelated rows to the old results.
+  if (append && (list.shownFor !== asked || list.loadedFilter !== filter)) append = false;
+  const before = list.items.slice();
+  const revision = savedContentRevision;
+  const request = {};
+  historyRequests.set(list, request);
+  list.loading = true;
+  const current = () => {
+    if (historyRequests.get(list) !== request) return false;
+    if (S.hist !== list || list.query !== asked || list.filter !== filter
+      || revision !== savedContentRevision || before.length !== list.items.length
+      || before.some((item, index) => item !== list.items[index])) {
+      list.stale = true;
+      return false;
+    }
+    return true;
+  };
+  // The last item's id and date: the next page starts after it, by date, even once it's deleted.
+  const query = historyQuery(append && list.next ? { before_id: String(list.next), ...(list.nextAt ? { before_at: list.nextAt } : {}) } : {});
   try {
     const response = await getJson(`/api/history?${query}`);
-    if (S.hist !== list) return void (list.stale = true); // the other list was opened meanwhile
+    if (!current()) return;
     const items = response.items || [];
-    S.hist.items = append ? [...S.hist.items, ...items] : items;
-    S.hist.shownFor = asked;
-    if (!append) Object.assign(S.hist, { total: response.total ?? null, gone: response.discarded || 0, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
-    S.hist.hasMore = Boolean(response.has_more);
-    S.hist.next = response.next_before_id;
-    S.hist.nextAt = response.next_before_at || "";
-    S.hist.recoveryCounts = response.recovery_counts || null;
-    S.hist.error = "";
+    list.items = append ? [...list.items, ...items.filter((item) => !list.items.some((old) => old.id === item.id))] : items;
+    list.shownFor = asked;
+    list.loadedFilter = filter;
+    if (!append) Object.assign(list, { total: response.total ?? null, gone: response.discarded || 0, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
+    list.hasMore = Boolean(response.has_more);
+    list.next = response.next_before_id;
+    list.nextAt = response.next_before_at || "";
+    list.recoveryCounts = response.recovery_counts || null;
+    list.error = "";
+    list.appendError = "";
+    list.stale = false;
   } catch (error) {
-    if (S.hist !== list) return void (list.stale = true);
-    S.hist.error = error.message;
-    S.hist.stale = true; // asked for again when it is next shown, or Talkies answers again
-    if (reset) S.hist.items = [];
+    if (!current()) return;
+    if (append && !list.error) {
+      // Already loaded rows stay usable. Retry uses the same cursor, without losing them.
+      list.appendError = error.message;
+    } else {
+      list.error = error.message;
+      list.appendError = "";
+      list.stale = true;
+      // Keep the selected ID for a successful retry, but no stale text or actions while
+      // the service cannot verify it. The selection is reconciled only on success.
+      list.items = [];
+    }
+    list.loaded = true;
+    return;
+  } finally {
+    if (historyRequests.get(list) === request) list.loading = false;
   }
-  S.hist.loaded = true;
+  list.loaded = true;
   if (!append) {
-    // Items chosen for a move that the filter or search now hides are no longer chosen: a
-    // move files only what is shown.
-    const shown = new Set(S.hist.items.map((item) => item.id));
+    // Items chosen for a move that the filter or search now hides are no longer chosen.
+    const shown = new Set(list.items.map((item) => item.id));
     for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
     if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
-    if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
+    if (S.multi.size === 1) S.sel = [...S.multi][0];
     if (S.multi.size <= 1) S.multi.clear();
   }
   if (!inSight().some((item) => item.id === S.sel)) {
     S.sel = inSight()[0]?.id ?? null;
     leaveEditing();
   }
-  showFound(S.hist.items.find((item) => item.id === S.sel));
+  showFound(list.items.find((item) => item.id === S.sel));
+}
+
+async function retryHistory() {
+  const list = S.hist;
+  if (list.loading) return;
+  const append = Boolean(list.appendError && !list.error);
+  const pending = loadHistory({ append });
+  if (onList()) updateHistory();
+  await pending;
+  if (S.hist === list && onList()) {
+    updateHistory();
+    if (!list.error && !list.appendError) focusRow();
+  }
 }
 
 async function loadFolders() {

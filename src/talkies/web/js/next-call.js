@@ -166,23 +166,44 @@ function drawNextCall() {
 /* ---------- a meeting that just ended, on Home ---------- */
 
 const CALLS_OPENED = "calls-opened"; // the ids of the last meetings opened
+const CALLS_DISMISSED = "calls-dismissed"; // explicitly put away, without recording their contents
+const callsDismissed = new Set(); // also works for this window when local storage is unavailable
 
 function callOpened(id) {
   const opened = keptChoice(CALLS_OPENED, []);
   if (!opened.includes(id)) keepChoice(CALLS_OPENED, [id, ...opened].slice(0, 40));
 }
 
-const callJustEnded = () => (S.recall?.ended || []).find((one) => !keptChoice(CALLS_OPENED, []).includes(one.meeting_id));
-
-// What it needs next: names for its voices, its notes, or to be read.
-function callNeeds(call) {
-  if (S.writing.includes(call.meeting_id) || hereWaits(call.meeting_id)) return ["Its notes are being written", "Open", "open"];
-  if (call.unnamed && !keptChoice("unnamed", []).includes(call.meeting_id)) return [call.unnamed > 1 ? `${call.unnamed} voices have no name yet` : "One voice has no name yet", call.unnamed > 1 ? "Name the voices" : "Name the voice", "names"];
-  if (call.stale) return ["Its notes are from before your last change", "Open", "open"];
-  return call.written ? ["Its notes are written", "Read them", "open"] : ["No notes yet", "Write notes", "notes"];
+function callJustEnded() {
+  const dismissed = keptChoice(CALLS_DISMISSED, []);
+  const opened = keptChoice(CALLS_OPENED, []);
+  const calls = (S.recall?.ended || []).filter((one) => !dismissed.includes(one.meeting_id) && !callsDismissed.has(one.meeting_id));
+  // Opening a transcript does not finish its write-up. Keep unfinished work ahead of read notes.
+  return calls.find((one) => !one.written || one.stale) || calls.find((one) => !opened.includes(one.meeting_id));
 }
 
-function homeCall() {
+function dismissCall(id) {
+  if (!(S.recall?.ended || []).some((call) => call.meeting_id === id)) return;
+  const dismissed = keptChoice(CALLS_DISMISSED, []);
+  callsDismissed.add(id);
+  if (!dismissed.includes(id)) keepChoice(CALLS_DISMISSED, [id, ...dismissed].slice(0, 40));
+  updatePage();
+  const next = nodes.page.querySelector('[data-focus="home-call"]');
+  if (next) next.focus();
+  else focusPage();
+  tellReader("Put away from Home. The meeting stays in Meetings.");
+}
+
+// Useful notes come before optional voice names. Writing stays an explicit action.
+function callNeeds(call) {
+  if (S.writing.includes(call.meeting_id) || hereWaits(call.meeting_id)) return ["Its notes are being written", "Open", "open"];
+  if (!call.written) return ["No notes yet", "Write notes", "notes"];
+  if (call.stale) return ["Its notes are from before your last change", "Review notes", "review"];
+  if (call.unnamed && !keptChoice("unnamed", []).includes(call.meeting_id)) return [call.unnamed > 1 ? `${call.unnamed} voices have no name yet` : "One voice has no name yet", call.unnamed > 1 ? "Name the voices" : "Name the voice", "names"];
+  return ["Its notes are written", "Read them", "review"];
+}
+
+function homeCall({ headline = false } = {}) {
   const call = callJustEnded();
   if (!call) return "";
   const [needs, words, next] = callNeeds(call);
@@ -191,7 +212,10 @@ function homeCall() {
   const ended = ago < 1 ? "Ended just now" : ago < 60 ? `Ended ${ago} min ago` : `Ended ${day}at ${timeLabel(call.ended_at)}`;
   // The other two open its page as well; notes written from here don't.
   const open = next !== "notes" || !localNotes() ? "" : `<button type="button" class="btn" data-action="open-item" data-id="${call.meeting_id}" data-focus="home-call-open" aria-label="Open ${esc(call.title)}">Open</button>`;
-  return homeRow(svg("people"), esc(call.title), esc(`${ended}. ${needs}.`), `${open}<button type="button" class="btn" data-action="home-call" data-next="${next}" data-id="${call.meeting_id}" data-focus="home-call" aria-label="${esc(`${words}: ${call.title}`)}">${words}</button>`);
+  const main = `<button type="button" class="btn${headline ? " pri" : ""}" data-action="home-call" data-next="${next}" data-id="${call.meeting_id}" data-focus="home-call" aria-label="${esc(`${words}: ${call.title}`)}">${words}</button>`;
+  const dismiss = `<button type="button" class="btn" data-action="home-call-dismiss" data-id="${call.meeting_id}" aria-label="${esc(`Put ${call.title} away from Home`)}">Put away</button>`;
+  if (headline) return `<h2 class="big">${!call.written || call.stale ? "Finish your meeting notes" : "Your meeting notes are ready"}</h2><p class="lead">${esc(`${call.title}. ${ended}. ${needs}.`)}</p><div class="acts home-acts">${main}${open}${dismiss}</div>`;
+  return homeRow(svg("people"), esc(call.title), esc(`${ended}. ${needs}.`), `${open}${main}${dismiss}`);
 }
 
 // Notes that a model here can write are written; else its page is opened where they are asked for.
@@ -201,5 +225,6 @@ async function seeCall(id, next) {
     return;
   }
   await openItem(id);
-  if (next === "notes" && S.meeting?.id === id) showTab("notes");
+  if (["notes", "review"].includes(next) && S.meeting?.id === id) showTab("notes");
+  if (next === "names" && S.meeting?.id === id) showTab("words");
 }

@@ -1,7 +1,7 @@
-"""The local 4-bit Nano experiment's decoding and acoustic vocabulary check.
+"""The 4-bit Nano reader's decoding and acoustic vocabulary check.
 
-Loaded only by the isolated Nano worker after an explicit local weights override. The model
-classes come from its existing mlx-audio runtime. No weights or runtime are installed here.
+Loaded by the isolated Cohere worker for the pinned 4-bit Nano choice or a compatible local
+weights override. The model classes come from its mlx-audio runtime.
 """
 
 from __future__ import annotations

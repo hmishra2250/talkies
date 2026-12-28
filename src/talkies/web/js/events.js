@@ -255,6 +255,15 @@ async function onClick(event) {
     case "item-more":
       showMore(!S.more);
       break;
+    case "hist-retry":
+      await retryHistory();
+      break;
+    case "check-details":
+      openCheck(item);
+      break;
+    case "save-as-snippet":
+      saveAsSnippet(item);
+      break;
     case "hist-kind":
       await setHistFilter(target.dataset.value);
       break;
@@ -454,6 +463,9 @@ async function onClick(event) {
       break;
     case "speech-reuse":
       await reuseSpeechModel(target.dataset.model);
+      break;
+    case "speech-preview":
+      chooseSpeech("model", target.dataset.model);
       break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });

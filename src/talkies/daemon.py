@@ -344,6 +344,7 @@ KEPT_ON_RETRY = (
     "notes",
     "note_times",  # when each of their lines was typed (typed.py)
     "inputs_ended",  # how it was recorded, which a new transcription doesn't change
+    "cut_short",
     "audio_missing",
     "call_ended",  # and how its call ended, and the call it may be the rest of (callwatch.py)
     "follows",
@@ -932,20 +933,27 @@ class _Edit:
             kill()
 
 
-class MeetingEngine:
-    """The model chosen for meetings, handing the meeting to dictation's model when it can't
-    load (a broken runtime, Metal unavailable): never a third model standing in, and the reason
-    is kept for the meeting's History row and Settings."""
+class MeetingModelUnavailableError(RuntimeError):
+    """A meeting model failed, independently of the model used for dictation."""
 
-    def __init__(self, engine: Any, dictation: Callable[[], Any]) -> None:
+
+class MeetingEngine:
+    """The chosen meeting engine, with an optional safe stand-in if it cannot load.
+
+    Ordinary dictation models can stand in for meetings. Cohere is dictation-only, so its
+    meeting engines use their own local fallback and retain failures for retry in History.
+    """
+
+    def __init__(self, engine: Any, dictation: Callable[[], Any] | None) -> None:
         self._engine = engine
+        self._original = str(getattr(getattr(engine, "config", None), "model", "") or "")
         self._dictation = dictation  # dictation's transcriber as it is now
         self._lock = threading.Lock()
         self.failure: str | None = None  # "Parakeet v3 couldn't load", once it failed
 
     @property
     def current(self) -> Any:
-        return self._dictation() if self.failure else self._engine
+        return self._dictation() if self.failure and self._dictation is not None else self._engine
 
     @property
     def config(self) -> Any:
@@ -961,12 +969,17 @@ class MeetingEngine:
 
     @property
     def notice(self) -> str | None:
-        """What a meeting says when it was handed to dictation's model."""
+        """Why a meeting uses a stand-in or waits for a supported local model."""
 
-        if not self.failure:
+        current = str(getattr(self.config, "model", "") or "")
+        failure = self.failure
+        if not failure and self.loaded and current != self._original:
+            failure = f"{speech_model.version_label(self._original)} couldn’t load"
+        if not failure:
             return None
-        using = speech_model.version_label(str(getattr(self.config, "model", "") or ""))
-        return f"{self.failure}, so meetings use {using}"
+        if self.failure and self._dictation is None:
+            return f"{failure}. Download a meeting model in {settings_page()} to retry."
+        return f"{failure}, so meetings use {speech_model.version_label(current)}"
 
     def load(self) -> None:
         if not self.failure:
@@ -974,7 +987,7 @@ class MeetingEngine:
             try:
                 engine.load()
                 return
-            except Exception:  # noqa: BLE001 - dictation's model takes the meeting
+            except Exception:  # noqa: BLE001 - use only the permitted stand-in
                 name = str(getattr(getattr(engine, "config", None), "model", "") or "")
                 with self._lock:
                     if self.failure is None:
@@ -982,6 +995,8 @@ class MeetingEngine:
                         self.failure = f"{speech_model.version_label(name)} couldn’t load"
                         with contextlib.suppress(Exception):
                             engine.close()
+        if self._dictation is None:
+            raise MeetingModelUnavailableError(self.notice)
         self._dictation().load()
 
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, Any]]:
@@ -1328,6 +1343,8 @@ class TalkiesService:
 
         chosen = nano.meetings_model(self.config.transcription)
         problem = self._meeting_problem(chosen) if chosen else None
+        if self._nano_dictation():
+            return self._cohere_meeting_engine(chosen, problem)
         dictating = speech_model.version_label(self._model_name)
         with self._meeting_lock:
             if not chosen or problem:
@@ -1352,6 +1369,43 @@ class TalkiesService:
                 self._meeting = (key, MeetingEngine(engine, lambda: self.transcriber))
                 LOG.info("Meetings: transcribing with %s", key[0])
             return self._meeting[1], self._meeting[1].notice
+
+    def _cohere_meeting_engine(self, chosen: str, problem: str | None) -> tuple[Any, str | None]:
+        """Meetings stay on supported local models when dictation uses Cohere.
+
+        A missing or broken meeting model must never hand meeting audio to the dictation-only
+        engine. Automatic resolves only among local Parakeet/Whisper models. With none, the
+        recording is still kept for a retry after the user downloads its meeting model.
+        """
+
+        config = replace(
+            self.config.transcription,
+            model="auto" if problem else chosen,
+            offline=True,
+            local_model="",
+        )
+        if problem:
+            available = next(
+                (name for name in speech_model.runnable(config) if speech_model.on_disk(name)),
+                None,
+            )
+            if available is not None:
+                config = replace(config, model=available)
+        key = (resolve_model(config), *self._speech_settings(), chosen, problem)
+        with self._meeting_lock:
+            if self._meeting is None or self._meeting[0] != key:
+                self._drop_meeting()
+                engine = make_transcriber(config, fallback=True)
+                self._meeting = (key, MeetingEngine(engine, None))
+            engine = self._meeting[1]
+            if engine.notice:
+                return engine, engine.notice
+            if not problem:
+                return engine, None
+            if speech_model.ready(config):
+                label = speech_model.version_label(key[0])
+                return engine, f"{problem}, so meetings use {label}"
+            return engine, (f"{problem}. Download a meeting model in {settings_page()} to retry.")
 
     def _drop_meeting(self, *, now: bool = True) -> None:
         """Let go of the transcriber made for meetings. ``now``: it is closed at once (_close_apart)
@@ -1388,9 +1442,17 @@ class TalkiesService:
         problem = self._meeting_problem(chosen) if chosen else None
         with self._meeting_lock:
             meeting = self._meeting
-        if not problem and meeting is not None and meeting[1].failure:
-            return meeting[1].failure
+        if meeting is not None:
+            if self._nano_dictation() and meeting[1].notice:
+                return meeting[1].notice
+            if not problem and meeting[1].failure:
+                return meeting[1].failure
         return problem
+
+    def _meeting_load_failed(self) -> bool:
+        with self._meeting_lock:
+            meeting = self._meeting
+        return bool(meeting is not None and meeting[1].notice)
 
     def _engine_for(self, item: dict[str, Any]) -> tuple[Any, str | None]:
         """What transcribes a saved recording again: a meeting's model for a meeting, else
@@ -1598,8 +1660,12 @@ class TalkiesService:
             if not speech_model.runs_here(chosen):
                 label = speech_model.version_label(name)
                 return {"ok": False, "error": f"{label} can’t run on this computer"}
-            if name != speech_model.wanted(self.config.transcription):
+            # Cohere keeps a separate meeting engine even when dictation falls back to
+            # the same Parakeet weights. Retry the engine that failed.
+            if self._nano_dictation() or name != speech_model.wanted(self.config.transcription):
                 if speech_model.on_disk(name):
+                    if self._meeting_load_failed():
+                        self._drop_meeting(now=False)
                     return {**self.status(), "started": False}
                 if refused := outbound.refused(_download_trip(name)):
                     return {"ok": False, "error": refused}
@@ -1659,6 +1725,8 @@ class TalkiesService:
     def _model_missing(self, exc: Exception) -> Exception:
         """A transcription failure, in words that name the missing model when that is why."""
 
+        if isinstance(exc, MeetingModelUnavailableError):
+            return exc
         self._model_ready = None
         if self.model_ready() or self._model_load_failed_for == self._speech_key():
             return exc
@@ -2299,9 +2367,12 @@ class TalkiesService:
         )
         engine, notice = self.transcriber, None
         if pinned:
-            engine, notice = _or_without(
-                "the model for meetings", self._meeting_engine, (engine, notice)
-            )
+            if self._nano_dictation():
+                engine, notice = self._meeting_engine()
+            else:
+                engine, notice = _or_without(
+                    "the model for meetings", self._meeting_engine, (engine, notice)
+                )
         if mode == "dictation":
             # What the dictation's model does from here (Nano counts; others don't) is kept
             # with it at the stop, beside its timing.
@@ -2312,7 +2383,9 @@ class TalkiesService:
         if notice:
             LOG.warning("Meeting model: %s", notice)
             said = (
-                "Transcribing this meeting with dictation’s model"
+                "Meeting speech model"
+                if self._nano_dictation()
+                else "Transcribing this meeting with dictation’s model"
                 if mode == "meeting"
                 else "Transcribing with dictation’s model"
             )
@@ -5582,7 +5655,11 @@ class TalkiesService:
         failed = item["status"] == "failed"
         if not failed and model is None and item["mode"] != "meeting" and is_private(item):
             raise ValueError(again.PRIVATE)
-        if not replace_corrected and not failed and earlier_text.corrected(item):
+        if (
+            not replace_corrected
+            and (not failed or earlier_text.delivery_failed(item))
+            and earlier_text.corrected(item)
+        ):
             raise ValueError(earlier_text.CORRECTED)
         previous = earlier_text.metadata_of(item)
         source, profile, transform, same_mode = item, None, None, True
@@ -8864,6 +8941,10 @@ class TalkiesService:
                 raise ValueError("Transcript is unavailable or empty")
             text = str(item["text"])
         self._copy(item, text)
+        if what == "text" and item and earlier_text.delivery_failed(item):
+            finishing.note_on_row(
+                self.store.copied_delivery, transcript_id, datetime.now().astimezone().isoformat()
+            )
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
     def _copy(self, item: dict[str, Any] | None, text: str) -> None:
@@ -9586,8 +9667,9 @@ class TalkiesService:
             "meeting_model": config.meeting_model,
             "meeting_models": speech_model.meeting_model_choices(config),
             "meeting_notice": self._meeting_notice(),
-            "meeting_needed": speech_model.disk_name(config.meeting_model)
-            if config.meeting_model
+            "meeting_load_failed": self._meeting_load_failed(),
+            "meeting_needed": speech_model.disk_name(nano.meetings_model(config))
+            if nano.meetings_model(config)
             else None,
             # Chosen during a recording: applied once it ends.
             "pending": self._speech_pending,
@@ -9695,7 +9777,9 @@ class TalkiesService:
         for key in cleanup.CLEANUP_SWITCHES:
             save_setting("behavior", key, bool(getattr(self.config.behavior, key)))
 
-    def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, Any]:
+    def update_snippet(
+        self, trigger: str, expansion: str | None, *, only_new: bool = False
+    ) -> dict[str, Any]:
         """Add, change (same trigger, any case) or remove a snippet, and save it."""
 
         trigger = " ".join(trigger.split())
@@ -9703,6 +9787,10 @@ class TalkiesService:
             raise ValueError("Say-this must be 2–60 characters")
         if expansion is not None and (not expansion.strip() or len(expansion) > 4000):
             raise ValueError("The text must be 1–4,000 characters")
+        if only_new and any(
+            existing.casefold() == trigger.casefold() for existing in self.config.snippets
+        ):
+            raise ValueError("That spoken phrase is already a snippet. Choose another phrase.")
         values = {
             existing: text
             for existing, text in self.config.snippets.items()
@@ -10592,7 +10680,9 @@ class TalkiesService:
                 return self.set_option(str(request.get("key", "")), request.get("value"))
             if command == "set_snippet":
                 return self.update_snippet(
-                    str(request.get("trigger", "")), str(request.get("expansion", ""))
+                    str(request.get("trigger", "")),
+                    str(request.get("expansion", "")),
+                    only_new=request.get("only_new") is True,
                 )
             if command == "remove_snippet":
                 return self.update_snippet(str(request.get("trigger", "")), None)
@@ -11375,7 +11465,9 @@ class Daemon:
         self.service.hold_hotkey_changed = self._hold_hotkey_changed
         self.service.listen_again = functools.partial(self._hold_hotkey_changed, True, ask=False)
         self.key_watch.start()
-        self._hold_hotkey_changed(True)
+        # Setup explains access before the user asks macOS for it. Already allowed keys
+        # still work at login, and the listener recovers when access is granted later.
+        self._hold_hotkey_changed(True, ask=False)
         self._open_dashboard()
         # A mute left behind by a crash or a forced quit.
         self.service.speakers.restore()

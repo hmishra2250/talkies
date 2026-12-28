@@ -296,6 +296,8 @@ function talkKey() {
 
 function renderStatus() {
   const service = S.service || {};
+  const blocker = setupBlocker();
+  const check = settingUp() && pendingCheck();
   let state = "ready";
   let title = "Ready";
   let detail = `Hold ${talkKey()} to dictate`;
@@ -331,10 +333,20 @@ function renderStatus() {
     title = failed ? "Couldn’t load the speech model" : "Almost ready";
     detail = failed ? "Try loading it again" : availableCachedModels(S.speech).length
       ? "Choose a speech model" : "Download the speech model";
-  } else if (settingUp() && !stepDone("access")) {
+  } else if (blocker === "access") {
     state = "busy"; // the key it would name isn't heard yet
     title = "Almost ready";
     detail = S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : mac() ? "Permissions still needed" : "Keyboard and pasting still needed";
+  } else if (blocker === "key" || S.setup?.talk_key?.on === false) {
+    state = "busy";
+    title = S.setup.talk_key.on ? "Check your talk key" : "Talk key off";
+    detail = S.setup.talk_key.on ? "Talkies can’t hear it yet" : "Use the menu to dictate";
+  } else if (check) {
+    state = "busy";
+    title = "Setting up";
+    detail = { model: "Check the speech model", access: "Review permissions", microphone: "Test the microphone", key: "Test the talk key", try: "Check a paste in another app" }[check];
+  } else if (S.setup && !settingUp() && !stepDone("paste-verified")) {
+    title = "Running";
   }
   S.status = { state, title, detail };
   nativeSync();
@@ -363,7 +375,7 @@ function renderBanner() {
     }.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
   } else if (service.needs_restart && !region("setup")) {
     html = `<span>Accessibility is on, but Talkies has to start again to use it.</span>${restartButton(true)}`;
-  } else if (missing.length && !region("setup")) {
+  } else if (missing.length && !region("setup") && !(S.page === "home" && setupBlocker() === "access")) {
     // Setup has a step for them, which says more than this line can.
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
     // With Accessibility the talk key is heard as well. An update that changes the app leaves the

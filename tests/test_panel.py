@@ -34,6 +34,60 @@ def say(instance, text: str, **more) -> int:
     return instance.store.save(text=text, **more)
 
 
+def test_snippet_listing_is_names_only_and_copy_reads_the_current_value(desk):
+    desk.config.snippets = {"my sign off": "Old confidential text"}
+    listed = window_home.run(desk, {"command": "panel_snippets"})
+    assert listed == {"ok": True, "triggers": ["my sign off"]}
+    assert "confidential" not in repr(desk.panel.view())
+    desk.config.snippets = {"my sign off": "  Updated confidential text\n"}
+    copied = window_home.run(desk, {"command": "panel_copy_snippet", "trigger": "MY SIGN OFF"})
+    assert copied == {"ok": True, "copied": True}
+    assert desk.this_mac_only == ["  Updated confidential text\n"]
+    assert not desk.injector.text and "confidential" not in repr(copied)
+    desk.config.snippets = {}
+    with pytest.raises(ValueError, match="no longer there"):
+        desk.panel.copy_snippet("my sign off")
+    assert desk.this_mac_only == ["  Updated confidential text\n"]
+
+
+def test_snippets_do_not_fall_back_to_a_shared_clipboard_on_copy_failure(desk, monkeypatch):
+    desk.config.snippets = {"my phrase": "Confidential"}
+    monkeypatch.setattr(panel.macos_pasteboard, "copy_this_mac_only", lambda _text: False)
+    with pytest.raises(ValueError, match="Mac alone"):
+        desk.panel.copy_snippet("my phrase")
+    assert not desk.injector.text and not desk.this_mac_only
+
+
+def test_snippet_copy_works_on_linux_without_pasting(desk, monkeypatch):
+    monkeypatch.setattr(panel, "IS_MACOS", False)
+    desk.config.snippets = {"my greeting": "Hello from Linux"}
+    assert desk.panel.copy_snippet("my greeting") == {"ok": True, "copied": True}
+    assert desk.injector.clipboard == "Hello from Linux"
+    assert not desk.injector.text and not desk.this_mac_only
+
+
+def test_snippet_routes_do_not_return_expansions_or_accept_replacement_text(desk):
+    from test_dashboard import TOKEN, _read_json, _send_json
+
+    from talkies.dashboard import start_dashboard
+
+    desk.config.snippets = {"my greeting": "The saved confidential wording"}
+    handle = start_dashboard(desk, port=0, token=TOKEN)
+    try:
+        names = _read_json(f"{handle.url}api/panel/snippets")
+        assert names == {"ok": True, "triggers": ["my greeting"]}
+        result = _send_json(
+            f"{handle.url}api/panel/snippets/copy",
+            "POST",
+            {"trigger": "my greeting", "expansion": "Injected text", "paste": True},
+        )
+        assert result == {"ok": True, "copied": True}
+        assert desk.this_mac_only == ["The saved confidential wording"]
+        assert not desk.injector.text
+    finally:
+        handle.shutdown()
+
+
 def test_the_last_nine_dictations_are_listed_and_nothing_discarded(desk) -> None:
     ids = [say(desk, f"Number {n}") for n in range(11)]
     say(desk, "Taken back", status="cancelled")

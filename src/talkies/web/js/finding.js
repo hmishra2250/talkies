@@ -84,7 +84,7 @@ function placeRows(leave) {
 
 // Other names people have for a row, by the data attribute of its control.
 const SETTING_ALSO = {
-  "speech-microphone": ["mic", "input", "headset"], "speech-model": ["whisper", "parakeet", "engine"], "speech-language": ["hindi"],
+  "speech-microphone": ["mic", "input", "headset"], "speech-model": ["whisper", "parakeet", "engine", "cohere", "nano"], "speech-language": ["hindi"],
   "cleanup-level": ["filler words", "um and uh", "punctuation", "tidy", "verbal tics"], background: ["dark", "light", "appearance", "theme", "colour", "color"], remove_fillers: ["filler words"], sound_cues: ["beep", "chime"],
   paste: ["clipboard"], never_send: ["offline", "private", "privacy"], hold_hotkey: ["hotkey"], search_by_meaning: ["semantic"],
   meeting_detection: ["automatic", "zoom", "teams"], recorder: ["ffmpeg"], keep_dictation_audio: ["storage"], other_sound: ["music", "duck"],

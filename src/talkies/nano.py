@@ -1,12 +1,10 @@
-"""Cohere Transcribe 2 Nano: an EXPERIMENTAL English dictation engine, off by default.
+"""Cohere Transcribe 2 Nano and Large: experimental English dictation engines.
 
-Run 11 (candidate "nano-full-c1") measured Nano, with a loop check and a formatter after it, at
-6.78% word errors on technical dictation against Parakeet v3's 8.92 on the same Mac, but it
-failed the critical-token gate (hyphenated words such as on-call), so it is not the default. It
-is here to be measured inside the real app: latency, memory, how often it falls back.
+The December 26 bakeoff favored Nano's pinned 4-bit conversion for short dictation and Large
+for accuracy. These are explicit choices alongside the original Nano weights. Automatic stays
+unchanged while live use, more Macs and the remaining language coverage are evaluated.
 
-So it is never chosen by "auto": only ``transcription.model = "cohere-transcribe-2.0-nano"``
-chooses it. English only: with any other language Talkies does what Automatic does (Parakeet v3
+English only: with any other language Talkies does what Automatic does (Parakeet v3
 for its languages). Dictation only: meetings and voice notes keep Parakeet v3 (see
 ``meetings_model``). Apple silicon only, for now: it runs on the GPU with MLX (mlx-audio).
 
@@ -35,6 +33,7 @@ stands in, as for any model chosen by name (transcriber.ParakeetOrWhisper).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -45,6 +44,7 @@ import threading
 import time
 from collections import Counter, deque
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,9 @@ LOG = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 MODEL = "cohere-transcribe-2.0-nano"
+NANO_4BIT = "cohere-transcribe-2.0-nano-4bit"
+LARGE_4BIT = "cohere-transcribe-2.0-4bit"
+MODELS = (MODEL, NANO_4BIT, LARGE_4BIT)
 REPO = "CohereLabs/cohere-transcribe-2.0-nano"
 # Pinned to the commit Run 11 measured; licence Apache-2.0.
 REVISION = "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"
@@ -72,6 +75,35 @@ FILES = [
 ]
 WEIGHTS_BYTES = 913_977_716  # those files at REVISION
 LABEL = "Cohere Transcribe 2 Nano"
+# The exact conversions used by the December 26 comparison. Keep distinct model IDs so
+# installing one never makes another look downloaded or changes an existing selection.
+_SOURCES = {
+    MODEL: (REPO, REVISION, LABEL, WEIGHTS_BYTES),
+    NANO_4BIT: (
+        "nativ-community/cohere-transcribe-2.0-nano-4bit",
+        "eca8f6ddd116824c1f1c1b98bbf8742d90f1c8df",
+        "Cohere Nano 4-bit",
+        366_963_679,
+    ),
+    LARGE_4BIT: (
+        "nativ-community/cohere-transcribe-2.0-4bit",
+        "46ce3bb1af85663f7e4fdb051325b734f49a3a26",
+        "Cohere Large 4-bit",
+        1_625_645_050,
+    ),
+}
+_WEIGHT_FILES = {
+    NANO_4BIT: (
+        365_132_891,
+        "280a3add69cea1d8596da278e4f58ee51547c573905b1931a84be564936cd9ae",
+    ),
+    LARGE_4BIT: (
+        1_623_814_260,
+        "b7e0115308c1599174823c97ed4732fb8fcf77585a681a57b96031ff02e67991",
+    ),
+}
+# A failed load stays unavailable until the file changes. This is process-local state.
+_REJECTED_WEIGHTS: dict[str, tuple[int, int, int, int]] = {}
 LANGUAGES = frozenset({"en"})
 # The candidate Run 11 froze (policy c1) with its resource fixes: MLX's cache cleared after every
 # request, and v3 loaded only when a loop is found.
@@ -143,7 +175,23 @@ READY_SECONDS = 300.0  # the worker loads the model (a few seconds warm; longer 
 
 
 def is_nano(model: str | None) -> bool:
-    return model == MODEL
+    return model in MODELS
+
+
+def repo(model: str = MODEL) -> str:
+    return _SOURCES[model][0]
+
+
+def revision(model: str = MODEL) -> str:
+    return _SOURCES[model][1]
+
+
+def label(model: str = MODEL) -> str:
+    return _SOURCES[model][2]
+
+
+def weights_bytes(model: str = MODEL) -> int:
+    return _SOURCES[model][3]
 
 
 def unsupported() -> str | None:
@@ -313,68 +361,148 @@ def _run(command: list[str], *, terminal: bool) -> None:
 # --- the weights ----------------------------------------------------------------------------------
 
 
-def model_path(*, offline: bool = True) -> Path:
+def model_path(*, offline: bool = True, model: str = MODEL) -> Path:
     """The model's folder at the pinned commit, downloading it first unless ``offline``.
     ``TALKIES_NANO_MODEL`` names local weights. A compatible 4-bit Nano config also opts
     into the experimental fast reader (docs/nano-local-fast.md)."""
 
     override = os.environ.get("TALKIES_NANO_MODEL")
-    if override:
+    if override and model == MODEL:
         return Path(override)
     from huggingface_hub import snapshot_download
 
-    with outbound.download(f"the speech model {LABEL}", offline=offline):
-        return Path(
+    force = False
+    if not offline and model in _WEIGHT_FILES:
+        try:
+            cached = Path(
+                snapshot_download(
+                    repo(model),
+                    revision=revision(model),
+                    allow_patterns=FILES,
+                    local_files_only=True,
+                )
+            )
+            weight = cached / "model.safetensors"
+            fingerprint = _fingerprint(weight)
+            force = (
+                fingerprint[1] != _WEIGHT_FILES[model][0]
+                or _REJECTED_WEIGHTS.get(str(weight)) == fingerprint
+            )
+        except (OSError, ValueError):
+            pass  # No local snapshot yet. The explicit download below creates it.
+    with outbound.download(f"the speech model {label(model)}", offline=offline):
+        options = {"force_download": True} if force else {}
+        folder = Path(
             snapshot_download(
-                REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline
+                repo(model),
+                revision=revision(model),
+                allow_patterns=FILES,
+                local_files_only=offline,
+                **options,
             )
         )
+    if not offline:
+        _verify_weights(folder, model)
+    return folder
 
 
-def local_fast(folder: Path) -> bool:
-    """Only an explicit local 4-bit Nano override selects the experimental fast reader."""
+def _fingerprint(path: Path) -> tuple[int, int, int, int]:
+    stat = path.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
-    if not os.environ.get("TALKIES_NANO_MODEL"):
+
+@lru_cache(maxsize=8)
+def _verified_weight(path: str, fingerprint: tuple[int, int, int, int], expected: str) -> bool:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for part in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(part)
+    return digest.hexdigest() == expected and _fingerprint(Path(path)) == fingerprint
+
+
+def _verify_weights(folder: Path, model: str) -> None:
+    """Check pinned conversions before execution. Picker polling only checks file lengths."""
+
+    if model not in _WEIGHT_FILES:
+        return
+    path = folder / "model.safetensors"
+    size, expected = _WEIGHT_FILES[model]
+    try:
+        fingerprint = _fingerprint(path)
+        if fingerprint[1] == size and _verified_weight(str(path), fingerprint, expected):
+            _REJECTED_WEIGHTS.pop(str(path), None)
+            return
+        _REJECTED_WEIGHTS[str(path)] = fingerprint
+    except OSError as exc:
+        raise RuntimeError(f"{label(model)} weights could not be verified: {exc}") from exc
+    raise RuntimeError(f"{label(model)} weights failed verification; download the model again")
+
+
+def local_fast(folder: Path, model: str = MODEL) -> bool:
+    """Use the measured reader for downloaded 4-bit Nano or a compatible legacy override."""
+
+    if model != NANO_4BIT and not (model == MODEL and os.environ.get("TALKIES_NANO_MODEL")):
         return False
+    return _four_bit_config(folder, encoder_layers=24, decoder_layers=4)
+
+
+def _four_bit_config(folder: Path, *, encoder_layers: int, decoder_layers: int) -> bool:
     try:
         config = json.loads((folder / "config.json").read_text("utf-8"))
         return (
             config.get("model_type") == "cohere_asr_v2"
             and config.get("quantization", {}).get("bits") == 4
-            and config.get("encoder_config", {}).get("num_hidden_layers") == 24
-            and config.get("decoder_config", {}).get("num_hidden_layers") == 4
+            and config.get("encoder_config", {}).get("num_hidden_layers") == encoder_layers
+            and config.get("decoder_config", {}).get("num_hidden_layers") == decoder_layers
         )
     except (OSError, ValueError, AttributeError):
         return False
 
 
-def weights_here() -> bool:
+def weights_here(model: str = MODEL) -> bool:
     """Every file the model loads is here (a download cut short leaves some out)."""
 
     try:
-        folder = model_path(offline=True)
+        folder = model_path(offline=True, model=model)
     except Exception:  # noqa: BLE001 - not in the cache
         return False
-    return all((folder / name).is_file() for name in FILES)
+    if not all((folder / name).is_file() for name in FILES):
+        return False
+    if model in _WEIGHT_FILES:
+        try:
+            path = folder / "model.safetensors"
+            fingerprint = _fingerprint(path)
+            if (
+                fingerprint[1] != _WEIGHT_FILES[model][0]
+                or _REJECTED_WEIGHTS.get(str(path)) == fingerprint
+            ):
+                return False
+        except OSError:
+            return False
+    if model == NANO_4BIT:
+        return _four_bit_config(folder, encoder_layers=24, decoder_layers=4)
+    if model == LARGE_4BIT:
+        return _four_bit_config(folder, encoder_layers=48, decoder_layers=8)
+    return True
 
 
-def why_unavailable() -> str | None:
+def why_unavailable(model: str = MODEL) -> str | None:
     """Why Nano can't load without the network here; None when it can."""
 
     reason = unsupported()
     if reason:
         return reason
     if not runtime_installed():
-        return f"its runtime isn’t installed (talkies download-model {MODEL})"
-    if not weights_here():
-        return f"its weights aren’t downloaded (talkies download-model {MODEL})"
+        return f"its runtime isn’t installed (talkies download-model {model})"
+    if not weights_here(model):
+        return f"its weights aren’t downloaded (talkies download-model {model})"
     return None
 
 
 def available(model: str = MODEL) -> bool:
     """The runtime is installed and the model downloaded, so it loads without the network."""
 
-    return is_nano(model) and why_unavailable() is None
+    return is_nano(model) and why_unavailable(model) is None
 
 
 # --- long audio -------------------------------------------------------------------------------
@@ -493,13 +621,18 @@ class NanoTranscriber:
     def runtime_identity(self) -> dict[str, Any]:
         from .transcriber import snapshot_revision
 
+        model = self.config.model
+        local = model == MODEL and bool(os.environ.get("TALKIES_NANO_MODEL"))
+        policy = "large-4bit" if model == LARGE_4BIT else CANDIDATE
+        if self._ready.get("fast"):
+            policy = "local-fast-4bit" if local else "fast-4bit"
         return {
             "runtime": f"mlx-audio {self._ready.get('mlx_audio')} (mlx {self._ready.get('mlx')})",
             "device": "gpu",
-            "precision": "4bit" if self._ready.get("fast") else "bfloat16",
-            "repository": "local" if self._ready.get("fast") else REPO,
+            "precision": "4bit" if self._ready.get("fast") or model != MODEL else "bfloat16",
+            "repository": "local" if local else repo(model),
             "revision": snapshot_revision(self._path),
-            "policy": "local-fast-4bit" if self._ready.get("fast") else CANDIDATE,
+            "policy": policy,
         }
 
     # -- what it cost --
@@ -519,8 +652,8 @@ class NanoTranscriber:
         if not stats.calls:
             return None
         counted = stats.as_dict()
-        if self._ready.get("fast"):
-            counted["candidate"] = "local-fast-4bit"
+        if self._ready.get("fast") or self.config.model == LARGE_4BIT:
+            counted["candidate"] = self.runtime_identity()["policy"]
         return counted
 
     def _count(self, **values: Any) -> None:
@@ -551,14 +684,18 @@ class NanoTranscriber:
     def _start(self) -> None:
         from .transcriber import TranscriptionError
 
-        reason = why_unavailable()
+        model = self.config.model
+        reason = why_unavailable(model)
         if reason:
-            raise TranscriptionError(f"{LABEL} can’t load: {reason}")
-        self._path, _offline = outbound.or_here(
-            lambda offline: model_path(offline=offline), self.config.offline
-        )
+            raise TranscriptionError(f"{label(model)} can’t load: {reason}")
+        # Downloading is an explicit setup/settings action. Loading never repairs over the network.
+        self._path = model_path(offline=True, model=model)
+        try:
+            _verify_weights(self._path, model)
+        except RuntimeError as exc:
+            raise TranscriptionError(str(exc)) from exc
         command = [str(runtime_python()), "-I", str(worker_script()), "--model", str(self._path)]
-        if local_fast(self._path):
+        if local_fast(self._path, model):
             command.append("--fast")
         environment = {
             **os.environ,
@@ -585,11 +722,11 @@ class NanoTranscriber:
             raise
         if not ready.get("ready"):
             _stop(process)
-            raise TranscriptionError(f"{LABEL} could not load: {ready.get('error')}")
+            raise TranscriptionError(f"{label(model)} could not load: {ready.get('error')}")
         self._process, self._ready = process, ready
         took = (time.perf_counter() - started) * 1000
         self._count(cold=True, worker_start_ms=took)
-        LOG.info("%s ready on %s in %.1f s (experimental)", LABEL, self.backend, took / 1000)
+        LOG.info("%s ready on %s in %.1f s (experimental)", label(model), self.backend, took / 1000)
 
     def _drain(self, process: subprocess.Popen[bytes]) -> None:
         assert process.stderr is not None
@@ -628,18 +765,22 @@ class NanoTranscriber:
         worker.join(timeout)
         if worker.is_alive():
             _stop(process)  # closes the pipes under the stuck write or read
-            raise TranscriptionError(f"{LABEL} didn’t answer in {timeout:.0f} s")
+            raise TranscriptionError(f"{label(self.config.model)} didn’t answer in {timeout:.0f} s")
         if failed:
-            raise TranscriptionError(f"{LABEL} stopped: {self._last_error()}") from failed[0]
+            raise TranscriptionError(
+                f"{label(self.config.model)} stopped: {self._last_error()}"
+            ) from failed[0]
         line = box[0] if box else b""
         if not line:
             process.wait(timeout=5)
             time.sleep(0.1)  # let the stderr reader catch the last lines
-            raise TranscriptionError(f"{LABEL} stopped: {self._last_error()}")
+            raise TranscriptionError(f"{label(self.config.model)} stopped: {self._last_error()}")
         try:
             message = json.loads(line)
         except ValueError as exc:
-            raise TranscriptionError(f"{LABEL} said something unexpected: {line[:200]!r}") from exc
+            raise TranscriptionError(
+                f"{label(self.config.model)} said something unexpected: {line[:200]!r}"
+            ) from exc
         return message if isinstance(message, dict) else {}
 
     def _last_error(self) -> str:
@@ -716,7 +857,7 @@ class NanoTranscriber:
                     self._count(triggers=hit["triggers"])
                     LOG.warning(
                         "%s looped on %.1f s of audio (%s); transcribing it with Parakeet v3",
-                        LABEL,
+                        label(self.config.model),
                         seconds,
                         ", ".join(hit["triggers"]),
                     )

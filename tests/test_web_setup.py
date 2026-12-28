@@ -697,7 +697,7 @@ return { first, stuck, fine: { main: part("step-main"), done: done() } };
 """,
     )
     assert "2 of 3 still needed" in result["first"]["status"]
-    assert "Privacy_ListenEvent" in result["first"]["main"]
+    assert 'data-action="setup-access" data-key="input_monitoring"' in result["first"]["main"]
     # An update can leave a switch on that no longer counts, and nothing in macOS says so.
     assert "Turn its switch off and on again" in result["first"]["main"]
     assert "won’t let Talkies hear keys until it starts again" in result["stuck"]["main"]
@@ -856,7 +856,8 @@ return { needed, restart, allowed: await at() };
     needed = {"state": "busy", "title": "Almost ready", "detail": "Permissions still needed"}
     assert result["needed"] == needed
     assert result["restart"] == {**needed, "detail": "Talkies needs a restart"}
-    assert result["allowed"]["title"] == "Ready" and "Hold" in result["allowed"]["detail"]
+    assert result["allowed"]["title"] == "Setting up"
+    assert result["allowed"]["detail"] == "Test the microphone"
 
 
 def test_why_a_download_was_refused_stays_until_the_next_press(tmp_path: Path) -> None:
@@ -1176,6 +1177,7 @@ setup.steps = {json.dumps(steps)};
 await open(); // two permissions are missing: that comes first
 const waits = part("home-fix");
 setup.access = [];
+setup.talk_key.works = true;  // recovered: the one-time tip can now appear
 S.setup = undefined;
 await open();
 const first = part("home-fix");
@@ -1418,7 +1420,9 @@ return { held, after: part("step-state") };
     assert "Nothing was recorded" in result["after"] and "Hold it down" in result["after"]
 
 
-def test_a_dictation_into_another_app_is_ticked_off_and_leaves_the_field(tmp_path: Path) -> None:
+def test_a_dictation_into_another_app_waits_for_confirmation_and_leaves_the_field(
+    tmp_path: Path,
+) -> None:
     result = run_page(
         tmp_path,
         SETUP
@@ -1428,10 +1432,14 @@ document.hasFocus = () => false;
 heard = { status: "pasted", text: "See you at three.", app_name: "Slack" };
 await dictate();
 await H.advance(1000);
-return { main: part("step-main"), value: field().value, steps: setup.steps };
+const before = { main: part("step-main"), steps: [...setup.steps] };
+await click({ action: "setup-external-yes", id: "7" });
+return { before, main: part("step-main"), value: field().value, steps: setup.steps };
 """,
     )
-    assert "It worked in Slack" in result["main"]
+    assert "Did your words appear in Slack?" in result["before"]["main"]
+    assert result["before"]["steps"] == ["try"]
+    assert "You confirmed your words appeared in Slack" in result["main"]
     assert result["value"] == "" and result["steps"] == ["try", "elsewhere"]
 
 
@@ -1450,6 +1458,139 @@ return { state: part("step-state"), value: field().value, steps: setup.steps };
     )
     assert "couldn’t paste them into Slack" in result["state"]
     assert result["value"] == "" and result["steps"] == []
+
+
+@pytest.mark.parametrize("status", ["pasted", "saved", "failed", "cancelled"])
+def test_external_attempts_never_certify_paste_automatically(tmp_path: Path, status: str) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + f'heard = {{ status: "{status}", text: "Draft text", app_name: "Notes <draft>" }};'
+        + """
+document.hasFocus = () => false;
+await dictate();
+await H.advance(1000);
+const before = part("step-main");
+await click({ action: "setup-external-no", id: "7" });
+return { before, after: part("step-main"), title:part("step-title"), sample:field().placeholder,
+  steps:setup.steps, text:field().value };
+""",
+    )
+    assert "elsewhere" not in result["steps"] and result["text"] == ""
+    assert "Trying another app" in result["title"] and "lunch" not in result["sample"]
+    assert "It worked" not in result["before"]
+    if status in {"pasted", "saved"}:
+        assert "Notes &lt;draft&gt;" in result["before"]
+        assert "Review permissions" in result["after"]
+    if status == "saved":
+        assert "Pasting is off" in result["before"] and "clipboard" in result["before"]
+    if status == "cancelled":
+        assert "cancelled" in result["before"] and "setup-external-yes" not in result["before"]
+
+
+def test_external_copy_and_failed_confirmation_preserve_recovery(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+document.hasFocus = () => false;
+await dictate();
+await H.advance(1000);
+await click({ action: "setup-external-copy", id: "7" });
+const copy = H.sent("/api/transcripts/7/paste").length;
+const before = [...setup.steps];
+const save = H.routes["/api/setup"];
+H.routes["/api/setup"] = (request) => request.body?.step === "elsewhere"
+  ? { ok: false, error: "Disk is full" } : save(request);
+await click({ action: "setup-external-yes", id: "7" });
+const failed = { html: part("step-main"), steps: [...setup.steps] };
+H.routes["/api/setup"] = save;
+await click({ action: "setup-external-yes", id: "7" });
+return { copy, before, failed, steps: setup.steps };
+""",
+    )
+    assert result["copy"] == 1 and "elsewhere" not in result["before"]
+    assert "Disk is full" in result["failed"]["html"]
+    assert "elsewhere" not in result["failed"]["steps"]
+    assert result["steps"].count("elsewhere") == 1
+
+
+@pytest.mark.parametrize("change", ["cancelled", "text", "newer"])
+def test_stale_external_confirmation_is_ignored(tmp_path: Path, change: str) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + f'const change = "{change}";'
+        + """
+document.hasFocus = () => false;
+await dictate();
+await H.advance(1000);
+if (change === "cancelled") heard = { ...heard, status: "cancelled" };
+if (change === "text") heard = { ...heard, text: "Changed since" };
+if (change === "newer") S.trial.elsewhere = { ...S.trial.elsewhere, id: 8 };
+await click({ action: "setup-external-yes", id: "7" });
+return { steps: setup.steps,
+  writes: H.sent("/api/setup").filter((r) => r.body.step === "elsewhere").length };
+""",
+    )
+    assert "elsewhere" not in result["steps"] and result["writes"] == 0
+
+
+def test_practice_examples_change_only_the_initial_english_prompt(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+const initial = part("step-lead");
+await click({ action: "setup-example", line: "3" });
+const code = field().placeholder;
+const ready = document.activeElement === field();
+field().value = "My own draft";
+S.trial.text = field().value;
+await click({ action: "setup-example", line: "4" });
+const typed = { text: field().value, line: S.trial.line };
+field().value = "";
+S.trial.text = "";
+S.speech = { language: "hi" };
+updateSetup();
+await click({ action: "setup-example", line: "4" });
+return { initial, code, ready, typed, nonEnglish: part("step-lead"), line: S.trial.line };
+""",
+    )
+    assert "Optional practice examples" in result["initial"]
+    assert "Code prompt" in result["initial"] and "Follow-up" in result["initial"]
+    assert "review this function" in result["code"] and result["ready"]
+    assert result["typed"] == {"text": "My own draft", "line": 3}
+    assert "setup-example" not in result["nonEnglish"] and result["line"] == 3
+
+
+def test_prior_setup_attempt_does_not_confirm_a_new_paste(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+setup.steps = ["try", "elsewhere"]; // Older versions ticked this automatically.
+S.setup.steps = setup.steps;
+updateSetup();
+const old = part("step-main");
+document.hasFocus = () => false;
+heard = {status: "pasted", text: "My new draft.", app_name: "Mail"};
+await dictate();
+await H.advance(1000);
+const current = part("step-main");
+await click({action: "setup-external-yes", id: "7"});
+return {old, current, after:part("step-main"), steps:setup.steps};
+""",
+    )
+    assert "confirmed" not in result["old"] and "It worked" not in result["old"]
+    assert "Did your words appear in Mail?" in result["current"]
+    assert "You confirmed your words appeared in Mail" in result["after"]
+    assert result["steps"].count("elsewhere") == 1
 
 
 # --- what to keep --------------------------------------------------------------------------------
@@ -1555,7 +1696,7 @@ H.routes["/api/history"] = () => ({ ok: true, items: [] });
 """
 
 
-def test_home_teaches_the_key_then_shows_what_waits_and_what_was_said(tmp_path: Path) -> None:
+def test_home_offers_existing_work_and_shows_what_waits_and_what_was_said(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         SETUP
@@ -1581,7 +1722,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
         "home-words",
         "home-left",
     ]
-    assert '<h2 class="big">Hold' in result["top"] and '<kbd class="cap">fn</kbd>' in result["top"]
+    assert '<h2 class="big">Review your day</h2>' in result["top"]
     assert (
         'data-action="mtg-start"' in result["acts"] and 'data-action="note-start"' in result["acts"]
     )
@@ -1898,11 +2039,11 @@ def test_with_the_talk_key_off_home_says_how_to_dictate_instead(tmp_path: Path) 
         + """
 setup.talk_key = { on: false, works: false };
 await open();
-return part("home-top");
+return part("home-talk");
 """
     )
     assert "Dictate from the menu bar" in run_page(tmp_path, scenario)
-    assert '<kbd class="cap">Super</kbd>' in run_page(tmp_path, scenario, search="?skin=gnome")
+    assert "<kbd>Super</kbd>" in run_page(tmp_path, scenario, search="?skin=gnome")
 
 
 @pytest.mark.parametrize("skin", ["mac", "gnome"])

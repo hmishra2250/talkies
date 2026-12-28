@@ -14,6 +14,9 @@ S.words = {
   at: "", // the row the arrow keys are on
   snipOpen: null,
   snipSaid: "",
+  snipDraft: null, // an explicit copy from History, kept here until added or cancelled
+  snipSaving: false,
+  snipVersion: 0, // an edit or a freshly mounted form makes an earlier save's response stale
 };
 
 const WORD_MOST = 100; // the service's own limits (update_replacement)
@@ -27,8 +30,15 @@ const dictionary = () => S.settings?.replacements || [];
 
 function mountDictionary() {
   Object.assign(S.words, { said: "", fresh: [], open: null, snipOpen: null, snipSaid: "" });
+  const draftFirst = Boolean(S.words.snipDraft);
+  const snippetFields = `
+    <div class="sh"><h2>Snippets</h2><span class="aside" data-region="snip-cap"></span></div>
+    <div data-region="snip-add"></div>
+    <div data-region="snip-state" role="status"></div>
+    <div data-region="snips"></div>`;
   nodes.page.innerHTML = `
     ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
+    ${draftFirst ? snippetFields : ""}
     <div data-region="dict-add"></div>
     <div data-region="dict-state"></div>
     <div data-region="app-learned"></div>
@@ -36,10 +46,7 @@ function mountDictionary() {
     <div data-region="dict"></div>
     <p class="note">Fixing a dictation in History, or where you dictated it, suggests words to add here. Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button></p>
     <p class="note">Working with others? ${helpLink("more-shared-words", "Spell names the same way as your team")}</p>
-    <div class="sh"><h2>Snippets</h2><span class="aside" data-region="snip-cap"></span></div>
-    <div data-region="snip-add"></div>
-    <div data-region="snip-state" role="status"></div>
-    <div data-region="snips"></div>
+    ${draftFirst ? "" : snippetFields}
     <div data-region="project-names"></div>`;
   drawWordField();
   drawSnippetField();
@@ -381,11 +388,57 @@ async function deleteWord(write) {
 function drawSnippetField() {
   const box = region("snip-add");
   if (!box) return;
-  box.innerHTML = `<form class="wfield" data-form="snip"><span class="wfield-f two"><input name="trigger" data-input="snip-trigger" maxlength="60" placeholder="When you say" aria-label="When you say" autocomplete="off" autocapitalize="off" spellcheck="false"><span class="arrow" aria-hidden="true">→</span><textarea name="expansion" data-input="snip-text" maxlength="4000" rows="1" placeholder="It writes a link, an address, a sign-off" aria-label="It writes" spellcheck="false"></textarea></span><button type="submit" class="btn pri">Add</button></form>`;
+  S.words.snipVersion++;
+  const draft = S.words.snipDraft;
+  box.innerHTML = `<form class="wfield" data-form="snip"><span class="wfield-f two"><input name="trigger" data-input="snip-trigger" minlength="2" maxlength="60" placeholder="When you say" aria-label="Spoken phrase for this snippet" autocomplete="off" autocapitalize="off" spellcheck="false" required><span class="arrow" aria-hidden="true">→</span><textarea name="expansion" data-input="snip-text" maxlength="4000" rows="1" placeholder="It writes a link, an address, a sign-off" aria-label="Text to insert when you say this phrase" spellcheck="false" required></textarea></span><button type="submit" class="btn pri">${draft ? "Save snippet" : "Add"}</button>${draft ? '<button type="button" class="btn" data-action="snip-cancel">Cancel</button>' : ""}</form>`;
+  // Setting the values after drawing keeps this unsaved work visible to the shell's Quit check.
+  if (draft) {
+    box.querySelector('[name="trigger"]').value = draft.trigger;
+    const text = box.querySelector('[name="expansion"]');
+    text.value = draft.expansion;
+    grow(text);
+    box.querySelector('[name="trigger"]')?.focus();
+  }
 }
 
 const snippets = () => S.settings?.snippets || [];
 const snippetNamed = (trigger) => snippets().find((one) => sameWord(one.trigger, compact(trigger)));
+
+function canSnippet(item) {
+  return Boolean(item && ["dictation", "note"].includes(item.mode) && ["saved", "pasted"].includes(item.status)
+    && item.text?.trim() && !item.metadata?.private && !item.metadata?.guard && !S.editing
+    && !(shaping.say?.id === item.id && ["held", "agree"].includes(shaping.say.kind))
+    && ![...shaping.busy].some((key) => key.startsWith(`${item.id} `)));
+}
+
+function saveAsSnippet(item) {
+  if (!canSnippet(item)) return;
+  if (S.words.snipDraft) {
+    showToast("Finish or cancel your snippet draft first");
+  } else {
+    const which = shapeShown(item);
+    const source = which ? `your voice note’s ${SHAPE_NAMES[which].toLowerCase()}` : item.mode === "note" ? "your voice note" : "your dictation";
+    S.words.snipDraft = { trigger: "", expansion: shapeText(item), source };
+  }
+  S.dictQuery = "";
+  go("dictionary");
+}
+
+function cancelSnippetDraft() {
+  S.words.snipDraft = null;
+  S.words.snipSaid = "";
+  drawSnippetField();
+  updateSnippetState();
+  region("snip-add")?.querySelector('[name="trigger"]')?.focus();
+}
+
+function snippetProblem(trigger, expansion) {
+  const name = compact(trigger);
+  if (name.length < 2 || name.length > 60) return "Choose a spoken phrase of 2 to 60 characters.";
+  if (!expansion.trim()) return "Add the text this phrase should write.";
+  if (expansion.length > 4000) return `Shorten the text to 4,000 characters. It has ${fmt(expansion.length)}.`;
+  return "";
+}
 
 function snippetsShown() {
   const q = S.dictQuery.trim().toLowerCase();
@@ -393,11 +446,17 @@ function snippetsShown() {
 }
 
 function updateSnippetState() {
-  const there = snippetNamed(region("snip-add")?.querySelector('[name="trigger"]')?.value || "");
+  const box = region("snip-add");
+  const trigger = box?.querySelector('[name="trigger"]')?.value || "";
+  const text = box?.querySelector('[name="expansion"]')?.value || "";
+  const there = snippetNamed(trigger);
+  const draft = S.words.snipDraft;
+  const problem = (trigger || (!draft && text)) && snippetProblem(trigger, text);
   const line = there
     ? `“${esc(there.trigger)}” is there already. <button type="button" class="link" data-action="snip-open" data-trigger="${esc(there.trigger)}">Show it</button>`
-    : `${S.words.snipSaid ? `${S.words.snipSaid} ` : ""}${keyCap(cmd(), "↵")} adds it. Say the phrase in a dictation or a note, and your text is written in its place.`;
-  paint("snip-state", `<p class="wsay">${line}</p>`);
+    : problem || `${S.words.snipSaid ? `${S.words.snipSaid} ` : ""}${keyCap(cmd(), "↵")} adds it. Say the phrase in a dictation or a note, and your text is written in its place.`;
+  const source = draft ? `<p class="wsay">Copied from ${esc(draft.source)}. Choose a phrase to say and review the text. Saved snippets stay in Dictionary until you delete them, even if you discard the recording.</p>` : "";
+  paint("snip-state", `${source}<p class="wsay">${line}</p>`);
 }
 
 const SNIPPET_EXAMPLES = [["my calendar link", "https://cal.com/you"], ["my address", "14 Hill Road, Pune 411001"], ["sign off", "Thanks, and talk soon. Priya"]];
@@ -411,7 +470,18 @@ function snippetRow({ trigger, expansion }) {
     </form></li>`;
   }
   const lines = expansion.split("\n").filter((line) => line.trim()).length;
-  return `<li><button type="button" class="word" data-action="snip-open" data-trigger="${esc(trigger)}" aria-label="${esc(`${trigger}, writes ${compact(expansion).slice(0, 80)}. Change`)}"><b>${esc(trigger)}</b><span class="word-h">${esc(compact(expansion).slice(0, 200))}</span><span class="word-u">${lines > 1 ? `${fmt(lines)} lines` : ""}</span></button></li>`;
+  return `<li class="snippet-row"><button type="button" class="word" data-action="snip-open" data-trigger="${esc(trigger)}" aria-label="${esc(`${trigger}, writes ${compact(expansion).slice(0, 80)}. Change`)}"><b>${esc(trigger)}</b><span class="word-h">${esc(compact(expansion).slice(0, 200))}</span><span class="word-u">${lines > 1 ? `${fmt(lines)} lines` : ""}</span></button><button type="button" class="btn" data-action="snip-copy" data-trigger="${esc(trigger)}" aria-label="${esc(`Copy ${trigger}`)}">Copy</button></li>`;
+}
+
+async function copySnippet(trigger) {
+  const snippet = snippetNamed(trigger);
+  if (!snippet) return;
+  try {
+    await sendJson("/api/panel/snippets/copy", "POST", { trigger: snippet.trigger });
+    showToast(`Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 function updateSnippets() {
@@ -432,15 +502,23 @@ function updateSnippets() {
 async function saveSnippet(trigger, expansion, { was = "" } = {}) {
   const name = compact(trigger);
   const text = expansion.replace(/^\n+|\s+$/g, "");
-  if (!name || !text) return false;
+  const problem = snippetProblem(name, text);
+  if (problem) {
+    showToast(problem, "error");
+    return false;
+  }
+  if (S.words.snipSaving) return false;
+  S.words.snipSaving = true;
   const before = snippetsNow();
   try {
-    let response = await sendJson("/api/snippets", "POST", { trigger: name, expansion: text });
+    let response = await sendJson("/api/snippets", "POST", { trigger: name, expansion: text, ...(!was || !sameWord(was, name) ? { only_new: true } : {}) });
     if (was && !sameWord(was, name)) response = await sendJson("/api/snippets", "POST", { trigger: was, expansion: null });
     S.settings = response.settings || S.settings;
   } catch (error) {
     showToast(error.message, "error");
     return false;
+  } finally {
+    S.words.snipSaving = false;
   }
   // A new one is said under its field.
   if (was) didSnippets(before, { said: `Changed “${name}”`, undone: `“${was}” is as it was` });
@@ -525,6 +603,12 @@ async function wordAction(action, target) {
       updateSnippets();
       region("snips")?.querySelector('[data-form="snip-edit"] [name="expansion"]')?.focus();
       break;
+    case "snip-copy":
+      await copySnippet(trigger);
+      break;
+    case "snip-cancel":
+      cancelSnippetDraft();
+      break;
     case "snip-close":
       closeSnippet();
       break;
@@ -548,6 +632,8 @@ function wordInput(field) {
     w.parts[kind.slice(5)] = field.value;
   } else if (kind === "snip-trigger" || kind === "snip-text") {
     w.snipSaid = "";
+    w.snipVersion++;
+    if (w.snipDraft) w.snipDraft[kind === "snip-trigger" ? "trigger" : "expansion"] = field.value;
     if (kind === "snip-text") grow(field);
     updateSnippetState();
     return true;
@@ -576,17 +662,29 @@ async function wordSubmit(form) {
   else {
     const data = new FormData(form);
     const trigger = String(data.get("trigger") || "");
+    const expansion = String(data.get("expansion") || "");
+    const draft = S.words.snipDraft;
+    const version = S.words.snipVersion;
     const there = snippetNamed(trigger);
     const was = kind === "snip-edit" ? form.dataset.offered : "";
     if (there && !sameWord(there.trigger, was)) {
       if (was) showToast(`“${there.trigger}” is another snippet already`, "error");
       return; // said under the field already
     }
-    if (!(await saveSnippet(trigger, String(data.get("expansion") || ""), { was }))) return;
+    if (!(await saveSnippet(trigger, expansion, { was }))) return;
+    // A save finishes after the click. The user may have edited, navigated, or cancelled and
+    // started another snippet meanwhile. A response must never replace those newer words.
+    const sameFields = !form.querySelector || (form.querySelector('[name="trigger"]')?.value === trigger && form.querySelector('[name="expansion"]')?.value === expansion);
+    if (S.page !== "dictionary" || form.isConnected === false || !sameFields || draft !== S.words.snipDraft || version !== S.words.snipVersion || (was && S.words.snipOpen !== was)) {
+      showToast(`Saved “${compact(trigger)}”. Your current text is kept.`, "ok", "undo");
+      if (S.page === "dictionary") updateSnippetState();
+      return;
+    }
     if (was) {
       S.words.snipOpen = compact(trigger);
       closeSnippet();
     } else {
+      S.words.snipDraft = null;
       S.words.snipSaid = `Added. Say “${esc(compact(trigger))}” to write it. ${undoLink()}`;
       drawSnippetField();
       updateSnippets();
@@ -612,11 +710,12 @@ function wordKey(event) {
     if (key === "Escape") return done(() => target.blur());
   } else if (kind === "word-heard" || kind === "word-write") {
     if (key === "Escape" || (key === "Backspace" && kind === "word-write" && !target.value)) return done(joinWord);
-  } else if (kind === "snip-trigger" && key === "Enter") {
+  } else if (kind === "snip-trigger" && key === "Enter" && !command) {
     return done(() => region("snip-add")?.querySelector('[name="expansion"]')?.focus());
   }
   const form = target.closest?.('[data-form="word"], [data-form="snip-edit"], [data-form="snip"]');
   if (form) {
+    if (key === "Escape" && form.dataset.form === "snip" && S.words.snipDraft) return done(cancelSnippetDraft);
     if (key === "Escape" && form.dataset.form !== "snip") return done(form.dataset.form === "word" ? closeWord : closeSnippet);
     if (key === "Enter" && command) return done(() => form.requestSubmit());
     return false;

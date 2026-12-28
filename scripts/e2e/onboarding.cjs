@@ -45,6 +45,7 @@ async function main() {
     ['model-downloading','model','downloading'], ['model-failed','model','failed'],
     ['model-retried','model','retry'], ['model-ready','model','ready'], ['permissions-revoked','access','ready'], ['microphone','microphone','ready'],
     ['talk-key','key','ready'], ['first-dictation','try','landed'],
+    ['choose-example','try','example'], ['check-paste','try','external'], ['paste-help','try','help'],
   ];
   const results=[];
   for (const skin of ['mac','gnome']) for (const [theme, scale] of [['light',1],['light',1.5],['dark',1],['dark',1.5]]) {
@@ -71,7 +72,19 @@ async function main() {
         if(['failed','retry'].includes(${JSON.stringify(model)})) {S.service.model_ready=false;S.service.model_download={state:'failed',model:'parakeet-tdt-0.6b-v3',error:'Connection interrupted',total:1000000000};}
         if(['permissions-denied','permissions-revoked'].includes(${JSON.stringify(name)})) {S.setup.access.forEach(a=>a.state='needed');if(${JSON.stringify(name)}==='permissions-revoked')S.setup.steps=['microphone','key'];}
         if(${JSON.stringify(model)}==='landed') {S.setup.steps=['microphone','key'];S.trial={...NO_TRIAL,phase:'landed',text:'Let’s meet on Wednesday at four.',item:{id:1,text:'Let’s meet on Wednesday at four.',status:'done',raw_text:'Um, let’s meet on Tuesday, no, Wednesday at four.'}};}
+        if(['example','external','help'].includes(${JSON.stringify(model)})) S.speech.language='en';
+        if(['external','help'].includes(${JSON.stringify(model)})) {
+          S.setup.steps=['microphone','key','try'];
+          S.trial.elsewhere={id:42,mode:'dictation',status:'pasted',text:'Please review the draft.',app_name:'Mail'};
+        }
         drawSetup();updateSetup();renderStatus();
+        if(${JSON.stringify(model)}==='example') {
+          const sample=document.querySelector('[data-action="setup-example"][data-line="3"]');
+          await onClick({target:sample});
+          const box=document.querySelector('[data-input="setup-try"]');
+          if(document.activeElement!==box||!box.placeholder.includes('review this function'))throw Error('Choose a sample and return focus to the practice field');
+        }
+        if(${JSON.stringify(model)}==='help') await onClick({target:document.querySelector('[data-action="setup-external-no"]')});
         if(${JSON.stringify(model)}==='retry') {
           const realSend=sendJson, realGet=getJson;let asked=0;const retried={...S.service,model_ready:false,model_download:{state:'downloading',model:'parakeet-tdt-0.6b-v3',percent:0,done:0,total:1000000000}};getJson=async(p)=>{const response=await realGet(p);return p==='/api/health'?{...response,service:retried}:response;};
           sendJson=async(p,m,b)=>{if(p==='/api/model/download'){asked++;return {ok:true,...retried};}return realSend(p,m,b);};
@@ -102,6 +115,11 @@ async function main() {
       if(model==='failed') assert(checks.text.includes('Try again')&&checks.text.includes('Connection interrupted'));
       if(model==='downloading') assert(checks.text.includes('42%'));
       if(model==='retry') assert(checks.text.includes('0%')&&!checks.text.includes('is ready for dictation'));
+      if(model==='external'||model==='help') {
+        assert(checks.text.includes('Did your words appear in Mail?'));
+        assert(!checks.text.includes('You confirmed'));
+        if(model==='help') assert(checks.text.includes('Review permissions'));
+      }
       if(model==='landed') assert.equal(checks.trial,'Let’s meet on Wednesday at four.');
       const filename=[skin,theme,scale,name].join('-')+'.png';
       const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});

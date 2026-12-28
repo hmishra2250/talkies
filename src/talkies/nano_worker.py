@@ -1,4 +1,4 @@
-"""The Cohere Transcribe 2 Nano worker: runs in the Nano runtime's own Python, not in Talkies'
+"""The Cohere Transcribe 2 worker: runs in the Cohere runtime's own Python, not in Talkies'
 (see nano.py).
 
 Talkies starts it as ``python -I nano_worker.py --model <folder>``. It loads the model with
@@ -16,8 +16,9 @@ little-endian). Each reply is one JSON line on the original stdout:
 After every request MLX's cache of freed buffers is cleared: without that the worker's footprint
 grew to 11.4 GB over Run 11's clips; with it Nano peaked at 1.83 GB.
 
-An explicit local 4-bit model can use ``--fast``; its requests may include ``words`` for a
-local acoustic vocabulary check. Stock weights keep the mlx-audio generation path.
+The pinned 4-bit Nano choice and compatible explicit local weights use ``--fast``; requests
+may include ``words`` for a local acoustic vocabulary check. Large and the original Nano
+weights keep the mlx-audio generation path.
 
 Only the standard library is imported at the top: Talkies' tests import this file without MLX.
 """
@@ -144,7 +145,9 @@ def stay_here() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="the model's folder")
-    parser.add_argument("--fast", action="store_true", help="local 4-bit fast reader experiment")
+    parser.add_argument(
+        "--fast", action="store_true", help="4-bit Nano reader with vocabulary checks"
+    )
     args = parser.parse_args(argv)
     # Replies go to the original stdout; everything else printed goes to stderr.
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8")

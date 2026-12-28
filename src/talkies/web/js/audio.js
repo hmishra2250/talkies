@@ -21,6 +21,7 @@ async function fetchAudio(item) {
           the silences (listen.js). null: all of it;
    at     where a recording not fetched yet starts when it is played: { id, seconds }. */
 const sound = { until: null, spans: null, at: null };
+let seekRequest = 0; // Two passages of the same recording may finish loading in reverse order.
 const PASSAGE_LEAD = 0.5; // a passage starts a little before its first word, or that is cut off
 
 async function loadPlayer(item) {
@@ -43,6 +44,7 @@ function whenReady(apply) {
 
 // Play from a moment (seconds from the start): a citation, a line's time, or a word.
 async function playFrom(item, seconds, { until = null } = {}) {
+  const request = ++seekRequest;
   S.playing = item.id;
   sound.until = null; // the passage before it, if one was playing, is over
   sound.at = null;
@@ -50,8 +52,9 @@ async function playFrom(item, seconds, { until = null } = {}) {
   paintPlayer();
   try {
     await loadPlayer(item);
-    if (S.playing !== item.id) return;
+    if (S.playing !== item.id || request !== seekRequest) return;
     whenReady(() => {
+      if (S.playing !== item.id || request !== seekRequest) return;
       nodes.player.currentTime = Math.max(0, seconds);
       sound.until = until;
       soundTick();
@@ -61,7 +64,7 @@ async function playFrom(item, seconds, { until = null } = {}) {
     await nodes.player.play();
   } catch (error) {
     // Asked for another moment while this one was on its way: that one plays.
-    if (error.name === "AbortError") return;
+    if (request !== seekRequest || error.name === "AbortError") return;
     showToast(`Can’t play this recording: ${error.message}`, "error");
     if (S.playing === item.id) S.playing = null;
     paintPlayer();
@@ -196,6 +199,7 @@ async function seekTo(item, place) {
 }
 
 function stopAudio() {
+  seekRequest++;
   if (S.playing !== null) nodes.player.pause();
   S.playing = null;
   sound.until = null;

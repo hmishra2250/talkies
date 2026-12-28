@@ -43,7 +43,7 @@ SIZES: dict[str, int] = {
     "Systran/faster-distil-whisper-large-v3": 1_516_479_628,
     "mobiuslabsgmbh/faster-whisper-large-v3-turbo": 1_621_665_983,
     qwen.REPO: qwen.WEIGHTS_BYTES,
-    nano.REPO: nano.WEIGHTS_BYTES,
+    **{nano.repo(model): nano.weights_bytes(model) for model in nano.MODELS},
 }
 # The files faster-whisper's download_model fetches for a Whisper model.
 WHISPER_FILES = [
@@ -123,7 +123,7 @@ def source(name: str) -> tuple[str, list[str] | None]:
     if qwen.is_qwen(name):
         return qwen.REPO, qwen.FILES
     if nano.is_nano(name):
-        return nano.REPO, nano.FILES
+        return nano.repo(name), nano.FILES
     from faster_whisper.utils import _MODELS
 
     return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
@@ -134,8 +134,9 @@ def revision(repo: str) -> str | None:
 
     if repo == qwen.REPO:
         return qwen.REVISION
-    if repo == nano.REPO:
-        return nano.REVISION
+    for model in nano.MODELS:
+        if repo == nano.repo(model):
+            return nano.revision(model)
     return parakeet.REVISIONS.get(repo) or WHISPER_REVISIONS.get(repo)
 
 
@@ -172,7 +173,7 @@ def label(name: str) -> str:
     if qwen.is_qwen(name):
         return qwen.LABEL
     if nano.is_nano(name):
-        return nano.LABEL
+        return nano.label(name)
     return "Parakeet" if parakeet.is_parakeet(name) else f"Whisper {name}"
 
 
@@ -247,7 +248,7 @@ def local_path(name: str) -> Path | None:
         if qwen.is_qwen(name):
             return qwen.model_path(offline=True)
         if nano.is_nano(name):
-            return nano.model_path(offline=True)
+            return nano.model_path(offline=True, model=name)
         return Path(whisper_path(name, offline=True))
     except Exception:  # noqa: BLE001 - not in the cache
         return None
@@ -297,7 +298,9 @@ def fetch(
         if qwen.is_qwen(name) or nano.is_nano(name):
             if runtime:
                 module.install_runtime(terminal=terminal)
-            return module.model_path(offline=False)
+            if module is nano:
+                return nano.model_path(offline=False, model=name)
+            return qwen.model_path(offline=False)
         from faster_whisper import utils as whisper_utils
 
         with (
@@ -460,12 +463,22 @@ class Download:
 # The models Settings offers by name, beside Automatic: (transcription.model, label, what it is).
 # Parakeet's only where its runtime is installed; Whisper's run everywhere.
 CHOICES: tuple[tuple[str, str, str], ...] = (
-    (parakeet.DEFAULT, "Parakeet v3", "Most accurate, 25 European languages"),
+    (parakeet.DEFAULT, "Parakeet v3", "Dictation and meetings in 25 European languages"),
     (parakeet.PREVIOUS, "Parakeet v2", "English only, the default before v3"),
     (
         qwen.MODEL,
         qwen.LABEL,
         "Hindi and English, also mixed in one sentence. Installs PyTorch with it",
+    ),
+    (
+        nano.NANO_4BIT,
+        nano.label(nano.NANO_4BIT),
+        "Smaller download and faster dictation. Checks names against your vocabulary.",
+    ),
+    (
+        nano.LARGE_4BIT,
+        nano.label(nano.LARGE_4BIT),
+        "Prioritizes accuracy on technical speech. Uses more memory than Nano.",
     ),
     (
         nano.MODEL,
@@ -617,14 +630,12 @@ def qwen_offered(config: TranscriptionConfig) -> bool:
     return language == AUTO_LANGUAGE and qwen.hindi_detected()
 
 
-def nano_offered(config: TranscriptionConfig) -> bool:
-    """Settings lists Cohere Transcribe 2 Nano (experimental) only once it is chosen by name
-    (config.toml) or downloaded (talkies download-model), and only where it can run: it is
-    never offered to someone who didn't ask for it."""
+def nano_offered(config: TranscriptionConfig, model: str) -> bool:
+    """Offer both 4-bit downloads on supported Macs. Keep legacy Nano for existing users."""
 
-    if nano.is_nano(config.model):
+    if config.model == model:
         return True
-    return nano.unsupported() is None and on_disk(nano.MODEL)
+    return nano.unsupported() is None and (model != nano.MODEL or on_disk(model))
 
 
 def suggested(config: TranscriptionConfig) -> str | None:
@@ -650,7 +661,7 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         {
             "value": "auto",
             "label": "Automatic",
-            "description": f"Picks the best one for your language, now {version_label(automatic)}",
+            "description": f"Chooses a model for your language, now {version_label(automatic)}",
             "downloaded": on_disk(automatic),
             "size": approximate_size(automatic),
             "speaks": True,
@@ -663,7 +674,7 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             continue
         if qwen.is_qwen(value) and not qwen_offered(config):
             continue
-        if nano.is_nano(value) and not nano_offered(config):
+        if nano.is_nano(value) and not nano_offered(config, value):
             continue
         model = (
             value
@@ -683,6 +694,10 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         if nano.is_nano(value):
             choice["note"] = "experimental"
             choice["experimental"] = True
+            choice["weights_size"] = nano.weights_bytes(value)
+            choice["runtime_size"] = 0 if nano.runtime_installed() else nano.runtime_bytes()
+            if choice["runtime_size"] and qwen.find_uv() is None:
+                choice["runtime_note"] = "Install uv from docs.astral.sh/uv before downloading"
         if value == suggestion:
             choice["suggested"] = True
         choices.append(choice)
@@ -814,12 +829,12 @@ def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
     nano_dictation = nano.is_nano(config.model)
     same = {
         "value": "",
-        "label": "Same as dictation",
-        "description": f"{version_label(parakeet.DEFAULT)}: {nano.LABEL} is for dictation only"
+        "label": "Parakeet v3 (default)" if nano_dictation else "Same as dictation",
+        "description": "Parakeet v3 handles meetings and voice notes by default"
         if nano_dictation
         else "The speech model above",
-        "downloaded": True,
-        "size": None,
+        "downloaded": not nano_dictation or on_disk(parakeet.DEFAULT),
+        "size": approximate_size(parakeet.DEFAULT) if nano_dictation else None,
         "speaks": True,
         "runs": True,
     }

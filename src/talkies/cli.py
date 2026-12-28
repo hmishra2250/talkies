@@ -883,15 +883,13 @@ def _download_model(model: str) -> int:
 
     runtime = speech_model.runtime_of(model)  # Qwen3-ASR's or Nano's environment of its own
     if nano.is_nano(model):
-        print(f"{nano.LABEL} is experimental: English dictation only, off unless chosen by name")
+        print(f"{nano.label(model)} is experimental. For English dictation only when selected.")
     if qwen.is_qwen(model) and not qwen.runtime_installed():
         print(f"Installing {qwen.LABEL}'s runtime (PyTorch, a gigabyte or more) with uv…")
     if nano.is_nano(model) and not nano.runtime_installed() and not nano.unsupported():
-        print(f"Installing {nano.LABEL}'s runtime (MLX, about half a gigabyte) with uv…")
+        print(f"Installing {nano.label(model)}'s runtime (MLX, about half a gigabyte) with uv…")
     path = speech_model.local_path(model)
-    if path is not None and (
-        runtime is None or (runtime.runtime_installed() and runtime.weights_here())
-    ):
+    if path is not None and (runtime is None or runtime.available(model)):
         print(f"Already available offline: {model}")
         if parakeet.is_parakeet(model) and parakeet.outdated(model, path):
             print(f"Downloading a better version of {model}…")
@@ -913,7 +911,7 @@ def _download_model(model: str) -> int:
             return 1
     print(f"Ready: {path}")
     if nano.is_nano(model):
-        print(f'To dictate with it: model = "{nano.MODEL}" under [transcription] in config.toml')
+        print(f'To dictate with it: model = "{model}" under [transcription] in config.toml')
         if not parakeet.available(parakeet.DEFAULT):
             print(
                 f"Its fallback, {parakeet.DEFAULT}, isn't downloaded: run talkies download-model "
@@ -1550,7 +1548,8 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=None,
         help="auto (the default for your language), voices, parakeet-tdt-0.6b-v3, "
-        "qwen3-asr-0.6b, whisper:small.en, ...; cohere-transcribe-2.0-nano is experimental",
+        "qwen3-asr-0.6b, whisper:small.en, ...; experimental English dictation on Mac: "
+        "cohere-transcribe-2.0-nano-4bit, cohere-transcribe-2.0-4bit",
     )
     benchmark = subparsers.add_parser(
         "benchmark", help="compare speech models on dictations you corrected"

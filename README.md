@@ -70,6 +70,10 @@ takes words in any order, other forms of them ("pricing" finds "price") and plai
 ("tuesday"). ⌘K finds a recording, a setting or a command from any page, and on a Mac ⌃⌘K does so
 from any app. ⌘Z takes back what you did.
 
+A missed paste can be recovered from Home. [Check details](docs/guide.md#check-details)
+highlights addresses, numbers and code in context. Hear a matching passage, fix the selected
+words or copy a formatted version while keeping the original.
+
 </td>
 <td width="50%" valign="top">
 
@@ -119,8 +123,9 @@ it remembers what you asked.
 
 Names and terms spelled your way: "post gress" becomes PostgreSQL, and a name close to one of
 yours is fixed. Hold Shift with the talk key and say the right word: only that is changed. Fix a
-misheard name where you dictated it, and Talkies offers to add it. Snippets turn a phrase into
-saved text.
+misheard name where you dictated it, and Talkies offers to add it. Turn a reviewed dictation
+or voice note into a [snippet](docs/guide.md#snippets). Say the phrase to reuse it, or find
+**Copy a snippet** from the keyboard.
 
 </td>
 <td valign="top">
@@ -128,8 +133,8 @@ saved text.
 ### Insights
 
 The name it keeps getting wrong, with a button to put it right. Then your words by day, week or
-month, where you dictate, and the time it saved over typing at a speed you set. Every number opens
-what it counted. All computed from your own history, on your computer.
+month, where you dictate and how long typing would take at the speed you set. Review your
+latest day and see which dictations had delivery problems. Calculated from local History.
 
 </td>
 </tr>
