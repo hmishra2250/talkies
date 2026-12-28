@@ -96,7 +96,7 @@ function hasUnsavedWork() {
   if (S.tpl.editing) return true;
   if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
   if (S.newFolder?.name.trim() || S.titleEdit || S.calAddress.trim()) return true;
-  if (S.words.text.trim() || S.words.parts || S.words.snipDraft || S.wordDrafts.size || S.things.file?.ticked) return true; // a word half typed, a file looked at
+  if (S.words.text.trim() || S.words.parts || S.words.snipDraft || S.words.snipAdapt || S.wordDrafts.size || S.things.file?.ticked) return true; // a word half typed, a file looked at
   if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]):not([data-form="chat"]) input, form[data-form] textarea');
@@ -162,9 +162,24 @@ async function loadRecent() {
   S.recent = response.items || [];
 }
 
+// Quick filters use the same server-side query language as typed searches, across all pages.
+// Explicit local dates keep a request's meaning fixed; an older cursor is reset after midnight.
+function historySearch(list = S.hist, today = isoDay(new Date())) {
+  const parts = [list.query];
+  const period = list.period || "all";
+  if (period === "today") parts.push(`after:${shiftDay(today, -1)} before:${shiftDay(today, 1)}`);
+  else if (period === "yesterday") parts.push(`after:${shiftDay(today, -2)} before:${today}`);
+  else if (period === "week") parts.push(`after:${shiftDay(today, -7)} before:${shiftDay(today, 1)}`);
+  // Quotes in an app's name are spacing, never another search qualifier.
+  const place = String(list.place || "").replace(/"/g, " ").replace(/\s+/g, " ").trim();
+  if (place) parts.push(`in:"${place}"`);
+  return parts.filter(Boolean).join(" ");
+}
+
 function historyQuery(extra = {}) {
   const query = new URLSearchParams({ limit: notesOnly() ? "100" : "40", ...extra });
-  if (S.hist.query) query.set("query", S.hist.query);
+  const search = historySearch();
+  if (search) query.set("query", search);
   if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("recovery", "all");
@@ -185,9 +200,10 @@ async function loadHistory({ append = false } = {}) {
   const list = S.hist;
   const asked = list.query;
   const filter = list.filter;
+  const criteria = historyQuery().toString();
   // A typed search can change before its debounce fires. Its older-page button must
   // start a fresh search, instead of joining unrelated rows to the old results.
-  if (append && (list.shownFor !== asked || list.loadedFilter !== filter)) append = false;
+  if (append && (list.shownFor !== asked || list.loadedFilter !== filter || list.loadedCriteria !== criteria)) append = false;
   const before = list.items.slice();
   const revision = savedContentRevision;
   const request = {};
@@ -195,7 +211,7 @@ async function loadHistory({ append = false } = {}) {
   list.loading = true;
   const current = () => {
     if (historyRequests.get(list) !== request) return false;
-    if (S.hist !== list || list.query !== asked || list.filter !== filter
+    if (S.hist !== list || list.query !== asked || list.filter !== filter || historyQuery().toString() !== criteria
       || revision !== savedContentRevision || before.length !== list.items.length
       || before.some((item, index) => item !== list.items[index])) {
       list.stale = true;
@@ -212,6 +228,7 @@ async function loadHistory({ append = false } = {}) {
     list.items = append ? [...list.items, ...items.filter((item) => !list.items.some((old) => old.id === item.id))] : items;
     list.shownFor = asked;
     list.loadedFilter = filter;
+    list.loadedCriteria = criteria;
     if (!append) Object.assign(list, { total: response.total ?? null, gone: response.discarded || 0, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
     list.hasMore = Boolean(response.has_more);
     list.next = response.next_before_id;
@@ -252,6 +269,7 @@ async function loadHistory({ append = false } = {}) {
     leaveEditing();
   }
   showFound(list.items.find((item) => item.id === S.sel));
+  return { appended: append };
 }
 
 async function retryHistory() {
@@ -329,11 +347,7 @@ async function refreshWritten(ids) {
   for (const id of ids) {
     try {
       const { item } = await getJson(`/api/transcripts/${id}`);
-      if (S.meeting?.id === id) S.meeting.item = item;
-      for (const list of everyList()) {
-        const at = list.findIndex((candidate) => candidate.id === id);
-        if (at >= 0) list[at] = item;
-      }
+      replaceItem(item);
     } catch {
       /* it was deleted meanwhile */
     }

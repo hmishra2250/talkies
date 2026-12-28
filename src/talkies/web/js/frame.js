@@ -153,6 +153,16 @@ function failureKinds() {
   return `<div class="kinds" role="group" aria-label="What went wrong">${FAILURE_KINDS.filter(([key, , count]) => counts?.[count] !== 0 || key === FAILED || key === S.hist.filter).map(([key, label, count]) => `<button type="button" class="chip" data-action="hist-kind" data-value="${key}" aria-pressed="${key === S.hist.filter}">${label}${Number.isInteger(counts?.[count]) ? ` <span class="num">${fmt(counts[count])}</span>` : ""}</button>`).join("")}</div>`;
 }
 
+const HISTORY_PERIODS = [["all", "All dates"], ["today", "Today"], ["yesterday", "Yesterday"], ["week", "7 days"]];
+
+function historyScope() {
+  const period = S.hist.period || "all";
+  const place = String(S.hist.place || "");
+  const open = Boolean(S.hist.placeOpen);
+  const active = period !== "all" || Boolean(place.trim());
+  return `<div class="history-scope"><div class="kinds history-periods" role="group" aria-label="When it was recorded">${HISTORY_PERIODS.map(([value, label]) => `<button type="button" class="chip" data-action="hist-period" data-value="${value}" aria-pressed="${period === value}">${label}</button>`).join("")}<button type="button" class="chip history-place-toggle" data-action="hist-place-toggle" aria-pressed="${Boolean(place.trim())}" aria-expanded="${open}"${open ? ' aria-controls="history-place"' : ""} aria-label="${esc(place.trim() ? `App or folder: ${place}` : "Filter by app or folder")}" title="Filter by app or folder">${place.trim() ? `In ${esc(place)}` : "App or folder"}</button>${active ? '<button type="button" class="link history-scope-clear" data-action="hist-scope-clear">Clear filters</button>' : ""}</div>${open ? `<div class="history-place" id="history-place"><label for="history-place-input">App or folder</label><input class="field" type="search" id="history-place-input" data-input="hist-place" value="${esc(place)}" placeholder="e.g. Slack or a folder name" autocomplete="off" spellcheck="false"><p class="dim">Matches any part of the app or folder name.</p></div>` : ""}</div>`;
+}
+
 // What the list of the page is searched and narrowed with.
 function listTools() {
   const search = { kind: "search", action: "hist-query", value: S.hist.query };
@@ -251,12 +261,14 @@ async function setRange(days) {
 }
 
 async function setHistFilter(filter) {
-  S.hist.filter = filter;
-  S.hist.loaded = false;
+  const list = S.hist;
+  list.filter = filter;
+  list.loaded = false;
   S.reading = false;
   renderHeader();
   updateHistory();
   await loadHistory({ reset: true });
+  if (S.hist !== list || !onList()) return;
   updateHistory();
   // The keys shown under the recording are for a list that has the keyboard, not the filter.
   if (document.activeElement?.dataset?.input === "hist-filter") focusRow();
