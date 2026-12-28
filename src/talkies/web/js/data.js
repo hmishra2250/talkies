@@ -152,15 +152,37 @@ async function loadInsights(days) {
   const typing = S.settings?.options?.typing_wpm;
   // Kept unless counted at another typing speed than the one set now.
   if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
+  const pending = S.insights.pending;
+  const waiting = pending.get(days);
+  if (waiting && (waiting.typing === undefined || waiting.typing === typing)) return waiting.promise;
+  const request = { typing, promise: null };
+  const current = () => pending.get(days) === request &&
+    (typing === undefined || S.settings?.options?.typing_wpm === typing);
   S.insightErrors.delete(days);
-  try {
-    const response = await getJson(`/api/insights?days=${days}`);
-    S.insights.set(days, response.insights);
-    return response.insights;
-  } catch (error) {
-    S.insightErrors.set(days, error.message);
-    throw error;
-  }
+  request.promise = (async () => {
+    try {
+      const response = await getJson(`/api/insights?days=${days}`);
+      if (!current()) return;
+      const speed = S.settings?.options?.typing_wpm;
+      if (speed !== undefined && response.insights.typing_wpm !== undefined && response.insights.typing_wpm !== speed) {
+        // Settings can arrive after Home's first read. Recount once at the now-known speed.
+        if (typing !== undefined) return;
+        pending.delete(days);
+        return loadInsights(days);
+      }
+      S.insights.set(days, response.insights);
+      return response.insights;
+    } catch (error) {
+      if (!current()) return;
+      S.insightErrors.set(days, error.message);
+      throw error;
+    } finally {
+      // An obsolete completion must leave a newer request for this range alone.
+      if (pending.get(days) === request) pending.delete(days);
+    }
+  })();
+  pending.set(days, request);
+  return request.promise;
 }
 
 let recentAsked = 0;
