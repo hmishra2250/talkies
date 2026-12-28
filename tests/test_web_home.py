@@ -13,6 +13,7 @@ USED = (
     SETUP
     + HOME
     + """
+setup.talk_key.works = true;  // a healthy installation, with no pending keyboard repair
 H.routes["/api/stats"] = () =>
   ({ ok: true, stats: { count: 800, by_status: {}, by_mode: { dictation: 800 } } });
 const said = (id, text, status = "pasted") =>
@@ -186,11 +187,12 @@ await open();
 return { refused, unasked: part("home-fix") };
 """,
     )
-    assert "Talkies can’t hear you yet" in result["refused"]
-    assert "macOS isn’t letting it use the microphone" in result["refused"]
-    assert 'data-action="setup-open" data-step="access"' in result["refused"]
+    assert "Dictation needs permission" in result["refused"]
+    assert "Microphone" in result["refused"]
+    assert 'data-action="setup-repair"' in result["refused"]
     assert "paste" not in result["refused"] and "talk key" not in result["refused"]
-    assert result["unasked"] == ""  # macOS asks for it at the first dictation
+    assert "Microphone access not requested" in result["unasked"]
+    assert 'data-action="setup-repair"' in result["unasked"]
 
 
 def test_the_last_dictations_are_copied_by_button_and_by_number(tmp_path: Path) -> None:
