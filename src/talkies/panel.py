@@ -172,18 +172,31 @@ class Panel:
 
         return {"ok": True, "triggers": sorted(self._service.config.snippets, key=str.casefold)}
 
-    def copy_snippet(self, trigger: str) -> dict[str, Any]:
-        """Resolve the current text at copy time. Snippets stay on this computer's clipboard."""
-
+    def _snippet(self, trigger: str) -> str:
         name = " ".join(trigger.split()).casefold()
         text = next(
             (text for key, text in self._service.config.snippets.items() if key.casefold() == name),
             None,
         )
         if text is None:
-            raise ValueError("That snippet is no longer there. Open Copy a snippet again.")
+            raise ValueError("That snippet is no longer there. Open Snippets again.")
         if not text.strip():
             raise ValueError("That snippet has no text to copy")
+        return text
+
+    def copy_snippet(self, trigger: str) -> dict[str, Any]:
+        """Resolve the current text at copy time, regardless of any draft in the window."""
+
+        self._copy(self._snippet(trigger), private=True)
+        return {"ok": True, "copied": True}
+
+    def adapt_snippet(self, trigger: str, shown: object, text: object) -> dict[str, Any]:
+        """Copy one reviewed variation without saving it or replacing the spoken shortcut."""
+
+        if self._snippet(trigger) != shown:
+            raise ValueError("The saved snippet changed. Reopen it before copying.")
+        if not isinstance(text, str) or not text.strip() or len(text) > 4000 or "\0" in text:
+            raise ValueError("Use 1 to 4,000 characters of plain text for this copy.")
         self._copy(text, private=True)
         return {"ok": True, "copied": True}
 
@@ -335,6 +348,9 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "panel_view": lambda service, _request: service.panel.view(),
     "panel_find": lambda service, request: service.panel.find(str(request.get("query") or "")),
     "panel_snippets": lambda service, _request: service.panel.snippets(),
+    "panel_adapt_snippet": lambda service, request: service.panel.adapt_snippet(
+        str(request.get("trigger") or ""), request.get("shown"), request.get("text")
+    ),
     "panel_copy_snippet": lambda service, request: service.panel.copy_snippet(
         str(request.get("trigger") or "")
     ),

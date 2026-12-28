@@ -218,3 +218,62 @@ def test_a_question_asked_in_the_window_doesnt_change_what_the_panel_pastes(desk
     desk.panel._place.result(2)
     assert desk.panel.paste({"what": "answer"})["pasted"]
     assert desk.injector.text[("42", "one", "body")].strip() == "Maya has it."
+
+
+def test_adapt_snippet_copies_only_the_draft_and_does_not_save_it(desk):
+    original = "Hi {{name}},\n\nHere are the notes."
+    desk.config.snippets = {"my reply": original}
+    draft = "Hi Alex,\n\nHere are the notes.\n"
+    request = {
+        "command": "panel_adapt_snippet",
+        "trigger": "MY REPLY",
+        "shown": original,
+        "text": draft,
+    }
+    result = window_home.run(desk, request)
+    assert result == {"ok": True, "copied": True}
+    assert desk.this_mac_only == [draft] and not desk.injector.text
+    assert desk.config.snippets == {"my reply": original}
+    assert not desk.store.recent(1)
+    desk.config.snippets["my reply"] = "New wording"
+    assert not window_home.run(desk, request)["ok"]
+    desk.config.snippets.clear()
+    assert not window_home.run(desk, request)["ok"]
+    assert desk.this_mac_only == [draft]
+
+
+@pytest.mark.parametrize("value", [" ", "\0", "x" * 4001, False, [], None])
+def test_bad_draft_never_reaches_the_clipboard(desk, value):
+    desk.config.snippets = {"my reply": "original"}
+    result = window_home.run(
+        desk,
+        {
+            "command": "panel_adapt_snippet",
+            "trigger": "my reply",
+            "shown": "original",
+            "text": value,
+        },
+    )
+    assert not result["ok"]
+    assert not desk.this_mac_only and not desk.injector.text
+
+
+def test_adapt_route_cannot_submit_or_overwrite_the_saved_snippet(desk, monkeypatch):
+    from test_dashboard import TOKEN, _send_json
+
+    from talkies.dashboard import start_dashboard
+
+    monkeypatch.setattr(panel, "IS_MACOS", False)
+    desk.config.snippets = {"my reply": "Hi"}
+    handle = start_dashboard(desk, port=0, token=TOKEN)
+    try:
+        result = _send_json(
+            f"{handle.url}api/panel/snippets/adapt",
+            "POST",
+            {"trigger": "my reply", "shown": "Hi", "text": "Hi Jo", "paste": True, "submit": True},
+        )
+        assert result == {"ok": True, "copied": True}
+        assert desk.injector.clipboard == "Hi Jo" and not desk.injector.text
+        assert desk.config.snippets == {"my reply": "Hi"}
+    finally:
+        handle.shutdown()
