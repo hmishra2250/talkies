@@ -17,6 +17,7 @@ S.words = {
   snipDraft: null, // an explicit copy from History, kept here until added or cancelled
   snipSaving: false,
   snipVersion: 0, // an edit or a freshly mounted form makes an earlier save's response stale
+  snipAdapt: null, // a temporary copy; never saved in settings or browser storage
 };
 
 const WORD_MOST = 100; // the service's own limits (update_replacement)
@@ -35,6 +36,7 @@ function mountDictionary() {
     <div class="sh"><h2>Snippets</h2><span class="aside" data-region="snip-cap"></span></div>
     <div data-region="snip-add"></div>
     <div data-region="snip-state" role="status"></div>
+    <div data-region="snip-adapt"></div>
     <div data-region="snips"></div>`;
   nodes.page.innerHTML = `
     ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
@@ -470,7 +472,130 @@ function snippetRow({ trigger, expansion }) {
     </form></li>`;
   }
   const lines = expansion.split("\n").filter((line) => line.trim()).length;
-  return `<li class="snippet-row"><button type="button" class="word" data-action="snip-open" data-trigger="${esc(trigger)}" aria-label="${esc(`${trigger}, writes ${compact(expansion).slice(0, 80)}. Change`)}"><b>${esc(trigger)}</b><span class="word-h">${esc(compact(expansion).slice(0, 200))}</span><span class="word-u">${lines > 1 ? `${fmt(lines)} lines` : ""}</span></button><button type="button" class="btn" data-action="snip-copy" data-trigger="${esc(trigger)}" aria-label="${esc(`Copy ${trigger}`)}">Copy</button></li>`;
+  return `<li class="snippet-row"><button type="button" class="word" data-action="snip-open" data-trigger="${esc(trigger)}" aria-label="${esc(`${trigger}, writes ${compact(expansion).slice(0, 80)}. Change`)}"><b>${esc(trigger)}</b><span class="word-h">${esc(compact(expansion).slice(0, 200))}</span><span class="word-u">${lines > 1 ? `${fmt(lines)} lines` : ""}</span></button><span class="snippet-actions"><button type="button" class="btn" data-action="snip-adapt" data-trigger="${esc(trigger)}" aria-label="${esc(`Adapt a copy of ${trigger}`)}">Adapt a copy</button><button type="button" class="btn" data-action="snip-copy" data-trigger="${esc(trigger)}" aria-label="${esc(`Copy ${trigger}`)}">Copy</button></span></li>`;
+}
+
+// Named fields are recognized only inside this deliberate copy workflow. Voice expansion and
+// ordinary Copy always use the saved literal text, including any braces it contains.
+const snippetFieldsIn = (text) => [...text.matchAll(/\{\{\s*([A-Za-z][A-Za-z0-9 _-]{0,39})\s*\}\}/g)];
+const snippetFieldName = (match) => compact(match[1]);
+
+function snippetAdaptProblem(draft) {
+  const source = snippetNamed(draft.trigger);
+  if (!source) return "This snippet was deleted. Your edits are kept below. Close this copy to choose another snippet.";
+  if (source.expansion !== draft.shown) return "The saved snippet changed. Your edits are kept below. Close this copy and adapt the current snippet before copying.";
+  if (!draft.text.trim()) return "Add the text you want to copy.";
+  if (draft.text.length > 4000) return "Shorten your copy to 4,000 characters.";
+  if (snippetFieldsIn(draft.text).length) return "Fill the named fields, or replace them directly in your copy, before copying.";
+  return "";
+}
+
+function openSnippetAdapt(trigger) {
+  const source = snippetNamed(trigger);
+  const first = !S.words.snipAdapt;
+  if (!S.words.snipAdapt && !source) {
+    showToast("That snippet is no longer here.", "error");
+    return;
+  }
+  if (!S.words.snipAdapt) {
+    S.words.snipAdapt = { trigger: source.trigger, shown: source.expansion, text: source.expansion,
+      fields: [...new Set(snippetFieldsIn(source.expansion).map(snippetFieldName))], values: [],
+      version: 0, saving: false, error: "" };
+  } else if (!sameWord(S.words.snipAdapt.trigger, trigger)) {
+    showToast("Finish or close your current copy first. Your edits are kept.");
+  }
+  if (S.page !== "dictionary") go("dictionary");
+  updateSnippetAdapt();
+  const draft = S.words.snipAdapt;
+  // Hash navigation mounts on its next turn; focus after that mount, for palette callers too.
+  window.setTimeout(() => {
+    if (S.page !== "dictionary" || S.words.snipAdapt !== draft) return;
+    const box = region("snip-adapt");
+    ((first && box?.querySelector('[data-slot="0"]')) || box?.querySelector('[data-input="snip-adapt-text"]'))?.focus();
+  }, 0);
+}
+
+function closeSnippetAdapt() {
+  const trigger = S.words.snipAdapt?.trigger;
+  S.words.snipAdapt = null;
+  updateSnippetAdapt();
+  if (S.page === "dictionary") {
+    (region("snips")?.querySelector(`[data-action="snip-adapt"][data-trigger="${cssQuoted(trigger || "")}"]`)
+      || region("snip-add")?.querySelector('[name="trigger"]'))?.focus();
+  }
+}
+
+function updateSnippetAdapt() {
+  const box = region("snip-adapt");
+  if (!box) return;
+  const draft = S.words.snipAdapt;
+  if (!draft) {
+    if (box.innerHTML) box.innerHTML = "";
+    return;
+  }
+  // Polls update only feedback and buttons, never the active fields or their selection.
+  if (!box.querySelector('[data-form="snip-adapt"]')) {
+    box.innerHTML = `<form class="edit snip-adapt" data-form="snip-adapt" autocomplete="off" aria-label="${esc(`Adapt a copy of ${draft.trigger}`)}">
+      <div class="snip-adapt-intro"><h3>Adapt “${esc(draft.trigger)}”</h3><p class="note">Personalize this copy. The saved snippet stays as it is, and saying “${esc(draft.trigger)}” still inserts the original text.</p><p class="note">This draft stays only in this window until you copy or close it. Copying puts it on your clipboard.</p></div>
+      ${draft.fields.length ? `<fieldset class="snip-adapt-fields"><legend>Fill in this copy</legend>${draft.fields.map((name, i) => `<label>${esc(name)}<input class="field" name="adapt-${i}" data-input="snip-adapt-value" data-slot="${i}" value="${esc(draft.values[i] || "")}" maxlength="4000" autocomplete="off"></label>`).join("")}<button type="button" class="btn" data-action="snip-adapt-fill">Fill fields</button><p class="note">Fill fields replaces matching names still present in your copy. After filling, make further changes in the text below.</p></fieldset>` : ""}
+      <label class="snip-adapt-copy">Your copy<textarea class="field" name="text" data-input="snip-adapt-text" maxlength="4000" rows="${Math.min(12, Math.max(4, draft.text.split("\n").length + 1))}" spellcheck="true" aria-describedby="snip-adapt-status">${esc(draft.text)}</textarea></label>
+      <div class="snip-adapt-status" id="snip-adapt-status" data-region="snip-adapt-status" role="status" aria-live="polite"></div>
+      <div class="acts" data-region="snip-adapt-actions"></div></form>`;
+  }
+  const remaining = snippetFieldsIn(draft.text).map(snippetFieldName);
+  const fill = box.querySelector('[data-action="snip-adapt-fill"]');
+  if (fill) {
+    fill.disabled = !remaining.some((name) => draft.values[draft.fields.indexOf(name)]?.trim());
+    fill.textContent = remaining.length ? "Fill fields" : "Fields filled";
+  }
+  const problem = snippetAdaptProblem(draft);
+  paint("snip-adapt-status", `<p class="note">${esc(draft.error || problem || "Ready to copy exactly as shown above.")}</p>`);
+  paint("snip-adapt-actions", `<button type="submit" class="btn pri"${draft.saving || problem ? " disabled" : ""}>${draft.saving ? "Copying…" : `Copy this version ${keyCap(cmd(), "↵")}`}</button><button type="button" class="btn" data-action="snip-adapt-close">Close copy ${keyCap("esc")}</button>`);
+}
+
+function fillSnippetAdapt() {
+  const draft = S.words.snipAdapt;
+  if (!draft) return;
+  draft.version++;
+  draft.text = draft.text.replace(/\{\{\s*([A-Za-z][A-Za-z0-9 _-]{0,39})\s*\}\}/g, (token, name) => {
+    const at = draft.fields.indexOf(compact(name));
+    return at >= 0 && draft.values[at]?.trim() ? draft.values[at] : token;
+  });
+  draft.error = "";
+  const field = region("snip-adapt")?.querySelector('[data-input="snip-adapt-text"]');
+  if (field) {
+    field.value = draft.text;
+    grow(field);
+    field.focus();
+  }
+  updateSnippetAdapt();
+}
+
+async function copySnippetAdapt() {
+  const draft = S.words.snipAdapt;
+  if (!draft || draft.saving) return;
+  if (snippetAdaptProblem(draft)) {
+    updateSnippetAdapt();
+    return;
+  }
+  const text = draft.text;
+  const version = draft.version;
+  draft.saving = true;
+  draft.error = "";
+  updateSnippetAdapt();
+  try {
+    await sendJson("/api/panel/snippets/adapt", "POST", { trigger: draft.trigger, shown: draft.shown, text });
+    if (S.words.snipAdapt !== draft) return;
+    const unchanged = draft.version === version;
+    if (unchanged) closeSnippetAdapt();
+    showToast(unchanged ? `Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`
+      : "Copied the version you requested. Your newer edits are still here.");
+  } catch (error) {
+    if (S.words.snipAdapt === draft) draft.error = error.message;
+  } finally {
+    draft.saving = false;
+    if (S.words.snipAdapt === draft) updateSnippetAdapt();
+  }
 }
 
 async function copySnippet(trigger) {
@@ -488,6 +613,7 @@ function updateSnippets() {
   const list = region("snips");
   if (!list) return;
   updateSnippetState();
+  updateSnippetAdapt();
   const all = snippets();
   const cap = region("snip-cap");
   if (cap) cap.textContent = all.length ? fmt(all.length) : "";
@@ -606,6 +732,15 @@ async function wordAction(action, target) {
     case "snip-copy":
       await copySnippet(trigger);
       break;
+    case "snip-adapt":
+      openSnippetAdapt(trigger);
+      break;
+    case "snip-adapt-close":
+      closeSnippetAdapt();
+      break;
+    case "snip-adapt-fill":
+      fillSnippetAdapt();
+      break;
     case "snip-cancel":
       cancelSnippetDraft();
       break;
@@ -624,7 +759,21 @@ async function wordAction(action, target) {
 function wordInput(field) {
   const w = S.words;
   const kind = field.dataset.input;
-  if (kind === "word-text") {
+  if (kind === "snip-adapt-text" || kind === "snip-adapt-value") {
+    const draft = w.snipAdapt;
+    if (!draft) return true;
+    draft.version++;
+    if (kind === "snip-adapt-text") {
+      draft.text = field.value;
+      grow(field);
+    } else {
+      const slot = Number(field.dataset.slot);
+      if (Number.isInteger(slot) && slot >= 0 && slot < draft.fields.length) draft.values[slot] = field.value;
+    }
+    draft.error = "";
+    updateSnippetAdapt();
+    return true;
+  } else if (kind === "word-text") {
     w.text = field.value;
     w.said = "";
     if (ARROW.test(w.text) && !holdsList(w.text) && w.text.split(ARROW)[0].trim()) splitWord();
@@ -653,12 +802,13 @@ function pasteWords(event) {
   wordInput(field);
 }
 
-const WORD_FORMS = '[data-form="dict"], [data-form="word"], [data-form="snip"], [data-form="snip-edit"]';
+const WORD_FORMS = '[data-form="dict"], [data-form="word"], [data-form="snip"], [data-form="snip-edit"], [data-form="snip-adapt"]';
 
 async function wordSubmit(form) {
   const kind = form.dataset.form;
   if (kind === "dict") await submitWord();
   else if (kind === "word") await saveWord(form);
+  else if (kind === "snip-adapt") await copySnippetAdapt();
   else {
     const data = new FormData(form);
     const trigger = String(data.get("trigger") || "");
@@ -713,8 +863,9 @@ function wordKey(event) {
   } else if (kind === "snip-trigger" && key === "Enter" && !command) {
     return done(() => region("snip-add")?.querySelector('[name="expansion"]')?.focus());
   }
-  const form = target.closest?.('[data-form="word"], [data-form="snip-edit"], [data-form="snip"]');
+  const form = target.closest?.('[data-form="word"], [data-form="snip-edit"], [data-form="snip"], [data-form="snip-adapt"]');
   if (form) {
+    if (key === "Escape" && form.dataset.form === "snip-adapt") return done(closeSnippetAdapt);
     if (key === "Escape" && form.dataset.form === "snip" && S.words.snipDraft) return done(cancelSnippetDraft);
     if (key === "Escape" && form.dataset.form !== "snip") return done(form.dataset.form === "word" ? closeWord : closeSnippet);
     if (key === "Enter" && command) return done(() => form.requestSubmit());
