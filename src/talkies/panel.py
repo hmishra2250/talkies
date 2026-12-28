@@ -172,6 +172,15 @@ class Panel:
 
         return {"ok": True, "triggers": sorted(self._service.config.snippets, key=str.casefold)}
 
+    def copy_pin(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Resolve the full current text from the pin identity, never from caller-supplied text."""
+
+        text = self._service.store.pinned_text(
+            request.get("id"), request.get("created_at"), request.get("shown")
+        )
+        self._copy(text, private=True)
+        return {"ok": True, "copied": True}
+
     def _snippet(self, trigger: str) -> str:
         name = " ".join(trigger.split()).casefold()
         text = next(
@@ -351,6 +360,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "panel_adapt_snippet": lambda service, request: service.panel.adapt_snippet(
         str(request.get("trigger") or ""), request.get("shown"), request.get("text")
     ),
+    "panel_copy_pin": lambda service, request: service.panel.copy_pin(request),
     "panel_copy_snippet": lambda service, request: service.panel.copy_snippet(
         str(request.get("trigger") or "")
     ),

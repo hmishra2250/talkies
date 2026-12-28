@@ -97,6 +97,7 @@ WRITES = {
     "/api/panel": ("panel", ()),
     "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
     "/api/panel/join": ("panel_join", ("start",)),
+    "/api/panel/pins/copy": ("panel_copy_pin", ("id", "created_at", "shown")),
     "/api/panel/snippets/copy": ("panel_copy_snippet", ("trigger",)),
     "/api/panel/snippets/adapt": ("panel_adapt_snippet", ("trigger", "shown", "text")),
     # What the banner says of a damaged settings file or history was read: {"short"}, its name.

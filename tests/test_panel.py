@@ -277,3 +277,28 @@ def test_adapt_route_cannot_submit_or_overwrite_the_saved_snippet(desk, monkeypa
         assert desk.config.snippets == {"my reply": "Hi"}
     finally:
         handle.shutdown()
+
+
+def test_pin_route_copies_only_current_transcript_and_never_pastes(desk):
+    from test_dashboard import TOKEN, _send_json
+
+    from talkies.dashboard import start_dashboard
+
+    text = "Release checks\nVerify the flag, then contact Sam."
+    chosen = say(desk, text, status="saved", mode="meeting", metadata={"title": "Review"})
+    (pin,) = desk.store.set_home_pin(chosen, True)
+    body = {"id": chosen, "shown": pin["label"], "created_at": pin["created_at"]}
+    handle = start_dashboard(desk, port=0, token=TOKEN)
+    try:
+        result = _send_json(
+            f"{handle.url}api/panel/pins/copy",
+            "POST",
+            {**body, "text": "An override", "paste": True, "submit": True},
+        )
+        assert result == {"ok": True, "copied": True}
+        assert desk.this_mac_only == [text] and not desk.injector.text
+        desk.store.set_home_pin(chosen, False)
+        assert not window_home.run(desk, {"command": "panel_copy_pin", **body})["ok"]
+        assert desk.this_mac_only == [text] and not desk.injector.text
+    finally:
+        handle.shutdown()
