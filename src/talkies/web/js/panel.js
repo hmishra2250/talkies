@@ -22,6 +22,9 @@ const P = {
   snippets: [], // spoken names only, kept for this explicitly opened second step
   snippetStep: false,
   copyingSnippet: false,
+  pins: [], // safe labels only, after explicitly opening the pinned-item step
+  pinStep: false,
+  copyingPin: false,
 };
 
 function toShell(message) {
@@ -75,6 +78,7 @@ const PANEL_COMMANDS = {
 function panelCommands() {
   const own = [
     { id: "copy-snippet", name: "Copy a snippet…", also: ["spoken phrase", "reuse", "signature"], icon: "copy", run: panelSnippets },
+    { id: "copy-pin", name: "Copy a pinned item…", also: ["pins", "saved", "reuse"], icon: "copy", run: panelPins },
     { id: "copy-day", name: "Copy your last day as an update", also: ["stand-up", "standup", "yesterday", "today", "daily"], icon: "copy", run: panelCopyDay },
     { id: "open", name: "Open Talkies", also: ["window", "history", "settings", "home"], icon: "home", run: () => toShell({ panel: "open" }) },
   ];
@@ -84,6 +88,8 @@ function panelCommands() {
 
 function panelNow(typed) {
   P.snippetStep = false;
+  P.pinStep = false;
+  P.pins = [];
   if (!typed) return (P.view?.items || []).map((row, i) => panelRow(row, i + 1));
   return panelCommands()
     .map((command) => [command, fitsName(typed, { name: commandName(command), also: command.also })])
@@ -200,6 +206,47 @@ async function panelCopySnippet(trigger) {
     if (asked === P.asked && query === panelField()?.value && P.snippetStep) panelSay(error.message);
   } finally {
     P.copyingSnippet = false;
+  }
+}
+
+async function panelPins() {
+  const asked = ++P.asked;
+  const query = panelField()?.value;
+  panelSay("Looking for your pinned items…");
+  try {
+    const answer = await getJson("/api/home/pins");
+    if (asked !== P.asked || query !== panelField()?.value || !PANEL.isOpen()) return;
+    P.pins = answer.pins || [];
+    P.said = "";
+    P.snippetStep = false;
+    P.pinStep = true;
+    PANEL.open({ name: "Copy a pinned item", choices: () => P.pins.map((pin) => ({
+      id: `pin-${pin.id}`, name: pin.label, icon: "copy", pin: true, stays: true,
+      detail: "Copies the complete current saved text",
+      run: () => panelCopyPin(pin),
+    })) });
+    panelStrip();
+    if (!P.pins.length) panelSay("No pinned items yet. Pin a recording in Talkies’ History.");
+  } catch (error) {
+    if (asked === P.asked && query === panelField()?.value && PANEL.isOpen()) panelSay(error.message);
+  }
+}
+
+async function panelCopyPin(pin) {
+  if (P.copyingPin || !P.pinStep || !PANEL.isOpen() || !P.pins.includes(pin)) return;
+  P.copyingPin = true;
+  const asked = ++P.asked;
+  const query = panelField()?.value;
+  const still = () => asked === P.asked && query === panelField()?.value && P.pinStep && PANEL.isOpen();
+  try {
+    await sendJson("/api/panel/pins/copy", "POST", { id: pin.id, created_at: pin.created_at, shown: pin.label });
+    if (!still()) return;
+    panelSay("Copied the complete saved text. Paste with ⌘V.");
+    panelLeave(1200, still);
+  } catch (error) {
+    if (still()) panelSay(error.message);
+  } finally {
+    P.copyingPin = false;
   }
 }
 
@@ -341,7 +388,7 @@ function panelStrip() {
     const about = service.paused ? `Paused at ${fmtDur(service.recorded || 0)}. ${service.mode === "note" ? "Voice note" : "Meeting"}${sinceWhen(service.started_at)}` : `Recording ${what}${sinceWhen(service.started_at)}`;
     lines.push(`<div class="pp-line"><i class="pp-dot${service.paused ? " off" : ""}"></i><span>${esc(about)}</span>${panelButton("stop", "Stop", "⌘.")}</div>`);
   }
-  if (next && !S.offline && !P.snippetStep) {
+  if (next && !S.offline && !P.snippetStep && !P.pinStep) {
     lines.push(`<div class="pp-line">${svg("people")}<span><b>${esc(next.title || "Your next meeting")}</b> ${esc(untilText(next.start))}</span>${next.link ? panelButton("join", "Join and record", "⌘J") : ""}</div>`);
   }
   if (refused) lines.push(`<div class="pp-line">${svg("lock")}<span>What’s typed there is hidden, as a password is. Nothing is pasted, only copied.</span></div>`);
@@ -365,6 +412,9 @@ function panelFoot() {
   } else if (P.snippetStep) {
     if (row?.snippet) buttons.push(["take", "Copy", "↩", true]);
     buttons.push(["back", "Back", "esc"]);
+  } else if (P.pinStep) {
+    if (row?.pin) buttons.push(["take", "Copy full text", "↩", true]);
+    buttons.push(["back", "Back", "esc"]);
   } else if (thing) {
     const long = thing.mode === "meeting";
     buttons.push(["take", long ? "Open in Talkies" : paste, "↩", true], ["copy", "Copy", "⌘↩"]);
@@ -379,9 +429,10 @@ function panelFoot() {
 /* ---------- the keys ---------- */
 
 function panelDo(action, row = PANEL.lit()) {
-  if (P.snippetStep && action === "back") {
+  if ((P.snippetStep || P.pinStep) && action === "back") {
     P.asked++;
     P.snippets = [];
+    P.pins = [];
     P.said = "";
     PANEL.open();
     panelStrip();
@@ -393,13 +444,15 @@ function panelDo(action, row = PANEL.lit()) {
     const mode = { note: "note", dictation: "dictation" }[service.mode] || "meeting";
     if (service.state === "recording") panelTell(`/api/${mode}/stop`);
   } else if (action === "join") {
-    if (!P.snippetStep && P.view?.next?.link) panelJoin(P.view.next.start);
+    if (!P.snippetStep && !P.pinStep && P.view?.next?.link) panelJoin(P.view.next.start);
   } else if (action === "back") panelBack();
   else if (P.sheet === "answer") {
     if (S.askMtg.phase === "agree" && action === "take") panelAsk(S.askMtg.question, true);
     else if (hasAnswer() && action === "take") {
       if (!toShell({ panel: "paste", what: "answer" })) panelAnswered({ what: "answer" });
     } else if (hasAnswer() && action === "copy") panelCopy({ what: "answer" });
+  } else if (P.pinStep && (action === "take" || action === "copy")) {
+    if (row?.pin) PANEL.take(row);
   } else if (action === "take") PANEL.take(row);
   else if (!thing) return;
   else if (action === "copy") panelCopy({ transcript_id: thing.id });
@@ -428,14 +481,14 @@ function panelKey(event, row) {
   const { key } = event;
   const field = panelField();
   P.said = "";
-  if (P.snippetStep) {
+  if (P.snippetStep || P.pinStep) {
     if (key === "Escape" || (["ArrowLeft", "Backspace"].includes(key) && !field.value)) {
       panelDo("back");
       return true;
     }
     if (mod && /^[1-9]$/.test(key)) return true; // never paste a recent dictation from this step
     if (key === "Enter") {
-      if (!event.repeat && row?.snippet) PANEL.take(row);
+      if (!event.repeat && (P.pinStep ? row?.pin : row?.snippet)) PANEL.take(row);
       return true;
     }
   }
@@ -530,7 +583,7 @@ function panelOpened() {
 // It has gone, and with it what was typed, shown and answered.
 function panelClosed() {
   P.asked += 1;
-  Object.assign(P, { sheet: "", byKey: false, said: "", snippets: [], snippetStep: false });
+  Object.assign(P, { sheet: "", byKey: false, said: "", snippets: [], snippetStep: false, pins: [], pinStep: false });
   P.words.clear();
   S.askMtg = { question: "", phase: "", result: null, error: "" };
   PANEL.open();
