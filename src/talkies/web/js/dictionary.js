@@ -477,7 +477,8 @@ function snippetRow({ trigger, expansion }) {
 
 // Named fields are recognized only inside this deliberate copy workflow. Voice expansion and
 // ordinary Copy always use the saved literal text, including any braces it contains.
-const snippetFieldsIn = (text) => [...text.matchAll(/\{\{\s*([A-Za-z][A-Za-z0-9 _-]{0,39})\s*\}\}/g)];
+const SNIPPET_FIELD = /\{\{\s*([A-Za-z][A-Za-z0-9 _-]{0,39})\s*\}\}/g;
+const snippetFieldsIn = (text) => [...text.matchAll(SNIPPET_FIELD)];
 const snippetFieldName = (match) => compact(match[1]);
 
 function snippetAdaptProblem(draft) {
@@ -542,7 +543,7 @@ function updateSnippetAdapt() {
   // Polls update only feedback and buttons, never the active fields or their selection.
   if (!box.querySelector('[data-form="snip-adapt"]')) {
     box.innerHTML = `<form class="edit snip-adapt" data-form="snip-adapt" autocomplete="off" aria-label="${esc(`Adapt a copy of ${draft.trigger}`)}">
-      <div class="snip-adapt-intro"><h3>Adapt “${esc(draft.trigger)}”</h3><p class="note">Personalize this copy. The saved snippet stays as it is, and saying “${esc(draft.trigger)}” still inserts the original text.</p><p class="note">This draft stays only in this window until you copy or close it. Copying puts it on your clipboard.</p></div>
+      <div class="snip-adapt-intro"><h3>Adapt “${esc(draft.trigger)}”</h3><p class="note">Saying “${esc(draft.trigger)}” still inserts the original text.</p><p class="note">This draft stays in this window until you close it or copy it to the clipboard.</p></div>
       ${draft.fields.length ? `<fieldset class="snip-adapt-fields"><legend>Fill in this copy</legend>${draft.fields.map((name, i) => `<label>${esc(name)}<input class="field" name="adapt-${i}" data-input="snip-adapt-value" data-slot="${i}" value="${esc(draft.values[i] || "")}" maxlength="4000" autocomplete="off"></label>`).join("")}<button type="button" class="btn" data-action="snip-adapt-fill">Fill fields</button><p class="note">After applying a field, edit its value in Your copy below.</p></fieldset>` : ""}
       <label class="snip-adapt-copy">Your copy<textarea class="field" name="text" data-input="snip-adapt-text" maxlength="4000" rows="${Math.min(12, Math.max(4, draft.text.split("\n").length + 1))}" spellcheck="true" aria-describedby="snip-adapt-status">${esc(draft.text)}</textarea></label>
       <div class="snip-adapt-status" id="snip-adapt-status" data-region="snip-adapt-status" role="status" aria-live="polite"></div>
@@ -556,7 +557,9 @@ function updateSnippetAdapt() {
       if (input) input.disabled = !remaining.includes(name);
     });
     fill.disabled = !remaining.some((name) => draft.values[draft.fields.indexOf(name)]?.trim());
-    fill.textContent = remaining.length ? "Fill fields" : "Fields filled";
+    // After substitution there is a single place to edit the recipient and other details.
+    const fields = fill.closest("fieldset");
+    if (fields) fields.hidden = !draft.fields.some((name) => remaining.includes(name));
   }
   const problem = snippetAdaptProblem(draft);
   paint("snip-adapt-status", `<p class="note">${esc(draft.error || problem || "Ready to copy exactly as shown above.")}</p>`);
@@ -567,7 +570,7 @@ function fillSnippetAdapt() {
   const draft = S.words.snipAdapt;
   if (!draft) return;
   draft.version++;
-  draft.text = draft.text.replace(/\{\{\s*([A-Za-z][A-Za-z0-9 _-]{0,39})\s*\}\}/g, (token, name) => {
+  draft.text = draft.text.replace(SNIPPET_FIELD, (token, name) => {
     const at = draft.fields.indexOf(compact(name));
     return at >= 0 && draft.values[at]?.trim() ? draft.values[at] : token;
   });
@@ -576,9 +579,10 @@ function fillSnippetAdapt() {
   if (field) {
     field.value = draft.text;
     grow(field);
-    field.focus();
   }
   updateSnippetAdapt();
+  field?.focus();
+  field?.scrollIntoView?.({ block: "nearest" });
 }
 
 async function copySnippetAdapt() {

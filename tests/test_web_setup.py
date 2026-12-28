@@ -1704,7 +1704,8 @@ def test_home_offers_existing_work_and_shows_what_waits_and_what_was_said(tmp_pa
         + """
 await open();
 const order = [...nodes.page.innerHTML.matchAll(/data-region="(home-[a-z]+)"/g)].map((m) => m[1]);
-return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-ask"),
+return { order, pins: part("home-pins"), top: part("home-top"),
+  acts: part("home-acts"), ask: part("home-ask"),
   memory: part("home-memory"), recent: part("home-recent"), words: part("home-words"),
   decided: decidedLately(),
   asked: H.requests.some((r) => r.query === "mode=dictation&limit=8") };
@@ -1716,6 +1717,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
         "home-acts",
         "home-next",
         "home-fix",
+        "home-pins",
         "home-memory",
         "home-recent",
         "home-ask",
@@ -1726,6 +1728,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
     assert (
         'data-action="mtg-start"' in result["acts"] and 'data-action="note-start"' in result["acts"]
     )
+    assert result["pins"] == ""  # only explicit choices take up room on Home
     assert result["ask"] == ""  # nobody can answer (the harness has no model): never a dead box
     assert "Ship &lt;on&gt; Friday" in result["decided"]
     assert 'data-action="open-item" data-id="9"' in result["decided"]

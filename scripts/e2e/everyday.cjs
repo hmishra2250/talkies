@@ -165,7 +165,7 @@ async function main() {
     const draft = 'Hi Sam,\nThe review is ready. I’ll send the notes on Thursday.';
     assert.equal(await evaluate('S.words.snipAdapt.text'), draft);
     await until('nodes.toast.hidden');
-    assert.equal(await evaluate(`document.querySelector('[data-slot="0"]').disabled && region('snip-add').hidden`), true);
+    assert.equal(await evaluate(`document.querySelector('[data-slot="0"]').disabled && document.querySelector('.snip-adapt-fields').hidden && region('snip-add').hidden`), true);
     await screenshot(skin, 'adapt');
     await click('[data-form="snip-adapt"] [type="submit"]');
     await until('!S.words.snipAdapt');
