@@ -141,7 +141,7 @@ def candidates(config: TranscriptionConfig) -> list[str]:
 
     "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
 
-    Nor does it ever pick Cohere Transcribe 2 Nano (experimental, nano.py): chosen by name, it
+    Nor does it ever pick a Cohere model (experimental, nano.py): chosen by name, it
     has Parakeet v3 then Whisper behind it, and for a language other than English it isn't
     used at all (what "auto" would pick is).
     """
@@ -199,7 +199,7 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
                 f"{config.model} cannot run here: its runtime is not installed; run "
                 f"talkies download-model {config.model}"
             )
-        if not nano.weights_here():
+        if not nano.weights_here(config.model):
             raise ModelUnavailableError(
                 f"{config.model} is not downloaded; run talkies download-model {config.model}"
             )
@@ -251,7 +251,7 @@ def _nano_not_used(config: TranscriptionConfig, instead: str) -> None:
     if not nano.speaks(config.language):
         reason = f"it is used for English only, and the language is {config.language or 'any'}"
     else:
-        reason = nano.why_unavailable() or "it isn't available"
+        reason = nano.why_unavailable(config.model) or "it isn't available"
     if (reason, instead) not in _NANO_LOGGED:
         _NANO_LOGGED.add((reason, instead))
         LOG.warning("%s isn't used: %s; using %s", config.model, reason, instead)
@@ -564,8 +564,7 @@ def installed_models() -> list[str]:
     names = [name for name in parakeet.MODELS if parakeet.available(name)]
     if qwen.available():
         names.append(qwen.MODEL)
-    if nano.available():
-        names.append(nano.MODEL)
+    names.extend(name for name in nano.MODELS if nano.available(name))
     return names + [f"whisper:{name}" for name in COMPARE_WHISPER if whisper_installed(name)]
 
 

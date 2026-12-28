@@ -623,17 +623,16 @@ class NanoTranscriber:
 
         model = self.config.model
         local = model == MODEL and bool(os.environ.get("TALKIES_NANO_MODEL"))
+        policy = "large-4bit" if model == LARGE_4BIT else CANDIDATE
+        if self._ready.get("fast"):
+            policy = "local-fast-4bit" if local else "fast-4bit"
         return {
             "runtime": f"mlx-audio {self._ready.get('mlx_audio')} (mlx {self._ready.get('mlx')})",
             "device": "gpu",
             "precision": "4bit" if self._ready.get("fast") or model != MODEL else "bfloat16",
             "repository": "local" if local else repo(model),
             "revision": snapshot_revision(self._path),
-            "policy": (
-                ("local-fast-4bit" if local else "fast-4bit")
-                if self._ready.get("fast")
-                else "large-4bit" if model == LARGE_4BIT else CANDIDATE
-            ),
+            "policy": policy,
         }
 
     # -- what it cost --

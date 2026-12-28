@@ -1813,6 +1813,13 @@ the window's title and the text it shows, in the background, for that dictation 
   helper starts); on Wayland, where Talkies can't tell which window that is, the active one. There is no OCR on Linux:
   there is no built-in text recognition, and a screenshot on Wayland asks you each time.
 
+## English dictation on Apple silicon
+
+Choose **English** in setup or Settings to try [Cohere Nano or Large 4-bit](nano-local-fast.md).
+Nano favors short dictations and Large favors technical accuracy. Both are experimental and
+run on this Mac after the download. Select **Automatic** to go back. Meetings and voice notes
+use a separate model, normally Parakeet v3.
+
 ## Hindi and Hinglish
 
 For Hindi, and Hindi mixed with English in one sentence (Hinglish), Talkies uses Qwen3-ASR 0.6B,
@@ -2447,7 +2454,7 @@ time. The record never holds the words themselves.
 | A file you share: a [collection](collections.md) or a list of [shared words](shared-words.md) | You made or refreshed the page, or a word on the list changed. Talkies writes the file in your folder; whatever syncs that folder carries it off |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
 | Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
-| Downloads and links, under their own heading | Models from Hugging Face, a model Ollama fetches for your notes, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
+| Downloads and links, under their own heading | Models from Hugging Face, a model Ollama fetches for your notes, what Qwen3-ASR or the Cohere models need from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
 downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude

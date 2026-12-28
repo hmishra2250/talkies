@@ -65,14 +65,20 @@ def test_variant_download_uses_its_pin_and_ignores_legacy_override(tmp_path, mon
     assert calls == [
         (
             nano.repo(model),
-            {"revision": nano.revision(model), "allow_patterns": nano.FILES,
-             "local_files_only": True},
+            {
+                "revision": nano.revision(model),
+                "allow_patterns": nano.FILES,
+                "local_files_only": True,
+            },
         ),
         (
             nano.repo(model),
-            {"revision": nano.revision(model), "allow_patterns": nano.FILES,
-             "local_files_only": False},
-        )
+            {
+                "revision": nano.revision(model),
+                "allow_patterns": nano.FILES,
+                "local_files_only": False,
+            },
+        ),
     ]
     assert nano.model_path() == tmp_path / "legacy"
     (folder / "model.safetensors").write_bytes(b"corrupt")
