@@ -185,3 +185,22 @@ return [homeSaid(),homePins()];
 """,
     )
     assert result == [[], ""]
+
+
+def test_recovered_prefix_is_labelled_in_history_and_on_the_meeting(tmp_path: Path) -> None:
+    from test_web_app import MEETING
+    from test_web_meeting import TALK
+
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = talk({private:true,history_partial:true});
+await open(item);
+return {history:detailCard(item),meeting:html("mt-facts"),button:pinButton(item)};
+""",
+    )
+    assert result["button"] == ""
+    for where in ("history", "meeting"):
+        assert "Only part of this transcript" in result[where]

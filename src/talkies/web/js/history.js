@@ -569,6 +569,10 @@ function recoveryDetails(item) {
   return rows.length ? `<details class="why"><summary>${item.metadata?.error ? "Error details" : "Recording details"}</summary>${rows.join("")}</details>` : "";
 }
 
+function partialHistoryNote(item) {
+  return item.metadata?.history_partial ? '<p class="why">Only part of this transcript could be recovered from damaged History. Check it before using it.</p>' : "";
+}
+
 function detailCard(item) {
   const failed = item.status === "failed";
   const titled = item.mode === "meeting" || item.mode === "note";
@@ -576,7 +580,7 @@ function detailCard(item) {
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
     : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span>${pinButton(item)}</div>`;
-  const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${html}</div>${itemBar(item)}</div>`;
+  const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${partialHistoryNote(item)}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `${S.hist.filter === DISCARDED ? "" : '<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>'}${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {

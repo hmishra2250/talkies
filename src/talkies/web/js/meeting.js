@@ -152,7 +152,7 @@ function updateMeeting() {
   paint("mt-tabs", failed || S.editing ? "" : tabsHtml(item, tab, wide));
   paint("mt-acts", failed ? moreMenu(item) : S.editing ? "" : actsHtml(item, tab, wide));
   paint("mt-title", meetingHead(item));
-  paint("mt-facts", meetingFacts(item));
+  paint("mt-facts", meetingFacts(item) + partialHistoryNote(item));
   paint("mt-said", failed ? "" : meetingSaid(item));
   const left = wide && tab === "words" ? "notes" : tab;
   const chatting = chatFocus();
