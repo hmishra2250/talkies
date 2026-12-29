@@ -689,16 +689,16 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             "document.documentElement.toggleAttribute('data-folded', \(folded))")
     }
 
-    // The visible WebView is only the detail pane. Pass the real window's leading and top
-    // extents in CSS pixels so a checklist can align with the whole window where it fits.
-    static func accessInsets(window: NSRect, visibleWeb: NSRect, zoom: CGFloat) -> (CGFloat, CGFloat) {
-        (max(0, visibleWeb.minX) / zoom, max(0, window.height - visibleWeb.maxY) / zoom)
+    // A SwiftUI split view can expose the entire unclipped window as visibleRect, including
+    // the sidebar and toolbar. Only the WebView's bounds correspond to the page viewport.
+    static func accessInsets(window: NSRect, web: NSView, zoom: CGFloat) -> (CGFloat, CGFloat) {
+        let pane = web.convert(web.bounds, to: nil)
+        return (max(0, pane.minX) / zoom, max(0, window.height - pane.maxY) / zoom)
     }
 
     private func tellAccessInsets() {
         guard let window = web.window else { return }
-        let visible = web.convert(web.visibleRect, to: nil)
-        let (left, top) = Self.accessInsets(window: window.frame, visibleWeb: visible, zoom: web.pageZoom)
+        let (left, top) = Self.accessInsets(window: window.frame, web: web, zoom: web.pageZoom)
         web.evaluateJavaScript(
             "typeof accessInsets === 'function' && accessInsets(\(left), \(top))")
     }

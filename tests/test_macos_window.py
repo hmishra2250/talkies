@@ -353,7 +353,7 @@ def test_access_sheet_blocks_native_navigation_and_resets_for_a_new_page() -> No
     assert "        aside = false\n        accessSheet = false" in source
 
 
-def test_access_sheet_insets_follow_the_visible_webview_and_page_zoom(tmp_path) -> None:
+def test_access_sheet_insets_follow_webview_bounds_and_page_zoom(tmp_path) -> None:
     import shutil
     import subprocess
     import sys
@@ -374,6 +374,13 @@ def test_access_sheet_insets_follow_the_visible_webview_and_page_zoom(tmp_path) 
         + function
         + "}\n"
         + """
+// SwiftUI may expose the entire unclipped window as the view's visibleRect.
+final class DetailPane: NSView {
+    override var visibleRect: NSRect {
+        guard let root = superview else { return bounds }
+        return convert(root.bounds, from: root)
+    }
+}
 let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
     // Window width/height, leading chrome, top chrome, zoom, expected left/top in CSS.
     (1470, 923, 222, 52, 1, 222, 52),
@@ -385,8 +392,11 @@ let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
 ]
 for (width, height, leading, top, zoom, expectedLeft, expectedTop) in cases {
     let window = NSRect(x: 91, y: 307, width: width, height: height)
-    let visible = NSRect(x: leading, y: 0, width: width - leading, height: height - top)
-    let (left, insetTop) = Layout.accessInsets(window: window, visibleWeb: visible, zoom: zoom)
+    let root = NSView(frame: NSRect(origin: .zero, size: window.size))
+    let pane = DetailPane(frame: NSRect(x: leading, y: 0, width: width - leading,
+                                         height: height - top))
+    root.addSubview(pane)
+    let (left, insetTop) = Layout.accessInsets(window: window, web: pane, zoom: zoom)
     precondition(abs(left - expectedLeft) < 0.01)
     precondition(abs(insetTop - expectedTop) < 0.01)
 }
@@ -396,5 +406,4 @@ print("6 native window and zoom geometries passed")
     result = subprocess.run([compiler, str(script)], capture_output=True, text=True, timeout=45)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "6 native window and zoom geometries passed"
-    assert "web.convert(web.visibleRect, to: nil)" in source
-    assert "visibleWeb: visible, zoom: web.pageZoom" in source
+    assert "web: web, zoom: web.pageZoom" in source
