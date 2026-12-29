@@ -152,15 +152,58 @@ async function loadInsights(days) {
   const typing = S.settings?.options?.typing_wpm;
   // Kept unless counted at another typing speed than the one set now.
   if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
+  if (kept) S.insights.delete(days);
+  const pending = S.insights.pending;
+  const waiting = pending.get(days);
+  if (waiting && (waiting.typing === undefined || waiting.typing === typing)) return waiting.promise;
+  const request = { typing, promise: null };
+  const current = () => pending.get(days) === request &&
+    (request.typing === undefined || S.settings?.options?.typing_wpm === request.typing);
   S.insightErrors.delete(days);
-  try {
-    const response = await getJson(`/api/insights?days=${days}`);
-    S.insights.set(days, response.insights);
-    return response.insights;
-  } catch (error) {
-    S.insightErrors.set(days, error.message);
-    throw error;
-  }
+  request.promise = (async () => {
+    try {
+      const url = `/api/insights?days=${days}`;
+      let { insights } = await getJson(url);
+      if (!current()) return;
+      const matches = () => insights?.typing_wpm === undefined || S.settings?.options?.typing_wpm === undefined ||
+        insights.typing_wpm === S.settings.options.typing_wpm;
+      if (!matches() && request.typing !== undefined) {
+        // A different window may have changed the speed. Confirm just that setting.
+        const previous = request.typing;
+        const { settings } = await getJson("/api/settings");
+        if (!current()) return;
+        const speed = settings?.options?.typing_wpm;
+        // Another range may already have confirmed a new speed during this check.
+        if (request.typing === previous && speed !== undefined && speed !== previous) {
+          S.settings.options.typing_wpm = speed;
+          S.insights.changeSpeed(speed);
+        }
+      }
+      if (!matches()) {
+        // Settings may have arrived during the first read. Recount at most once.
+        request.typing = S.settings.options.typing_wpm;
+        ({ insights } = await getJson(url));
+        if (!current()) return;
+        if (!matches()) throw new Error("The figures don’t match your current typing speed.");
+      }
+      // A partial response should offer a retry in Insights without interrupting Home.
+      if (!insights) {
+        S.insightErrors.set(days, "No figures were returned.");
+        return;
+      }
+      S.insights.set(days, insights);
+      return insights;
+    } catch (error) {
+      if (!current()) return;
+      S.insightErrors.set(days, error.message);
+      throw error;
+    } finally {
+      // An obsolete completion must leave a newer request for this range alone.
+      if (pending.get(days) === request) pending.delete(days);
+    }
+  })();
+  pending.set(days, request);
+  return request.promise;
 }
 
 let recentAsked = 0;

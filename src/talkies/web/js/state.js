@@ -6,6 +6,20 @@
 // while the other list is open.
 const newList = (filter) => ({ items: [], filter, query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "", sel: null });
 
+// Existing cache invalidations also retire reads begun before the change.
+class InsightsCache extends Map {
+  pending = new Map();
+  // Already requested ranges must still finish, each checked against the confirmed speed.
+  changeSpeed(speed) {
+    super.clear();
+    for (const request of this.pending.values()) request.typing = speed;
+  }
+  clear() {
+    super.clear();
+    this.pending.clear();
+  }
+}
+
 const S = {
   page: "home",
   service: null,
@@ -20,7 +34,7 @@ const S = {
   forgettingOwn: false,
   build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
-  insights: new Map(),
+  insights: new InsightsCache(),
   insightErrors: new Map(), // one range can fail while the others remain available
   insightDays: 30,
   recent: null, // Home's last dictations
