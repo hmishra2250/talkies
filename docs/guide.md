@@ -2638,16 +2638,18 @@ The permissions macOS asks for depend on the features you use.
 Open **Talkies** from Applications or Spotlight to see the window. Closing the window
 leaves Talkies in the menu bar. Command+Q quits the app. If Spotlight cannot find a
 replacement, open the installed copy from Applications once. Talkies checks its search
-registration there. Spotlight may take time to index it.
+registration there. Spotlight may take time to index it. If search still misses it,
+try `open -a Talkies` in Terminal. If `mdutil -s /System/Volumes/Data` says the index is
+read-only, check available disk space. Talkies cannot make the system index writable.
 
 If an update or reinstall interrupts dictation, choose **Fix access** at the top of the
-window. Your settings, models and History stay in place.
+window. The checklist opens over your current page. Your settings, models and History stay in place.
 
 1. Choose **Request access** beside the missing permission. Follow the macOS prompt or
-   select **Open Settings**. Choose **Test it** for a microphone you have never used.
-2. If a keyboard permission is missing from the list, choose **Request again**. Where
-   System Settings offers **+**, choose **Show in Finder** in Talkies to locate the running
-   copy, then add that app. See [Apple’s Accessibility instructions](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
+   select **Open Settings**. Choose **Test mic** for a microphone you have never used.
+2. If a keyboard permission is missing from the list, choose **Request again**. Open
+   **Can’t find Talkies?** then **Show in Finder**. If System Settings offers **+**, select the running
+   copy and add it. See [Apple’s Accessibility instructions](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
 3. If an old switch is still on, turn it off and on again. Return to Talkies or choose
    **Check again**. Talkies waits for active work to finish before restarting to pick up
    a new grant. If the talk key still fails, choose **Restart Talkies** and test the key.

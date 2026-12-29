@@ -181,21 +181,23 @@ service = { ...service, permissions: { input_monitoring: true, accessibility: tr
 setup.access = [{ key: "input_monitoring", state: "allowed" },
   { key: "accessibility", state: "allowed" }, { key: "microphone", state: "needed" }];
 await open();
-const refused = nodes.banner.innerHTML;
+await click({action:"access-review"});
+const refused = accessSheet.innerHTML;
+await click({action:"access-close"});
 setup.access[2].state = "unasked";
 await open();
-return { refused, unasked: nodes.banner.innerHTML, extra: part("home-fix") };
+await click({action:"access-review"});
+return { refused, unasked: accessSheet.innerHTML, banner: nodes.banner.innerHTML,
+  extra: part("home-fix") };
 """,
     )
     assert (
-        "Dictation needs access" in result["refused"] and "Privacy_Microphone" in result["refused"]
+        "Privacy_Microphone" in result["refused"] and "access-microphone" not in result["refused"]
     )
-    assert "Microphone" in result["refused"]
-    assert 'data-action="setup-repair"' in result["refused"]
-    assert "paste" not in result["refused"] and "talk key" not in result["refused"]
-    assert "Set up your microphone" in result["unasked"]
-    assert "Privacy_Microphone" not in result["unasked"] and "setup-repair" not in result["extra"]
-    assert 'data-action="setup-repair"' in result["unasked"]
+    assert "Test mic" in result["unasked"] and "access-microphone" in result["unasked"]
+    assert "Privacy_Microphone" not in result["unasked"]
+    assert "Microphone" in result["banner"] and "access-review" in result["banner"]
+    assert "access-review" not in result["extra"] and "Privacy_" not in result["banner"]
 
 
 def test_the_last_dictations_are_copied_by_button_and_by_number(tmp_path: Path) -> None:

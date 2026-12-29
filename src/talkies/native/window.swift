@@ -436,6 +436,12 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             resizeText(by: step)
             return
         }
+        if body["connectionRestored"] as? Bool == true {
+            if toast?.error == true && toast?.text == "Talkies isn’t answering" {
+                dismissToast()
+            }
+            return
+        }
         // A toast arrives on its own: the page leaves the drawing to the window.
         if let toast = body["toast"] {
             let text = (toast as? [String: Any])?["text"] as? String ?? toast as? String ?? ""

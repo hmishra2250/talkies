@@ -37,17 +37,20 @@ await loadSetup();
 renderBanner();
 const first = nodes.banner.innerHTML;
 renderBanner();
-return { first, same: first === nodes.banner.innerHTML, visible: !nodes.banner.hidden,
-  setup: Boolean(region("setup")), changed: H.sent("/api/setup").length,
+await click({action:"access-review"});
+return { first, sheet:accessSheet.innerHTML, same: first === nodes.banner.innerHTML,
+  visible: !nodes.banner.hidden,
+  setup: Boolean(region("setup")),
+  changed: H.sent("/api/setup").filter(r=>r.method==="POST").length,
   requested: H.sent("/api/setup/access").length, tone: nodes.banner.dataset.tone };
 """,
     )
     assert result["visible"] and result["same"] and not result["setup"]
-    assert "Microphone" in result["first"] and "hear your voice" in result["first"]
-    assert 'data-action="setup-repair"' in result["first"]
-    assert 'data-action="access-recheck"' in result["first"]
-    assert "Privacy_Microphone" in result["first"]
-    assert result["tone"] == "error"
+    assert "Microphone" in result["first"] and "Hear your voice" in result["sheet"]
+    assert 'data-action="access-review"' in result["first"]
+    assert 'data-action="access-recheck"' in result["sheet"]
+    assert "Privacy_Microphone" in result["sheet"] and "Privacy_" not in result["first"]
+    assert result["tone"] == "access"
     assert result["changed"] == result["requested"] == 0
 
 
@@ -62,8 +65,8 @@ return { html: nodes.banner.innerHTML, visible: !nodes.banner.hidden, fixes: hom
 """,
     )
     assert result["visible"]
-    assert "Accessibility" in result["html"] and "paste at your cursor" in result["html"]
-    assert "Privacy_Accessibility" in result["html"]
+    assert "Accessibility" in result["html"] and "to paste" in result["html"]
+    assert "access-review" in result["html"] and "Privacy_" not in result["html"]
     assert "Dictation needs permission" not in result["fixes"]
 
 
@@ -125,12 +128,13 @@ service.permissions = undefined;
 setup.access = [{ key: "keyboards", state: "needed", log_in_again: true },
  { key: "paste", state: "limited", detail: "The keyboard is shared, but the clipboard is not." }];
 await loadSetup();
-return { html: nodes.banner.innerHTML, visible: !nodes.banner.hidden };
+await click({action:"access-review"});
+return { html: accessSheet.innerHTML, visible: !nodes.banner.hidden };
 """,
     )
     assert result["visible"]
-    assert "Keyboard" in result["html"] and "Pasting" in result["html"]
-    assert "log in again" in result["html"]
+    assert "Hearing the talk key" in result["html"] and "Pasting" in result["html"]
+    assert "Log out and back in" in result["html"]
     assert "Ctrl+Super+Space" in result["html"]
     assert "clipboard is not" in result["html"]
     assert "x-apple" not in result["html"]
@@ -247,3 +251,33 @@ return {clear,html:nodes.banner.innerHTML};
     )
     assert result["clear"] and "Microphone" in result["html"]
     assert "Accessibility" not in result["html"] and "Input Monitoring" not in result["html"]
+
+
+def test_one_action_opens_permission_details_in_place_and_close_restores_history(tmp_path):
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+go("history");await H.advance(0);
+setup.access.forEach(item=>item.state='needed');
+await loadSetup();
+const strip=nodes.banner.innerHTML;
+await click({action:"access-review"});
+const sheet={visible:accessSheet.open,html:accessSheet.innerHTML,page:S.page};
+setup.access.forEach(item=>item.state='allowed');
+await loadSetup();
+const recovered=accessSheet.innerHTML;
+await click({action:"access-close"});
+return {strip,open:sheet,recovered,closed:!accessSheet.open,page:S.page,state:S.setup.state,
+  asked:H.sent('/api/setup/access').length,live:H.sent('/api/setup/live').length};
+""",
+    )
+    assert result["strip"].count("<button") == 1
+    assert "3 permissions" in result["strip"] and "x-apple" not in result["strip"]
+    assert result["open"]["visible"] and result["page"] == result["open"]["page"] == "history"
+    assert all(
+        name in result["open"]["html"]
+        for name in ("Accessibility", "Microphone", "Input Monitoring")
+    )
+    assert "Access is ready" in result["recovered"] and result["closed"]
+    assert result["state"] == "done" and result["asked"] == result["live"] == 0

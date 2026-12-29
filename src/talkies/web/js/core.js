@@ -33,6 +33,9 @@ const nodes = {
 /* ---------- icons: line icons on a 24 grid, as the design system draws them ---------- */
 
 const IC = {
+  access: '<rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14v3"/>',
+  cursor: '<path d="M4 3.5 20.5 11l-7 2.5L11 20.5Z"/>',
+  forward: '<path d="m10 6 6 6-6 6"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8V6.5M16 2.8V6.5"/>',

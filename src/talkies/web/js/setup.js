@@ -460,57 +460,87 @@ function viewModel() {
 /* ---------- permissions ---------- */
 
 const ACCESS = {
-  input_monitoring: ["Input Monitoring", "Detect your talk key while you work in other apps", "Privacy_ListenEvent"],
-  accessibility: ["Accessibility", "Paste your words at the cursor and handle the talk key", "Privacy_Accessibility"],
-  microphone: ["Microphone", "Hear your voice while you dictate", "Privacy_Microphone"],
+  input_monitoring: ["Input Monitoring", "Detect your talk key in other apps.", "Privacy_ListenEvent"],
+  accessibility: ["Accessibility", "Handle the talk key and paste text.", "Privacy_Accessibility"],
+  microphone: ["Microphone", "Hear your voice while you dictate.", "Privacy_Microphone"],
 };
 const PRIVACY = "x-apple.systempreferences:com.apple.preference.security?";
 
+// Reuse the same permission rows during first run and on top of any working page.
+// A status update never starts setup, opens a device or takes the user out of a draft.
+const accessSheet = document.querySelector("#access-sheet");
+let accessBefore = null;
+
+function drawAccessSheet() {
+  const missing = dictationAccess();
+  const restart = S.setup?.talk_key?.needs_restart || S.service?.needs_restart;
+  const ready = !missing.length && !restart && !S.offline && !S.setup?.starting_again;
+  const access = new Map((S.setup?.access || []).map(row => [row.key, row]));
+  for (const item of missing) access.set(item.key, item);
+  const status = startingAgain()?.line || (S.offline ? "Reconnect to Talkies to check access." : "");
+  const title = status ? "Checking access" : ready ? "Access is ready" : "Dictation access";
+  const body = status ? `<p class="lead">${esc(status)}</p>` : accessMarkup([...access.values()], true);
+  draw(accessSheet, `<div class="access-top"><h2 id="access-title" data-focus="access-title" tabindex="-1" autofocus>${title}</h2>
+    <button type="button" class="access-close" aria-label="Close" data-action="access-close">${svg("x")}</button></div>
+    ${body}${ready ? '<div class="acts sheet-end"><button type="button" class="btn pri" data-action="access-close">Done</button></div>' : ""}`, { now: true });
+}
+
+accessSheet.addEventListener("click", event => {
+  if (event.target.closest("[data-action]")) onClick(event);
+});
+accessSheet.addEventListener("keydown", event => event.stopPropagation());
+accessSheet.addEventListener("close", () => {
+  if (accessBefore) giveBack(accessBefore);
+  accessBefore = null;
+});
+
 function viewAccess() {
-  const access = S.setup?.access || [];
-  // long: too much said to stand beside its button in a narrow window.
+  paint("step-main", accessMarkup(S.setup?.access || [], false));
+  say(stepDone("access") ? "Everything Talkies needs is allowed" : stepStatus("access")[0]);
+}
+
+function accessMarkup(access, sheet) {
   const row = (label, detail, control, long = false) => `<div class="fr${long ? " wraps" : ""}"><span><b>${esc(label)}</b><span class="s">${detail}</span></span>${control}</div>`;
   const allowed = `<span class="v ok">${svg("check")}Allowed</span>`;
-  const check = '<button type="button" class="btn" data-action="setup-check-access" data-focus="check-access">Check again</button>';
+  const check = `<button type="button" class="link" data-action="${sheet ? "access-recheck" : "setup-check-access"}" data-focus="check-access"${accessChecking ? " disabled" : ""}>${accessChecking ? "Checking…" : "Check again"}</button>`;
   if (mac()) {
-    // Accessibility may also unlock the talk key. Offer it before a second request.
     const order = ["accessibility", "input_monitoring", "microphone"];
-    const next = order.find(key => access.some(item => item.key === key && item.state === "needed"));
-    const keyClass = item => item.key === next ? "btn pri" : "btn";
-    const rows = [...access].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).map((item) => {
+    const icons = { accessibility: "cursor", input_monitoring: "kbd", microphone: "mic" };
+    const rows = [...access].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    const first = rows.find(lacking);
+    const list = rows.map(item => {
       const [label, detail, pane] = ACCESS[item.key] || [item.key, "", ""];
-      if (item.state === "allowed") return row(label, esc(detail), allowed);
-      const settings = `<a class="btn" href="${PRIVACY}${pane}" data-focus="settings-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`;
-      if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, settings, true);
-      if (item.state === "unasked") return row(label, esc(detail), '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
-      if (["input_monitoring", "accessibility"].includes(item.key)) {
-        const asked = S.requestedAccess?.has(item.key);
-        const pending = S.accessPending === item.key;
-        const request = `<button type="button" class="${asked ? "link" : keyClass(item)}" data-action="setup-access${asked ? "-again" : ""}" data-key="${item.key}" data-focus="access-${item.key}" aria-label="${asked ? "Request again for" : "Request access for"} ${esc(label)}"${S.accessPending ? " disabled" : ""}>${pending ? "Requesting…" : asked ? "Request again" : "Request access"}</button>`;
-        return row(label, esc(detail), asked ? `<span class="acts">${request}${settings}</span>` : request, true);
+      const key = esc(item.key);
+      const cls = item === first ? "btn pri" : "btn";
+      const asked = S.requestedAccess?.has(item.key);
+      let action = allowed;
+      if (item.state === "unasked") {
+        action = `<button type="button" class="${cls}" data-action="${sheet ? "access-microphone" : "setup-step"}" data-step="microphone" data-focus="mic-test">Test mic</button>`;
+      } else if (lacking(item)) {
+        action = `<a class="${cls}" href="${PRIVACY}${pane}" data-focus="settings-${key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`;
+        if (item.state === "needed" && item.key !== "microphone") {
+          const pending = S.accessPending === item.key;
+          const request = `<button type="button" class="${asked ? "link" : cls}" data-action="setup-access${asked ? "-again" : ""}" data-key="${key}" data-focus="access-${key}" aria-label="${asked ? "Request again for" : "Request access for"} ${esc(label)}"${S.accessPending ? " disabled" : ""}>${pending ? "Requesting…" : asked ? "Request again" : "Request access"}</button>`;
+          action = asked ? `${action}${request}` : request;
+        }
       }
-      return row(label, esc(detail), settings);
-    });
-    let restart = "";
-    if (S.setup?.starting_again) {
-      restart = ""; // by itself, as the line above the page says
-    } else if (S.setup?.talk_key?.needs_restart) {
-      restart = `<div class="aside-row"><p>Keyboard access is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
-    } else if (access.some((item) => item.state === "needed" && item.key !== "microphone")) {
-      const reveal = S.setup.can_reveal_app ? '<button type="button" class="link" data-action="setup-reveal-app" data-focus="reveal-app">Show in Finder</button>' : "";
-      const requested = access.some((item) => lacking(item) && S.requestedAccess?.has(item.key));
-      const missing = requested || S.repair || S.recheck
-        ? `<p class="p">Talkies missing from the list? Choose ${requested ? "Request again" : "Request access"}. If you see a + in System Settings, use it to add this copy of Talkies.</p>` : "";
-      restart = `<div class="access-help">${missing}<p class="p">Already on after an update? Turn its switch off and on again, then check again.</p><div class="acts">${check}${restartButton(false)}${reveal}</div></div>`;
+      return `<div class="permit"><span class="permit-icon">${svg(icons[item.key])}</span><span class="permit-text"><b>${esc(label)}</b><span>${esc(item.detail || detail)}</span></span><div class="permit-action">${action}</div></div>`;
+    }).join("");
+    const restart = S.setup?.talk_key?.needs_restart || S.service?.needs_restart;
+    const lead = S.setup?.starting_again ? "Talkies is applying your new permissions."
+      : restart ? "Restart Talkies to use the new permissions." : !first ? "Talkies has the permissions it needs."
+      : onlyMicLeft(access) ? "Test your microphone when you’re ready. No audio is saved."
+      : "Approve each request in macOS. This list updates when you return.";
+    let foot = "";
+    if (restart && !S.setup?.starting_again) foot = `<div class="acts">${restartButton(true)}</div>`;
+    else if (!S.setup?.starting_again && first && !onlyMicLeft(access)) {
+      const keyboard = access.some(item => item.key !== "microphone" && lacking(item));
+      const reveal = S.setup?.can_reveal_app ? '<button type="button" class="link" data-action="setup-reveal-app" data-focus="reveal-app">Show in Finder</button>' : "";
+      const help = keyboard ? `<button type="button" class="link" data-focus="access-help" data-action="access-help" aria-expanded="${Boolean(S.accessHelp)}">Can’t find Talkies?</button>` : "";
+      const instructions = keyboard && S.accessHelp ? `<div class="access-help"><p>Request access again. If macOS shows a + button, use it to add this copy of Talkies.</p><p>Already listed? Turn its switch off and on again, then return here.</p><div class="acts">${reveal}${restartButton(false)}</div></div>` : "";
+      foot = `<div class="access-tools">${help}${check}</div>${instructions}`;
     }
-    const all = access.length && access.every((item) => item.state === "allowed");
-    const lead = all
-      ? "These permissions are on. You can change them in System Settings at any time."
-      : onlyMicLeft(access)
-        ? "You can allow microphone access when you test it next."
-        : "Choose a permission here, then approve it in macOS. Talkies checks again when you return.";
-    if (!all && !restart && !onlyMicLeft(access) && !S.setup?.starting_again) restart = `<div class="acts">${check}</div>`;
-    paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
+    return `<p class="lead access-lead">${lead}</p><div class="permits">${list}</div>${foot}`;
   } else {
     const rows = access.map((item) => {
       if (item.key === "keyboards") {
@@ -523,10 +553,14 @@ function viewAccess() {
       const why = item.error ? `<span class="err">${esc(item.error)}</span>` : esc(item.detail || "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share");
       return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : `<button type="button" class="btn" data-action="setup-paste" data-focus="paste">${item.state === "limited" ? "Ask again" : "Ask now"}</button>`, true);
     });
-    paint("step-main", `<p class="p">Wayland manages keyboard and paste access separately. Check the features you use.</p><div class="plain">${rows.join("")}</div>
-      <p class="p dim">You can also use the toggle shortcut to start and stop, then paste with Ctrl + V.</p>${access.some(lacking) ? check : ""}`);
+    return `<p class="p">Wayland manages keyboard and paste access separately. Check the features you use.</p><div class="plain">${rows.join("")}</div>
+      <p class="p dim">You can also use Ctrl+Super+Space to start and stop, then paste with Ctrl + V.</p>${access.some(lacking) ? check : ""}`;
   }
-  say(stepDone("access") ? "Everything Talkies needs is allowed" : stepStatus("access")[0]);
+}
+
+function redrawAccess() {
+  if (accessSheet.open) drawAccessSheet();
+  else if (region("setup")) updateSetup();
 }
 
 function restartButton(primary) {
@@ -1160,13 +1194,36 @@ async function endSetup() {
 
 async function setupAction(action, target) {
   switch (action) {
+    case "access-review":
+      if (!accessSheet.open && dictationAccess().length) {
+        S.accessHelp = false;
+        accessBefore = document.activeElement;
+        drawAccessSheet();
+        accessSheet.showModal();
+        await refreshAccess();
+      }
+      break;
+    case "access-close":
+      accessSheet.close();
+      break;
+    case "access-help":
+      S.accessHelp = !S.accessHelp;
+      redrawAccess();
+      break;
+    case "access-microphone":
+      if (!accessSheet.open || !S.setup?.access?.some(item => item.key === "microphone" && item.state === "unasked")) break;
+      accessBefore = null;
+      accessSheet.close();
+      await setupAction("setup-repair", target);
+      openStep("microphone");
+      break;
     case "setup-check-access":
       if (S.step !== "access") break;
       if (await loadSetup() === false) showToast("Couldn’t check access. Try again in a moment.", "error");
       if (region("setup")) updateSetup();
       break;
     case "setup-reveal-app":
-      if (mac() && S.step === "access" && S.setup?.can_reveal_app) {
+      if (mac() && (accessSheet.open || S.step === "access") && S.setup?.can_reveal_app) {
         try {
           await sendJson("/api/setup/reveal-app", "POST", {});
         } catch (error) {
@@ -1177,13 +1234,13 @@ async function setupAction(action, target) {
     case "setup-access-again":
     case "setup-access": {
       const key = target.dataset.key;
-      if (S.accessPending || !mac() || !["accessibility", "input_monitoring"].includes(key) || S.step !== "access"
-          || !S.setup?.access?.some((item) => item.key === key && item.state === "needed")) break;
+      if (S.accessPending || !mac() || !["accessibility", "input_monitoring"].includes(key) || (!accessSheet.open && S.step !== "access")
+          || !(accessSheet.open ? dictationAccess() : S.setup?.access)?.some(item => item.key === key && item.state === "needed")) break;
       S.requestedAccess ||= new Set();
       // A stale double click is not a request to repeat a system prompt.
       if (S.requestedAccess.has(key) !== (action === "setup-access-again")) break;
       S.accessPending = key;
-      updateSetup();
+      redrawAccess();
       try {
         await sendJson("/api/setup/access", "POST", { key });
         await loadSetup();
@@ -1192,7 +1249,7 @@ async function setupAction(action, target) {
       } finally {
         S.requestedAccess.add(key);
         S.accessPending = null;
-        if (region("setup")) updateSetup();
+        redrawAccess();
       }
       break;
     }
@@ -1281,7 +1338,7 @@ async function setupAction(action, target) {
       } catch (error) {
         showToast(error.message, "error");
       }
-      updateSetup();
+      redrawAccess();
       break;
     case "setup-copy":
       try {

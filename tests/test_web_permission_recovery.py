@@ -22,19 +22,25 @@ const key='accessibility';
 await click({action:'setup-access-again',key});
 const initial=H.sent("/api/setup/access").length;
 await click({action:'setup-access',key});
+const beforeHelp=part("step-main");
+await click({action:"access-help"});
 const responseRow=part("step-main");
 await click({action:'setup-reveal-app'});
 await click({action:'setup-access-again',key});
 setup.access[1].state='allowed';
 await loadSetup();updateSetup();
 await click({action:'setup-access-again',key});
-return {initial,asked:responseRow,after:part("step-main"),
+return {initial,beforeHelp,asked:responseRow,after:part("step-main"),
   requests:H.sent("/api/setup/access").map(r=>r.body),
   reveals:H.sent("/api/setup/reveal-app").map(r=>r.body)};
 """,
     )
     assert result["initial"] == 0
     assert "Privacy_Accessibility" in result["asked"] and "Request again" in result["asked"]
+    assert (
+        "Show in Finder" not in result["beforeHelp"]
+        and "Can’t find Talkies" in result["beforeHelp"]
+    )
     assert "Show in Finder" in result["asked"] and result["reveals"] == [{}]
     assert result["requests"] == [{"key": "accessibility"}] * 2
     assert "Request again" not in result["after"]

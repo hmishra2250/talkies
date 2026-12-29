@@ -688,6 +688,7 @@ def test_a_permission_ticks_itself_and_a_restart_is_asked_for_only_when_needed(
         + """
 const look = async () => { S.setupAt = 0; await H.advance(600); };
 await open();
+await click({action:"access-help"});
 const first = { status: part("status-access"), main: part("step-main") };
 setup.access[0].state = setup.access[1].state = "allowed";
 setup.talk_key.needs_restart = true;
@@ -702,7 +703,7 @@ return { first, stuck, fine: { main: part("step-main"), done: done() } };
     assert 'data-action="setup-access" data-key="input_monitoring"' in result["first"]["main"]
     # An update can leave a switch on that no longer counts, and nothing in macOS says so.
     assert "Turn its switch off and on again" in result["first"]["main"]
-    assert "won’t let Talkies hear keys until it starts again" in result["stuck"]["main"]
+    assert "Restart Talkies to use the new permissions" in result["stuck"]["main"]
     assert "needs a restart" in result["stuck"]["status"]
     assert "access" not in result["stuck"]["done"]
     assert "Restart" not in result["fine"]["main"] and "access" in result["fine"]["done"]

@@ -222,7 +222,7 @@ Cursor on your Mac, whether to connect it to Talkies.
 Talkies walks you through **Accessibility** for pasting and handling the talk key,
 **Input Monitoring** if needed, and **Microphone** when you test it or record.
 You approve access in macOS. If a permission stops working after an update, choose
-**Fix access** in the Talkies window. You can request it again or find the exact
+**Fix access** in the Talkies window. The checklist lets you request it again or find the exact
 copy of Talkies to add in System Settings. See the [macOS guide](docs/guide.md#macos).
 
 ### Linux (Ubuntu 24.04 or Debian 13 and newer, GNOME)

@@ -99,6 +99,12 @@ a stable input region during polling. An async response belongs to the exact ite
 and draft that requested it. The clipboard action should say what will be copied. Pasting,
 sending and starting a recording each require their own deliberate action.
 
+A missing dictation permission gets one compact **Fix access** control near the page title.
+Keep the problem and action together. The checklist opens over the current page so closing
+it returns to the same work. Show each permission’s purpose and its current action together.
+Offer reinstall advice on demand. A passive check must never request permission or open the
+microphone. The operating system handles consent.
+
 ## Accessibility
 
 Give fields and icon actions accessible names. Preserve visible focus through search, dialogs,

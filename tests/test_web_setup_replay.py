@@ -57,6 +57,9 @@ await open();
 await loadHealth();
 const before = { title: S.status.title, banner: nodes.banner.innerHTML,
   hidden: nodes.banner.hidden, opened: Boolean(region("setup")) };
+await click({ action: "access-review" });
+before.sheet = accessSheet.innerHTML;
+await click({ action: "access-close" });
 await click({ action: "setup-repair" });
 await H.advance(1000);
 const repair = { steps: setupSteps().map(([key]) => key), step: S.step,
@@ -73,10 +76,10 @@ return { before, repair, closed, after: nodes.banner.hidden,
     )
     assert result["before"]["title"] != "Ready" and not result["before"]["opened"]
     assert not result["before"]["hidden"]
-    assert "setup-repair" in result["before"]["banner"]
+    assert "access-review" in result["before"]["banner"]
     assert "Microphone" in result["before"]["banner"]
-    assert "access-recheck" in result["before"]["banner"]
-    assert ("Privacy_Microphone" in result["before"]["banner"]) is (state != "unasked")
+    assert "Privacy_" not in result["before"]["banner"]
+    assert ("Privacy_Microphone" in result["before"]["sheet"]) is (state != "unasked")
     assert result["repair"] == {
         "steps": ["model", "access", "microphone", "key", "try"],
         "step": "access",

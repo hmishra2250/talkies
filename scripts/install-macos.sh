@@ -45,7 +45,8 @@ Talkies is in your menu bar and opens when you log in.
 Open Talkies to check Accessibility for pasting, Input Monitoring if needed, and
 Microphone when you test it or record. Approve each request in macOS.
 After reinstalling, choose Fix access in the Talkies window. If Talkies is missing
-from a keyboard permission list, choose Request again. Show in Finder locates this copy.
+from a keyboard permission list, choose Request again. Under “Can’t find Talkies?”
+choose Show in Finder to locate this copy.
 If the switch is already on, turn it off and on again, then choose Check again.
 
 Hold fn, speak, and let go to paste. Press fn+Space for hands-free and fn to finish; Esc cancels.

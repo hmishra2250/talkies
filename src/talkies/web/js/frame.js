@@ -385,22 +385,11 @@ function dictationAccess() {
 }
 
 function accessWarning(items) {
-  const rows = items.map((item) => {
-    const [label, reason, pane] = {
-      accessibility: ["Accessibility", "Talkies can’t paste at your cursor.", "Privacy_Accessibility"],
-      input_monitoring: ["Input Monitoring", "Talkies can’t hear the talk key.", "Privacy_ListenEvent"],
-      microphone: ["Microphone", "Talkies can’t hear your voice.", "Privacy_Microphone"],
-      keyboards: ["Keyboard", item.log_in_again ? "Log out and log in again to let Talkies hear the talk key. Ctrl+Super+Space still works." : "Allow keyboard access to use the talk key. Ctrl+Super+Space still works."],
-      paste: ["Pasting", "Talkies can save your words, but pasting needs access."],
-    }[item.key];
-    const detail = item.detail || reason;
-    const open = mac() && pane && !(item.key === "microphone" && item.state === "unasked") ? `<a class="link" href="${PRIVACY}${pane}" aria-label="Open ${label} settings">Open ${label}</a>` : "";
-    return `<li><b>${label}</b><span>${esc(detail)}${item.key === "keyboards" && item.detail && !item.detail.includes("Ctrl+Super+Space") ? ` ${esc(reason)}` : ""}</span>${open}</li>`;
-  }).join("");
-  const help = mac()
-    ? items.every(item => item.state === "unasked") ? "Set up your microphone before your first dictation." : "If a switch is already on after reinstalling, turn it off and on again."
-    : "The talk key and pasting use separate desktop access.";
-  return `<div class="access-blocker"><div class="access-heading"><strong>Dictation needs access</strong><p>${help}</p></div><ul>${rows}</ul><div class="access-actions"><button type="button" class="btn pri" data-action="setup-repair">Fix access</button><button type="button" class="btn" data-action="access-recheck"${accessChecking ? " disabled" : ""}>${accessChecking ? "Checking…" : "Check again"}</button></div></div>`;
+  const key = items[0].key;
+  const single = { accessibility: "Allow Accessibility to paste", input_monitoring: "Allow Input Monitoring for the talk key",
+    microphone: "Microphone access needed", keyboards: "Keyboard access needed", paste: "Paste access needed" };
+  const label = items.length === 1 ? single[key] : `Dictation needs ${items.length} permissions`;
+  return `<button type="button" class="access-blocker" data-action="access-review" aria-haspopup="dialog">${svg("access")}<span>${label}</span><b>Fix access${svg("forward")}</b></button>`;
 }
 
 let accessChecking = null;
@@ -434,7 +423,7 @@ function renderBanner() {
   } else if ((service.needs_restart || S.setup?.talk_key?.needs_restart) && !region("setup")) {
     html = `<span>Restart Talkies to use keyboard access.</span>${restartButton(true)}`;
   } else if (missing.length && !region("setup")) {
-    tone = "error";
+    tone = "access";
     html = accessWarning(missing);
   } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
     // The offer on the pill hides itself; here it stays for as long as the call does. Those two
@@ -452,6 +441,7 @@ function renderBanner() {
   } else if (service.update?.waiting) {
     html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }
+  if (accessSheet.open) drawAccessSheet();
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;
   if (html) draw(nodes.banner, html); // said again, and its button replaced, only when it changes

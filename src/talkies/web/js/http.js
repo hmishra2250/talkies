@@ -3,6 +3,8 @@
 /* ---------- toast and HTTP ---------- */
 
 let toastTimer = null;
+let connectionToastShown = false;
+const CONNECTION_ERROR = "Talkies isn’t answering";
 
 const TOAST_MS = 2400;
 const TOAST_BUTTON_MS = 6000; // long enough to read what happened and reach for the button
@@ -10,6 +12,7 @@ const TOAST_BUTTONS = { undo: "Undo", redo: "Redo" };
 
 // ``button``: "undo" or "redo", for what has just been done or taken back (undo.js).
 function showToast(text, tone = "ok", button = "") {
+  connectionToastShown = tone === "error" && text === CONNECTION_ERROR;
   const offer = button ? { button: TOAST_BUTTONS[button], command: button, keys: undoKeys(button) } : {};
   if (nativePost({ toast: { text, tone, ...offer, ...(button ? { above: footHeight() } : {}) } })) return; // the shell shows it
   window.clearTimeout(toastTimer);
@@ -26,6 +29,18 @@ function showToast(text, tone = "ok", button = "") {
   void nodes.toast.offsetWidth;
   nodes.toast.style.animation = "";
   if (!failed) toastTimer = window.setTimeout(endToast, button ? TOAST_BUTTON_MS : TOAST_MS);
+}
+
+// An unanswered request can recover while the native window remains open through a restart.
+// Only that connection message becomes obsolete. A failed edit still needs its own dismissal.
+function clearConnectionToast() {
+  if (!connectionToastShown) return;
+  connectionToastShown = false;
+  if (nativePost({ connectionRestored: true })) return;
+  if (nodes.toast.dataset.tone === "error" && nodes.toast.textContent === CONNECTION_ERROR) {
+    window.clearTimeout(toastTimer);
+    nodes.toast.hidden = true;
+  }
 }
 
 // For who listens to the page instead of seeing it change: a button that says "Copied" for a moment
@@ -57,7 +72,7 @@ async function reach(path, options, within = 0) {
   try {
     return await fetch(path, late ? { ...options, signal: late.signal } : options);
   } catch {
-    throw new Error("Talkies isn’t answering");
+    throw new Error(CONNECTION_ERROR);
   } finally {
     window.clearTimeout(timer);
   }
@@ -76,6 +91,7 @@ async function getJson(path, { within = 0 } = {}) {
 // A picture the service has, or null: an <img> can't send the page's key.
 async function getBlob(path) {
   const response = await reach(path, { headers: keyHeaders() });
+  if (response.ok) clearConnectionToast();
   return response.ok && response.status !== 204 ? response.blob() : null;
 }
 
@@ -113,6 +129,7 @@ async function readResponse(response) {
     error.body = payload; // what else the service said: which fields were wrong, say
     throw error;
   }
+  clearConnectionToast();
   return payload;
 }
 

@@ -320,3 +320,13 @@ def test_the_menus_ask_for_the_page_s_own_commands_on_the_keys_it_shows(tmp_path
         item = rf'bridge\.undo\(redo: {redo}\) \}}\s*\.keyboardShortcut\("{re.escape(key)}'
         assert re.search(item, source) and known[name] == [f"mod+{'shift+' * (name == 'redo')}z"]
     assert "undoFromMenu('\\(way)')" in source
+
+
+def test_connection_recovery_dismisses_only_the_connection_error() -> None:
+    source = macos_window._source().decode()
+    recovery = source.split('if body["connectionRestored"] as? Bool == true {', 1)[1].split(
+        "// A toast arrives", 1
+    )[0]
+    assert "toast?.error == true" in recovery
+    assert 'toast?.text == "Talkies isn’t answering"' in recovery
+    assert "dismissToast()" in recovery
