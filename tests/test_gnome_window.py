@@ -920,6 +920,62 @@ def test_the_window_steps_back_while_the_palette_is_open_and_keeps_its_sub_page(
     assert not bridge.aside
 
 
+def test_access_checklist_blocks_background_navigation_until_closed() -> None:
+    bridge, loads, scripts = make_bridge()
+    bridge.open(URL, "history")
+    bridge.receive({"page": "history", "title": "Slack", "back": True})
+    bridge.receive({"accessSheet": True})
+    for command in ("note", "file", "page settings", "back", "palette"):
+        bridge.command(command)
+    bridge.go("meetings")
+    bridge.open(None, "notes")
+    assert scripts == [] and len(loads) == 1
+    assert bridge.page == "history" and bridge.heading()[0] == "Slack" and bridge.back
+    bridge.receive({"accessSheet": False})
+    bridge.command("page settings")
+    assert 'talkiesCommand("page settings")' in scripts[-1]
+    bridge.go("notes")
+    assert bridge.page == "notes" and 'go("notes")' in scripts[-1]
+
+
+def test_access_checklist_remeasures_insets_after_resize_without_changing_page() -> None:
+    bridge, _, scripts = make_bridge()
+    bridge.receive({"page": "history", "title": "Slack", "back": True})
+    dimensions = iter(((250.0, 47.5), (0.0, 46.0), (-1.0, -1.0)))
+    bridge.access_insets = lambda: next(dimensions)
+    for _ in range(3):
+        bridge.receive({"accessSheet": True})
+    assert scripts == [
+        "typeof accessInsets === 'function' && accessInsets(250, 47.5)",
+        "typeof accessInsets === 'function' && accessInsets(0, 46)",
+        "typeof accessInsets === 'function' && accessInsets(0, 0)",
+    ]
+    assert bridge.page == "history" and bridge.heading()[0] == "Slack" and bridge.back
+    bridge.receive({"accessSheet": False})
+    assert len(scripts) == 3
+
+
+def test_reload_releases_the_access_checklist_before_loading_new_page() -> None:
+    bridge, loads, _ = make_bridge()
+    changed = []
+    bridge.changed = lambda: changed.append(bridge.access_sheet)
+    bridge.receive({"accessSheet": True})
+    assert not bridge.ready
+    bridge.receive({"reload": True})
+    assert not bridge.access_sheet and not bridge.aside
+    assert changed == [True, False] and len(loads) == 1
+
+
+def test_access_checklist_closing_keeps_the_existing_palette_state() -> None:
+    bridge, _, _ = make_bridge()
+    bridge.receive({"aside": True})
+    bridge.receive({"accessSheet": True})
+    bridge.receive({"accessSheet": False})
+    assert bridge.aside and not bridge.access_sheet
+    bridge.receive({"aside": False})
+    assert not bridge.aside
+
+
 def test_connection_recovery_removes_only_the_matching_queued_error() -> None:
     bridge, _, _ = make_bridge()
     bridge.receive({"toast": {"text": "Talkies isn’t answering", "tone": "error"}})

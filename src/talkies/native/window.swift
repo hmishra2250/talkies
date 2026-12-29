@@ -208,6 +208,8 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     @Published var back = false
     @Published var toast: Toast?
     @Published var aside = false  // the palette or the sheet of keys is over the page
+    @Published private(set) var accessSheet = false
+    var chromeAside: Bool { aside || accessSheet }
     @Published private(set) var textSize = TextSize.kept()
     let web: WKWebView
     var base = URL(string: "http://127.0.0.1:8765/")!
@@ -225,6 +227,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         config.userContentController.addUserScript(
             WKUserScript(
                 source: """
+                    window.webkit.messageHandlers.talkies.postMessage({ accessSheet: false });
                     window.addEventListener('error', (e) => window.webkit.messageHandlers.talkies
                       .postMessage({ log: `error: ${e.message} at ${e.filename}:${e.lineno}` }));
                     window.addEventListener('unhandledrejection', (e) => window.webkit.messageHandlers
@@ -243,6 +246,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // the port the daemon wrote for its owner alone (dashboardBase).
     // ``item``: a recording to open in History, by its number.
     func open(page newPage: String?, item: Int? = nil) {
+        guard !accessSheet else { return }
         if let item {
             if web.url != nil, ready, Self.dashboardBase() == base { openItem(item) } else { pendingItem = item }
         }
@@ -261,6 +265,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     private var pendingItem: Int?  // asked for before the page was there
 
     private func openItem(_ item: Int) {
+        guard !accessSheet else { return }
         web.evaluateJavaScript("typeof openItem === 'function' && void openItem(\(item))")
     }
     private var loads = 0
@@ -270,6 +275,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     func load() {
         ready = false
         aside = false
+        accessSheet = false
         pending = nil  // this load shows `page`, the last one asked for
         loads += 1
         let attempt = loads
@@ -401,6 +407,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     func go(_ key: String) {
+        guard !accessSheet else { return }
         page = key
         guard ready else {
             pending = key  // the page is still loading: go there once it says it's ready
@@ -457,6 +464,13 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             if !text.isEmpty {
                 show(Toast(text: text, error: tone == "error", offer: offer, above: above))
             }
+            return
+        }
+        // A permission checklist is modal across both the page and the native chrome.
+        // Resizing the page repeats this message so the checklist tracks the real window.
+        if let accessSheet = body["accessSheet"] as? Bool {
+            self.accessSheet = accessSheet
+            if accessSheet { tellAccessInsets() }
             return
         }
         // The palette (⌘K) opened or closed; or ⌘F, on a page whose search is in the toolbar.
@@ -554,7 +568,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // A menu's command, by its name in the page's own table (web/js/commands.js), which the
     // palette and the keys go by too. The page gets the keyboard with it.
     func command(_ id: String) {
-        guard ready else { return }
+        guard ready, !accessSheet else { return }
         if let window = web.window, window.firstResponder !== web {
             if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
                 let field = editor.delegate as? NSTextField
@@ -594,7 +608,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
 
     // Back from an item opened as its own page in a narrow window.
     func goBack() {
-        guard ready else { return }
+        guard ready, !accessSheet else { return }
         web.evaluateJavaScript("typeof goBack === 'function' && goBack()")
     }
 
@@ -638,6 +652,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // search, or one of the page's, which the page alone can tell. Otherwise the page takes back
     // what was done in the window (web/js/undo.js).
     func undo(redo: Bool) {
+        guard !accessSheet else { return }
         let typed = { _ = NSApp.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil) }
         guard ready, web.window?.firstResponder is NSText == false else { return typed() }
         let way = redo ? "redo" : "undo"
@@ -659,6 +674,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         UserDefaults.standard.set(next, forKey: TextSize.key)
         textSize = next
         web.pageZoom = next
+        if accessSheet { tellAccessInsets() }
         if toast?.error != true { show(Toast(text: "Text at \(Int((next * 100).rounded()))%")) }
     }
 
@@ -673,9 +689,23 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             "document.documentElement.toggleAttribute('data-folded', \(folded))")
     }
 
+    // The visible WebView is only the detail pane. Pass the real window's leading and top
+    // extents in CSS pixels so a checklist can align with the whole window where it fits.
+    static func accessInsets(window: NSRect, visibleWeb: NSRect, zoom: CGFloat) -> (CGFloat, CGFloat) {
+        (max(0, visibleWeb.minX) / zoom, max(0, window.height - visibleWeb.maxY) / zoom)
+    }
+
+    private func tellAccessInsets() {
+        guard let window = web.window else { return }
+        let visible = web.convert(web.visibleRect, to: nil)
+        let (left, top) = Self.accessInsets(window: window.frame, visibleWeb: visible, zoom: web.pageZoom)
+        web.evaluateJavaScript(
+            "typeof accessInsets === 'function' && accessInsets(\(left), \(top))")
+    }
+
     // A toolbar control was used: the page does what its own control would have done.
     func tool(_ action: String, _ value: String) {
-        guard ready, !action.isEmpty else { return }
+        guard ready, !accessSheet, !action.isEmpty else { return }
         let args = [action, value].map { item -> String in
             let data = try? JSONSerialization.data(withJSONObject: [item])
             let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
@@ -1148,7 +1178,8 @@ struct RootView: View {
         NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
                 .ignoresSafeArea(.container, edges: .vertical)
-                .opacity(bridge.aside ? asideOpacity : 1)
+                .opacity(bridge.chromeAside ? asideOpacity : 1)
+                .disabled(bridge.accessSheet)
                 .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
@@ -1161,7 +1192,8 @@ struct RootView: View {
                 .toolbar {
                     PageToolbar(
                         title: bridge.title, subtitle: bridge.subtitle, tools: bridge.tools,
-                        folded: columns == .detailOnly, back: bridge.back, aside: bridge.aside,
+                        folded: columns == .detailOnly, back: bridge.back,
+                        aside: bridge.chromeAside, blocked: bridge.accessSheet,
                         goBack: bridge.goBack)
                 }
         }
@@ -1196,6 +1228,7 @@ struct PageToolbar: ToolbarContent {
     let folded: Bool
     let back: Bool
     let aside: Bool
+    let blocked: Bool
     let goBack: () -> Void
 
     var body: some ToolbarContent {
@@ -1203,6 +1236,7 @@ struct PageToolbar: ToolbarContent {
         if back {
             ToolbarItem(placement: .navigation) {
                 Button(action: goBack) { Image(systemName: "chevron.backward") }
+                    .disabled(blocked)
                     .help("Back")
                     .accessibilityLabel("Back")
             }
@@ -1220,10 +1254,14 @@ struct PageToolbar: ToolbarContent {
         }
         if !tools.kind.isEmpty {
             if #available(macOS 26, *) {
-                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded, aside: aside) }
+                ToolbarItem(placement: .automatic) {
+                    PageTools(tools: tools, folded: folded, aside: aside).disabled(blocked)
+                }
                     .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded, aside: aside) }
+                ToolbarItem(placement: .automatic) {
+                    PageTools(tools: tools, folded: folded, aside: aside).disabled(blocked)
+                }
             }
         }
     }

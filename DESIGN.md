@@ -53,6 +53,8 @@ These are working scenarios for design and validation.
 - **Home** puts an active recording first. Then come an unhandled missed paste, the upcoming
   meeting, unfinished work, a recent call and the latest eligible day. Keep time-sensitive
   information reachable when another task leads. Show the talk key without repeating a tutorial.
+  When only saved recordings need attention, name the task and count once and offer a
+  direct route to review or retry. Keep the latest recording and its date together.
   Place a person's pins after urgent fixes. Leave the space empty until the first pin.
   Two rows of choices are enough before offering **Show all** on a wide screen.
 - **History, Voice notes and Meetings** hold the originals, corrections, playback and exports.
@@ -103,7 +105,8 @@ A missing dictation permission gets one compact **Fix access** control near the 
 Keep the problem and action together. The checklist opens over the current page so closing
 it returns to the same work. Show each permission’s purpose and its current action together.
 Offer reinstall advice on demand. A passive check must never request permission or open the
-microphone. The operating system handles consent.
+microphone. The operating system handles consent. Keep the sidebar and toolbar dimmed and
+inactive while the checklist is open. Remove a recheck message as soon as the result changes.
 
 ## Accessibility
 
@@ -120,6 +123,13 @@ the snippet phrase and expansion stack with actions below them. At 719 pixels an
 the History list and selected item use a single pane. Never require scrolling to discover
 which control received focus. Wrap long addresses and keep sheet actions reachable with
 large text, multiple paragraphs and a small window.
+
+Align **Fix access** with the page gutter, including the centered content on wide GNOME
+windows. Center the checklist in the whole window using the visible sidebar and toolbar
+dimensions at the current zoom. Keep at least 16 CSS pixels inside the web view, even if
+that means moving the checklist off center. Align permission icons, text and actions in
+three columns. When the content area falls below 408 CSS pixels, move each action below
+its description. Verify both desktop shells with the sidebar open and folded.
 
 ## Interaction states
 

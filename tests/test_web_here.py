@@ -380,7 +380,7 @@ return { names, notes, unnamedNotes, read, old, lines, opened, next, unfinished,
     assert "out of date" not in result["lines"][0]
     assert result["lines"][1] == f"{result['lines'][0]}, notes out of date"
     for row in (result["names"], result["notes"], result["read"], result["old"]):
-        assert row.count('class="row"') == 1 and "btn pri" not in row
+        assert row.count('class="row home-row"') == 1 and "btn pri" not in row
     assert "Stand-up" in result["next"] and "Zoom call" not in result["next"]
     assert "Zoom call" in result["opened"] and "Stand-up" in result["unfinished"]
     assert result["dismissed"] == [7]

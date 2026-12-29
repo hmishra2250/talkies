@@ -306,8 +306,12 @@ html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display
 }
 .banner[data-tone="error"] { background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .banner .btn { margin-left: auto; }
-/* Keep the recovery action next to the problem, even on the widest desktop. */
-.banner[data-tone="access"] { flex: 0 0 auto; background: none; padding: 0; margin-bottom: 6px; }
+/* The notice and the page share one left edge, including the GNOME content clamp. */
+.banner[data-tone="access"] { flex: 0 0 auto; background: none; padding: 0; margin-block: 12px 4px; }
+html[data-skin="gnome"] .banner[data-tone="access"] { margin-inline: max(32px, (100% - 1200px) / 2); }
+@media (max-width: 700px) {
+  html[data-skin="gnome"] .banner[data-tone="access"] { margin-inline: 12px; margin-top: 8px; }
+}
 .access-blocker, .access-close { border: 0; cursor: pointer; font-family: inherit; }
 .access-blocker {
   display: inline-flex; align-items: center; max-width: 100%; gap: 10px;
@@ -319,34 +323,65 @@ html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display
 .access-blocker > span { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .access-blocker b { display: flex; align-items: center; flex: none; gap: 3px; margin-left: 4px; font-weight: var(--ui-strong); color: var(--accInk); }
 .access-blocker b svg { width: 14px; height: 14px; }
-.access-sheet.sheet { width: min(486px, calc(100vw - 32px)); padding: 24px; background: var(--solid); }
+
+/* Center over the whole window, including native chrome. Keep a 16px gutter when the
+   detail pane can't fit the full offset. Percentages in translate refer to the sheet. */
+.access-sheet.sheet {
+  width: min(524px, 100vw - 32px); max-width: none; max-height: calc(100vh - 32px);
+  padding: 24px; background: var(--solid); overscroll-behavior: contain;
+  transform: translate(
+    max(calc(var(--access-left, 0px) / -2), calc(50% - 50vw + 16px)),
+    max(calc(var(--access-top, 0px) / -2), calc(50% - 50vh + 16px))
+  );
+}
 .access-top, .access-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.access-top h2 { outline: none; }
-.access-close { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--ink2); background: var(--hover); }
+.access-top { margin-bottom: 5px; }
+.access-sheet .access-top h2 { margin: 0; outline: none; }
+.access-close { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; color: var(--ink2); background: var(--hover); }
 .access-close:hover { background: var(--sel); }
 .access-close svg { width: 15px; height: 15px; }
-.access-lead { line-height: 19px; color: var(--ink2); margin: 4px 0 0; }
-.permits { margin-top: 16px; container-type: inline-size; }
-.permit { padding: 14px 0; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
-.permit + .permit { border-top: 1px solid var(--hair); }
-.permit-icon { width: 34px; height: 34px; background: var(--sel); color: var(--accInk); border-radius: 10px; display: grid; place-items: center; }
+.access-lead { color: var(--ink2); max-width: none; }
+.access-sheet.sheet .access-lead { font-size: 14px; line-height: 20px; }
+.permits { margin-top: 12px; container-type: inline-size; --permit-action-width: 134px; }
+html[data-skin="gnome"] .permits { --permit-action-width: 154px; }
+.permit {
+  padding: 16px 0; display: grid; grid-template-columns: 36px minmax(0, 1fr) var(--permit-action-width);
+  align-items: center; gap: 10px 12px;
+}
+.permit + .permit, .permits .to-run + .permit { border-top: 1px solid var(--hair); }
+.permit-icon { width: 36px; height: 36px; background: var(--sel); color: var(--accInk); border-radius: 10px; display: grid; place-items: center; }
 .permit-icon svg { width: 19px; height: 19px; }
-.permit-text b { display: block; font-size: 14px; line-height: 19px; font-weight: var(--ui-strong); }
-.permit-text > span { display: block; font-size: 12.5px; line-height: 17px; color: var(--ink2); margin-top: 2px; overflow-wrap: anywhere; text-wrap: pretty; }
-.permit-action { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-.permit-action .v.ok { display: flex; gap: 4px; align-items: center; color: var(--ok); font-weight: var(--ui-strong); }
+.permit-text { overflow-wrap: anywhere; }
+.permit-text b { display: block; font-size: 15px; line-height: 20px; font-weight: var(--ui-strong); }
+.permit-text > span { display: block; font-size: 13px; line-height: 18px; color: var(--ink2); margin-top: 2px; text-wrap: pretty; }
+.permit-action { display: grid; gap: 4px; justify-items: stretch; text-align: center; }
+.permit-action .btn { width: 100%; min-height: 32px; border-radius: 16px; }
+.permit-action .v { color: var(--ink2); font-size: 13px; line-height: 18px; }
+.permit-action .v.ok { display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--ok); font-weight: var(--ui-strong); }
 .permit-action .v.ok svg { width: 16px; height: 16px; }
-.access-tools { padding-top: 14px; border-top: 1px solid var(--hair); flex-wrap: wrap; }
-.access-help { font-size: 13px; margin-top: 14px; line-height: 19px; background: var(--hover); border-radius: 10px; padding: 12px; }
+.permits .to-run { margin: 0 0 16px 48px; }
+.access-tools { padding-top: 12px; border-top: 1px solid var(--hair); flex-wrap: wrap; gap: 8px 12px; }
+.access-tools > span { flex: 1 1 220px; font-size: 13px; line-height: 18px; color: var(--ink2); }
+.access-tools .link, .permit-action .link, .access-help .link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; border-radius: 8px; font-weight: var(--ui-strong);
+}
+.access-tools .link { font-size: 13px; }
+.access-tools .link svg { width: 14px; height: 14px; }
+.access-tools .link[data-focus="check-access"] { margin-inline-start: auto; min-width: 86px; }
+.access-tools .link[aria-disabled="true"] { cursor: progress; }
+.access-help { font-size: 13px; margin-top: 12px; line-height: 19px; background: var(--hover); border-radius: 10px; padding: 14px; }
 .access-help p { margin: 0; }
 .access-help p + p, .access-help .acts { margin-top: 10px; }
-@container (max-width: 365px) {
-  .permit { grid-template-columns: 34px minmax(0, 1fr); }
-  .permit-action { grid-column: 2; justify-self: start; flex-direction: row; flex-wrap: wrap; }
+@container (max-width: 407px) {
+  .permit { grid-template-columns: 36px minmax(0, 1fr); align-items: start; }
+  .permit-action { grid-column: 2; }
+  .permit-action:empty { display: none; }
 }
-@media (max-width: 480px) {
-  .access-sheet.sheet { padding: 18px; }
+@media (max-width: 480px), (max-height: 460px) {
+  .access-sheet.sheet { padding: 16px; }
   .access-blocker { padding: 8px 10px; gap: 7px; }
+  .permit { padding-block: 12px; }
 }
 .banner .long { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; font-weight: 400; }
 
@@ -2085,6 +2120,17 @@ html[data-skin="gnome"] .nav-find { height: 36px; padding: 0 9px 0 12px; gap: 12
 .sh .link { line-height: 16px; }
 .sh-links { display: inline-flex; align-items: baseline; gap: 16px; }
 
+/* Recovery and calendar rows share title and action keylines. */
+.todo.fix .home-row { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; padding-block: 12px; }
+.todo.fix .home-row .step { display: grid; gap: 4px; }
+.todo.fix .home-row .step > :first-child { font-weight: 500; line-height: 20px; }
+.todo.fix .home-row .step .s { max-width: 72ch; line-height: 18px; overflow-wrap: anywhere; }
+.todo.fix .home-row > .acts { justify-content: flex-end; }
+@media (max-width: 719px) {
+  .todo.fix .home-row { grid-template-columns: 20px minmax(0, 1fr); gap: 8px 12px; }
+  .todo.fix .home-row > .acts { grid-column: 2; justify-content: flex-start; }
+}
+
 /* Home's first line; beside it the talk key, small, and the two recordings to start. */
 .home-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; min-height: 38px; }
 .home-head > :first-child { flex: 1 1 300px; min-width: 0; }
@@ -2136,10 +2182,9 @@ html[data-skin="gnome"] :is([data-region="ask-have"], [data-region="chat-panel"]
 .need-grp .need { justify-content: space-between; }
 .sheet { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; margin: auto; padding: 24px; border: 0; border-radius: 18px; color: var(--ink1); background: var(--flat); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 24px 60px -16px rgba(0, 0, 0, 0.45); }
 .sheet::backdrop { background: rgba(10, 24, 26, 0.32); }
-.access-sheet::backdrop { background: rgba(8, 19, 21, 0.48); }
-@media (prefers-reduced-transparency: no-preference) {
-  .access-sheet::backdrop { backdrop-filter: blur(3px); }
-}
+/* Fade the content the same way as the native sidebar and toolbar. */
+.access-sheet::backdrop { background: transparent; }
+html:has(.access-sheet[open]) .app { opacity: 0.32; }
 .sheet[open] { animation: fade-in var(--t-sel) var(--ease); }
 .sheet h2 { margin: 0 0 4px; font: 600 20px/26px var(--f-disp); letter-spacing: -0.01em; }
 .sheet h3 { margin: 20px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }

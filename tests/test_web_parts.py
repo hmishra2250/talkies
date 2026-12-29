@@ -131,7 +131,9 @@ def test_home_puts_what_needs_a_look_in_one_card(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         """
-S.recall = { to_retry: { count: 1, id: 2, mode: "dictation", seconds: 41, app_name: "Mail",
+// A personal task leads Home. Both the recording and the year in review belong in the card.
+S.recall = { yours: 1, open_actions: 1,
+  to_retry: { count: 1, id: 2, mode: "dictation", seconds: 41, app_name: "Mail",
   created_at: new Date().toISOString() } };
 S.stats = { total_words: 9000, by_mode: { dictation: 400 } };
 yearOffered = () => 2026;
@@ -139,7 +141,8 @@ return homeRows();
 """,
     )
     assert result.count('class="grp') == 1
-    assert result.count('class="row"') == result.count('class="row-i"') == 2
+    assert result.count('class="row home-row"') == result.count('class="row-i"') == 2
+    assert "One recording needs transcription" in result and "Your 2026 is ready" in result
 
 
 def test_a_due_day_is_said_in_words(tmp_path: Path) -> None:

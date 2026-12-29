@@ -395,11 +395,18 @@ function accessWarning(items) {
 let accessChecking = null;
 async function refreshAccess({ report = false } = {}) {
   if (accessChecking) return accessChecking;
+  const before = report && accessSheet.open ? JSON.stringify(dictationAccess()) : null;
+  accessReport = null;
   accessChecking = Promise.all([loadHealth({ refreshSetup: false }), loadSetup()]);
   renderBanner();
   try {
     const [, checked] = await accessChecking;
-    if (report && checked === false) showToast("Couldn’t recheck access. Try again.", "error");
+    if (report && checked === false) {
+      if (accessSheet.open) accessReport = { snapshot: before, message: "Couldn’t recheck access. Try again." };
+      else showToast("Couldn’t recheck access. Try again.", "error");
+    } else if (accessSheet.open && before === JSON.stringify(dictationAccess())) {
+      accessReport = { snapshot: before, message: "No change. Allow the remaining permissions and return here." };
+    }
   } finally {
     accessChecking = null;
     renderStatus();

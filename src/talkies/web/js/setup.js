@@ -470,6 +470,19 @@ const PRIVACY = "x-apple.systempreferences:com.apple.preference.security?";
 // A status update never starts setup, opens a device or takes the user out of a draft.
 const accessSheet = document.querySelector("#access-sheet");
 let accessBefore = null;
+let accessReport = null;
+
+// Native windows host the page below the toolbar and beside the sidebar. The shell
+// measures those insets again when the web view resizes or its zoom changes.
+function accessInsets(left, top) {
+  if (!accessSheet.open || !Number.isFinite(left) || !Number.isFinite(top)) return;
+  accessSheet.style.setProperty("--access-left", `${Math.max(0, left)}px`);
+  accessSheet.style.setProperty("--access-top", `${Math.max(0, top)}px`);
+}
+
+window.addEventListener("resize", () => {
+  if (accessSheet.open) nativePost({ accessSheet: true });
+});
 
 function drawAccessSheet() {
   const missing = dictationAccess();
@@ -478,6 +491,7 @@ function drawAccessSheet() {
   const access = new Map((S.setup?.access || []).map(row => [row.key, row]));
   for (const item of missing) access.set(item.key, item);
   const status = startingAgain()?.line || (S.offline ? "Reconnect to Talkies to check access." : "");
+  if (accessReport && (status || restart || ready || accessReport.snapshot !== JSON.stringify(missing))) accessReport = null;
   const title = status ? "Checking access" : ready ? "Access is ready" : "Dictation access";
   const body = status ? `<p class="lead">${esc(status)}</p>` : accessMarkup([...access.values()], true);
   draw(accessSheet, `<div class="access-top"><h2 id="access-title" data-focus="access-title" tabindex="-1" autofocus>${title}</h2>
@@ -490,6 +504,9 @@ accessSheet.addEventListener("click", event => {
 });
 accessSheet.addEventListener("keydown", event => event.stopPropagation());
 accessSheet.addEventListener("close", () => {
+  if (accessSheet.open) return; // a queued close after reopening
+  nativePost({ accessSheet: false });
+  accessReport = null;
   if (accessBefore) giveBack(accessBefore);
   accessBefore = null;
 });
@@ -500,9 +517,13 @@ function viewAccess() {
 }
 
 function accessMarkup(access, sheet) {
-  const row = (label, detail, control, long = false) => `<div class="fr${long ? " wraps" : ""}"><span><b>${esc(label)}</b><span class="s">${detail}</span></span>${control}</div>`;
+  const row = (icon, label, detail, action) => `<div class="permit">
+    <span class="permit-icon">${svg(icon)}</span>
+    <span class="permit-text"><b>${esc(label)}</b><span>${detail}</span></span>
+    <div class="permit-action">${action}</div></div>`;
   const allowed = `<span class="v ok">${svg("check")}Allowed</span>`;
-  const check = `<button type="button" class="link" data-action="${sheet ? "access-recheck" : "setup-check-access"}" data-focus="check-access"${accessChecking ? " disabled" : ""}>${accessChecking ? "Checking…" : "Check again"}</button>`;
+  const check = `<button type="button" class="link" data-action="${sheet ? "access-recheck" : "setup-check-access"}" data-focus="check-access" aria-disabled="${Boolean(accessChecking)}">${accessChecking ? "Checking…" : "Check again"}</button>`;
+  const lead = text => `<p class="lead access-lead" role="status">${esc(sheet && accessReport?.message || text)}</p>`;
   if (mac()) {
     const order = ["accessibility", "input_monitoring", "microphone"];
     const icons = { accessibility: "cursor", input_monitoring: "kbd", microphone: "mic" };
@@ -524,38 +545,41 @@ function accessMarkup(access, sheet) {
           action = asked ? `${action}${request}` : request;
         }
       }
-      return `<div class="permit"><span class="permit-icon">${svg(icons[item.key])}</span><span class="permit-text"><b>${esc(label)}</b><span>${esc(item.detail || detail)}</span></span><div class="permit-action">${action}</div></div>`;
+      return row(icons[item.key], label, esc(item.detail || detail), action);
     }).join("");
     const restart = S.setup?.talk_key?.needs_restart || S.service?.needs_restart;
-    const lead = S.setup?.starting_again ? "Talkies is applying your new permissions."
+    const instruction = S.setup?.starting_again ? "Talkies is applying your new permissions."
       : restart ? "Restart Talkies to use the new permissions." : !first ? "Talkies has the permissions it needs."
       : onlyMicLeft(access) ? "Test your microphone when you’re ready. No audio is saved."
-      : "Approve each request in macOS. This list updates when you return.";
+      : "Approve access in macOS. Talkies checks again when you return.";
     let foot = "";
     if (restart && !S.setup?.starting_again) foot = `<div class="acts">${restartButton(true)}</div>`;
     else if (!S.setup?.starting_again && first && !onlyMicLeft(access)) {
       const keyboard = access.some(item => item.key !== "microphone" && lacking(item));
       const reveal = S.setup?.can_reveal_app ? '<button type="button" class="link" data-action="setup-reveal-app" data-focus="reveal-app">Show in Finder</button>' : "";
-      const help = keyboard ? `<button type="button" class="link" data-focus="access-help" data-action="access-help" aria-expanded="${Boolean(S.accessHelp)}">Can’t find Talkies?</button>` : "";
-      const instructions = keyboard && S.accessHelp ? `<div class="access-help"><p>Request access again. If macOS shows a + button, use it to add this copy of Talkies.</p><p>Already listed? Turn its switch off and on again, then return here.</p><div class="acts">${reveal}${restartButton(false)}</div></div>` : "";
+      const help = keyboard ? `<button type="button" class="link" data-focus="access-help" data-action="access-help" aria-expanded="${Boolean(S.accessHelp)}">${svg(S.accessHelp ? "down" : "forward")}Can’t find Talkies?</button>` : "";
+      const instructions = keyboard && S.accessHelp ? `<div class="access-help"><p>Request access again. If System Settings shows a + button, use it to add this copy of Talkies.</p><p>Already listed? Turn its switch off and on again, then return here.</p><div class="acts">${reveal}${restartButton(false)}</div></div>` : "";
       foot = `<div class="access-tools">${help}${check}</div>${instructions}`;
     }
-    return `<p class="lead access-lead">${lead}</p><div class="permits">${list}</div>${foot}`;
-  } else {
-    const rows = access.map((item) => {
-      if (item.key === "keyboards") {
-        if (item.state === "allowed") return row("Hearing the talk key", "Talkies reads your keyboards through the input group", allowed);
-        if (item.log_in_again) return row("Hearing the talk key", esc(item.detail || "Log out and back in. If you have and this is still here, restart the computer."), '<span class="v">Log in again</span>', true);
-        if (!item.command) return row("Hearing the talk key", esc(item.detail || "Check this session’s keyboard access."), "<span></span>", true);
-        return `${row("Hearing the talk key", "The input group gives your account access to keyboard events across apps. To enable the hold key, run this in a terminal, then log out and back in.", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
-      }
-      if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
-      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : esc(item.detail || "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share");
-      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : `<button type="button" class="btn" data-action="setup-paste" data-focus="paste">${item.state === "limited" ? "Ask again" : "Ask now"}</button>`, true);
-    });
-    return `<p class="p">Wayland manages keyboard and paste access separately. Check the features you use.</p><div class="plain">${rows.join("")}</div>
-      <p class="p dim">You can also use Ctrl+Super+Space to start and stop, then paste with Ctrl + V.</p>${access.some(lacking) ? check : ""}`;
+    return `${lead(instruction)}<div class="permits">${list}</div>${foot}`;
   }
+  const rows = access.map(item => {
+    if (item.key === "keyboards") {
+      const keyboard = (detail, action = "") => row("kbd", "Hearing the talk key", esc(detail), action);
+      if (!lacking(item)) return keyboard("Talkies can read your keyboards through the input group.", allowed);
+      if (item.log_in_again) return keyboard(item.detail || "Log out and back in. If you have and this is still here, restart the computer.", '<span class="v">Log in again</span>');
+      if (!item.command) return keyboard(item.detail || "Check this session’s keyboard access.");
+      const copy = `<button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy command</button>`;
+      return `${keyboard("The input group allows keyboard access across apps. Run this command in a terminal, then log out and back in.", copy)}
+        <div class="to-run"><code>${esc(item.command)}</code></div>`;
+    }
+    if (!lacking(item)) return row("copy", "Pasting into other apps", "Talkies can paste at your cursor.", allowed);
+    const why = item.error ? `<span class="err">${esc(item.error)}</span>` : esc(item.detail || "In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share.");
+    const ask = `<button type="button" class="btn pri" data-action="setup-paste" data-focus="paste">${item.state === "limited" ? "Ask again" : "Ask now"}</button>`;
+    return row("copy", "Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : ask);
+  });
+  const foot = access.some(lacking) ? `<div class="access-tools"><span>Use Ctrl+Super+Space to start and stop, then paste with Ctrl + V.</span>${check}</div>` : "";
+  return `${lead("Wayland manages keyboard and paste access separately.")}<div class="permits">${rows.join("")}</div>${foot}`;
 }
 
 function redrawAccess() {
@@ -1197,9 +1221,11 @@ async function setupAction(action, target) {
     case "access-review":
       if (!accessSheet.open && dictationAccess().length) {
         S.accessHelp = false;
+        accessReport = null;
         accessBefore = document.activeElement;
         drawAccessSheet();
         accessSheet.showModal();
+        nativePost({ accessSheet: true });
         await refreshAccess();
       }
       break;
@@ -1239,6 +1265,7 @@ async function setupAction(action, target) {
       S.requestedAccess ||= new Set();
       // A stale double click is not a request to repeat a system prompt.
       if (S.requestedAccess.has(key) !== (action === "setup-access-again")) break;
+      accessReport = null;
       S.accessPending = key;
       redrawAccess();
       try {

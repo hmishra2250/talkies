@@ -158,6 +158,7 @@ function openTodos() {
 function waitingHead() {
   const { all, yours, today, late } = openTodos();
   const lost = Number(S.recall.to_retry?.count || 0);
+  if (lost && onlyRecordingsWaiting()) return lostHead(S.recall.to_retry);
   const spelled = (count) => SPELLED[count] || fmt(count);
   const things = (count) => `${spelled(count)} ${plural(count, "thing")}`;
   let big = "Nothing waiting";

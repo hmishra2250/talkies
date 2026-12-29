@@ -51,6 +51,7 @@ async function main() {
     });
   };
   const results = [];
+  const accessLayouts = [];
   const screenshot = async (skin, scene) => {
     const checks = await evaluate(`(() => {
       for (const animation of document.getAnimations())
@@ -64,6 +65,118 @@ async function main() {
     const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     await fs.writeFile(path.join(output, filename), Buffer.from(shot.data, 'base64'));
     results.push({ skin, scene, screenshot: filename, ...checks });
+  };
+  const checkAccessLayout = async skin => {
+    // Mock reads in the production page; permission requests and microphone checks must stay idle.
+    await evaluate(`(async () => {
+      window.accessRequests = [];
+      window.accessOriginalFetch = window.fetch;
+      const access = ${JSON.stringify(skin)} === 'mac' ? [
+        { key: 'accessibility', state: 'needed' },
+        { key: 'input_monitoring', state: 'needed' },
+        { key: 'microphone', state: 'unasked' },
+      ] : [
+        { key: 'keyboards', state: 'needed', command: 'sudo usermod -aG input $USER' },
+        { key: 'paste', state: 'limited', detail: 'Clipboard sharing is unavailable. Allow Remote Interaction in the desktop request, then choose Share.' },
+      ];
+      const setup = { ...S.setup, state: 'done', starting_again: false, access,
+        talk_key: { on: true, paste: true, works: false, needs_restart: false } };
+      const service = { ...S.service, state: 'idle', busy: false, starting_again: false,
+        needs_restart: false, permissions: {} };
+      window.fetch = (input, options = {}) => {
+        const pathname = new URL(typeof input === 'string' ? input : input.url, location.href).pathname;
+        const method = (options.method || input.method || 'GET').toUpperCase();
+        if (method === 'GET' && ['/api/setup', '/api/health'].includes(pathname)) {
+          return Promise.resolve(new Response(JSON.stringify(pathname === '/api/setup' ? setup : { service }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        if (method !== 'GET' && /^\\/api\\/setup\\/(access|live|paste|tones|prompts)/.test(pathname)) {
+          accessRequests.push({ pathname, method });
+          return Promise.reject(new Error('Layout check attempted a native permission or recording action'));
+        }
+        return accessOriginalFetch.call(window, input, options);
+      };
+      S.setupOpen = false;
+      S.requestedAccess = new Set();
+      go('history');
+      await loadHealth({ refreshSetup: false }); await loadSetup();
+    })()`);
+    try {
+      await until('Boolean(document.querySelector(".access-blocker"))');
+      for (const theme of ['light', 'dark']) {
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+        for (const [width, height] of [[1460, 900], [760, 520], [390, 640], [320, 420]]) {
+          await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+          await evaluate('document.querySelector(".access-blocker").focus()');
+          await keyboard('Enter', 'Enter');
+          await until('accessSheet.open && accessSheet.contains(document.activeElement) && !accessChecking');
+          const measure = async () => evaluate(`(async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const rect = element => {
+              const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
+              return { x, y, width, height, right, bottom };
+            };
+            return { sheet: rect(accessSheet), viewport: { width: innerWidth, height: innerHeight },
+              pageWidth: document.documentElement.scrollWidth, sheetWidth: accessSheet.scrollWidth,
+              sheetClientWidth: accessSheet.clientWidth,
+              rows: [...accessSheet.querySelectorAll('.permit')].map(row => ({
+                text: rect(row.querySelector('.permit-text')), action: rect(row.querySelector('.permit-action')),
+                control: rect(row.querySelector('.permit-action .btn')),
+              })), actions: [...accessSheet.querySelectorAll('.permit-action .btn')].map(control => control.dataset.action),
+              errors: acceptanceErrors, requests: accessRequests };
+          })()`);
+          const label = `${skin} ${theme} ${width}x${height}`;
+          const layout = await measure();
+          assert.equal(layout.rows.length, skin === 'mac' ? 3 : 2, label + ' permission rows');
+          assert.deepEqual(layout.actions, skin === 'mac' ? ['setup-access', 'setup-access', 'access-microphone']
+            : ['setup-copy', 'setup-paste'], label + ' permission actions use the shared track');
+          assert(layout.pageWidth <= width, label + ' page horizontal overflow');
+          assert(layout.sheetWidth <= layout.sheetClientWidth + 1, label + ' dialog horizontal overflow');
+          assert(layout.sheet.x >= 15 && layout.sheet.right <= width - 15, label + ' dialog side gutters');
+          assert(layout.sheet.y >= 15 && layout.sheet.bottom <= height - 15, label + ' dialog vertical gutters');
+          for (const row of layout.rows) {
+            assert(row.text.width > 0 && row.control.width > 0, label + ' visible text and action');
+            assert(row.control.x >= layout.sheet.x && row.control.right <= layout.sheet.right, label + ' action fits');
+            assert(row.text.right <= row.action.x + 1 || row.text.bottom <= row.action.y + 1,
+              label + ' text does not overlap its action');
+          }
+          if (width >= 760) {
+            for (const row of layout.rows.slice(1)) {
+              assert(Math.abs(row.text.x - layout.rows[0].text.x) <= 1, label + ' text columns align');
+              assert(Math.abs(row.action.x - layout.rows[0].action.x) <= 1, label + ' action columns align');
+              assert(Math.abs(row.action.width - layout.rows[0].action.width) <= 1, label + ' action track widths align');
+              assert(Math.abs(row.control.width - layout.rows[0].control.width) <= 1, label + ' primary controls have equal widths');
+            }
+          }
+          assert.deepEqual(layout.errors, [], label + ' script failures');
+          assert.deepEqual(layout.requests, [], label + ' native permission actions');
+          // Native detail panes have a sidebar and title bar outside their web viewport.
+          await evaluate('accessInsets(222, 52)');
+          const inset = await measure();
+          const expectedX = Math.max(16, Math.min((width - 222 - inset.sheet.width) / 2, width - inset.sheet.width - 16));
+          const expectedY = Math.max(16, Math.min((height - 52 - inset.sheet.height) / 2, height - inset.sheet.height - 16));
+          assert(Math.abs(inset.sheet.x - expectedX) <= 1, label + ' native full-window horizontal center');
+          assert(Math.abs(inset.sheet.y - expectedY) <= 1, label + ' native full-window vertical center');
+          await evaluate('accessInsets(0, 0)');
+          // The last control remains reachable even when the dialog needs to scroll.
+          const lastVisible = await evaluate(`(() => {
+            const control = accessSheet.querySelector('.access-tools button:last-child, [data-focus="check-access"]');
+            control.scrollIntoView({ block: 'nearest' });
+            const rect = control.getBoundingClientRect();
+            return rect.top >= 16 && rect.bottom <= innerHeight - 16;
+          })()`);
+          assert(lastVisible, label + ' final action reachable by scrolling');
+          await keyboard('Tab', 'Tab');
+          assert.equal(await evaluate('accessSheet.contains(document.activeElement)'), true, label + ' dialog controls receive keyboard focus');
+          await keyboard('Escape', 'Escape');
+          await until('!accessSheet.open');
+          assert.equal(await evaluate('document.activeElement?.matches(".access-blocker")'), true, label + ' Escape restores opener focus');
+          accessLayouts.push({ skin, theme, width, height, rows: layout.rows, sheet: layout.sheet, nativeInset: inset.sheet });
+        }
+      }
+    } finally {
+      await evaluate('window.fetch = accessOriginalFetch; delete window.accessOriginalFetch');
+    }
   };
   await send('Runtime.enable');
   await send('Page.enable');
@@ -225,10 +338,11 @@ async function main() {
     await evaluate('stopAudio()');
     assert.equal(await evaluate('(async () => (await getJson("/api/transcripts/" + checkable.id)).item.text)()'), await evaluate('checkable.text'));
     await assert.rejects(fs.access(path.join(demo, 'pasted.txt')), 'A clipboard action attempted automatic paste');
+    await checkAccessLayout(skin);
   }
   await fs.writeFile(path.join(output, `everyday-${onlySkin}-summary.json`), JSON.stringify({
     scope: 'Production dashboard and local API with invented recordings and a file-backed clipboard. Recording, native permission and recognition quality are separate checks.',
-    passed: results.length, results,
+    passed: results.length, results, accessLayouts,
   }, null, 2));
   console.log(results.length + ' everyday-' + onlySkin + ' screenshots checked');
   await call('Target.closeTarget', { targetId });

@@ -600,6 +600,7 @@ class Bridge:
     run: Callable[[str], None]
     changed: Callable[[], None] = lambda: None
     check: Callable[[str, Callable[[bool], None]], None] | None = None
+    access_insets: Callable[[], tuple[float, float]] | None = None
     key: Callable[[], str | None] = read_token
     page: str = "home"
     counts: dict[str, str] = field(default_factory=dict)
@@ -609,6 +610,7 @@ class Bridge:
     title: str | None = None
     subtitle: str | None = None
     aside: bool = False  # the palette or the sheet of keys is over the page
+    access_sheet: bool = False
     back: bool = False
     gradient: str = "rich"
     started: bool = False
@@ -640,7 +642,10 @@ class Bridge:
 
     def load(self) -> None:
         self.started = True
-        self.ready = self.aside = False
+        restore = self.access_sheet
+        self.ready = self.aside = self.access_sheet = False
+        if restore:
+            self.changed()
         # This load shows self.page, the last page asked for: a page queued for an earlier
         # load must not be replayed over it once the new page says it's ready.
         self.pending = None
@@ -662,7 +667,7 @@ class Bridge:
         self.check(self.base, answered)
 
     def go(self, key: str) -> None:
-        if not section(key):
+        if self.access_sheet or not section(key):
             return
         self.page = key
         self.title = self.subtitle = None
@@ -677,6 +682,8 @@ class Bridge:
         """One of the page's commands (COMMAND_KEYS). While the page is loading only a page can be
         asked for: it opens there."""
 
+        if self.access_sheet:
+            return
         if self.ready:
             self.run(f"typeof talkiesCommand === 'function' && talkiesCommand({json.dumps(name)})")
         elif name.startswith("page "):
@@ -694,6 +701,16 @@ class Bridge:
         # page again with the key the new daemon wrote.
         if body.get("reload") is True:
             self.load()
+            return
+        if "accessSheet" in body:
+            self.access_sheet = body.get("accessSheet") is True
+            self.changed()
+            if self.access_sheet and self.access_insets:
+                left, top = self.access_insets()
+                self.run(
+                    "typeof accessInsets === 'function' && "
+                    f"accessInsets({max(0, left):g}, {max(0, top):g})"
+                )
             return
         # So does the palette's opening and closing ({aside}).
         if "aside" in body:
@@ -1342,6 +1359,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 ),
                 changed=self.refresh,
                 check=self.check_dashboard,
+                access_insets=self.access_insets,
             )
 
             self.size = load_text_size()
@@ -1393,6 +1411,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.refresh()
 
         def on_command(self, _action, _parameter, command: str) -> None:
+            if self.bridge.access_sheet:
+                return
             self.split.set_show_content(True)  # a narrow window may be showing its sidebar
             self.web.grab_focus()  # its field takes what is typed next
             self.bridge.command(command)
@@ -1489,9 +1509,13 @@ def _application():  # noqa: C901 - the window is one piece of UI
         def refresh(self) -> None:
             bridge = self.bridge
             title, subtitle = bridge.heading()
-            opacity = ASIDE_OPACITY if bridge.aside else 1.0
+            opacity = ASIDE_OPACITY if bridge.aside or bridge.access_sheet else 1.0
             for part in (self.split.get_sidebar(), self.header):
                 part.set_opacity(opacity)
+            # Leave window controls and text-size actions available. Navigation stays in the
+            # checklist, including when an accelerator invokes an otherwise disabled control.
+            for part in (self.main_list, self.end_list, self.back_button, self.sidebar_button):
+                part.set_sensitive(not bridge.access_sheet)
             self.heading.set_title(title)
             self.heading.set_subtitle(subtitle)
             self.content.set_title(title)
@@ -1528,6 +1552,14 @@ def _application():  # noqa: C901 - the window is one piece of UI
             while bridge.errors:
                 self.say(bridge.errors.pop(0), error=True)
             self.restyle()
+
+        def access_insets(self) -> tuple[float, float]:
+            """Native chrome outside the page, in its zoomed CSS coordinates."""
+
+            return (
+                max(0, self.split.get_width() - self.web.get_width()) / self.size,
+                max(0, self.split.get_height() - self.web.get_height()) / self.size,
+            )
 
         def say(self, text: str, error: bool = False, offer: tuple[str, str] | None = None) -> None:
             """A message at the foot of the window. An error, often the only word on a setting
@@ -1583,6 +1615,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
         # -- events
 
         def on_row(self, _listbox, row) -> None:
+            if self.bridge.access_sheet:
+                return
             self.bridge.go(row.key)
             if self.split.get_collapsed():
                 self.split.set_show_content(True)
