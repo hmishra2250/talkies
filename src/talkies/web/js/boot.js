@@ -90,6 +90,10 @@ function boot() {
     S.playing = null;
     paintPlayer();
   });
+  // System Settings can cover the window without hiding its web view.
+  window.addEventListener("focus", () => {
+    if (!document.hidden) refreshAccess();
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) poll();
     else stopSoundCheck();

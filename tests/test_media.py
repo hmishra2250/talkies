@@ -149,6 +149,7 @@ def test_macos_plays_cues_in_process_and_keeps_them(tmp_path, monkeypatch) -> No
 
         def play(self):
             self.plays += 1
+            return True
 
     monkeypatch.setattr(media, "_mac_sound", Sound)
     waited: list[float] = []
@@ -159,3 +160,52 @@ def test_macos_plays_cues_in_process_and_keeps_them(tmp_path, monkeypatch) -> No
     assert made == [f"start-v{media.CUE_VERSION}.wav"]
     assert speakers._mac_sounds["start"].plays == 2
     assert len(waited) == 2 and sum(waited) < 0.6  # the cue's length, not afplay's 0.85 s
+
+
+def test_explicit_tone_preview_uses_the_normal_start_stop_sounds(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "IS_MACOS", False)
+    monkeypatch.setattr(media, "player", lambda: ["pw-play"])
+    played = []
+    monkeypatch.setattr(media.subprocess, "run", lambda command, **kw: played.append(command))
+    monkeypatch.setattr(media.time, "sleep", lambda _: None)
+    speakers = media.Speakers(tmp_path / "marker")
+    speakers.preview_tones().result()
+    assert [command[0] for command in played] == ["pw-play", "pw-play"]
+    assert [command[-1].rsplit("/", 1)[-1] for command in played] == [
+        f"start-v{media.CUE_VERSION}.wav",
+        f"stop-v{media.CUE_VERSION}.wav",
+    ]
+    assert not speakers.marker.exists()
+
+
+def test_explicit_tone_preview_reports_unavailable_linux_playback(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "IS_MACOS", False)
+    monkeypatch.setattr(media, "player", lambda: None)
+    speakers = media.Speakers(tmp_path / "marker")
+    with pytest.raises(OSError, match="audio player"):
+        speakers.preview_tones().result()
+    speakers.play("start").result()  # Feedback failure must not fail recording.
+
+
+def test_explicit_tone_preview_reports_mac_output_refusal(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "IS_MACOS", True)
+
+    class Refused:
+        def stop(self):
+            pass
+
+        def play(self):
+            return False
+
+    monkeypatch.setattr(media, "_mac_sound", lambda _: Refused())
+    speakers = media.Speakers(tmp_path / "marker")
+    with pytest.raises(OSError, match="audio output"):
+        speakers.preview_tones().result()
+    speakers.play("stop").result()
+
+
+def test_linux_preview_reports_a_player_that_exits_unsuccessfully(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "IS_MACOS", False)
+    monkeypatch.setattr(media, "player", lambda: ["/usr/bin/false"])
+    with pytest.raises(OSError, match="audio output"):
+        media.Speakers(tmp_path / "marker").preview_tones().result()

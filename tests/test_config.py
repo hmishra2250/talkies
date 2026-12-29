@@ -454,3 +454,34 @@ def test_what_the_window_changes_too_is_as_the_window_has_it(tmp_path: Path) -> 
     assert load_config(path).replacements == {"one": "One", "typed": "By hand"}
     (kept,) = tmp_path.glob("config.damaged-*.toml")
     assert kept.read_text() == slip
+
+
+@pytest.mark.parametrize("value", [None, False, True])
+def test_reinstall_preserves_existing_recording_tone_preference(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    path = config_dir() / "config.toml"
+    path.parent.mkdir(parents=True)
+    body = "[behavior]\npaste = false\n"
+    if value is not None:
+        body += f"sound_cues = {str(value).lower()}\n"
+    path.write_text(body)
+    settings.ensure_user_dirs()
+    assert path.read_text() == body
+    assert load_config(path).behavior.sound_cues is (value is True)
+
+
+def test_fresh_install_has_recording_tones_and_keeps_voice_prompts_optional(tmp_path, monkeypatch):
+    for env, folder in [
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_RUNTIME_DIR", "run"),
+    ]:
+        monkeypatch.setenv(env, str(tmp_path / folder))
+    assert load_config().behavior.sound_cues
+    settings.ensure_user_dirs()
+    saved = load_config()
+    assert saved.behavior.sound_cues
+    assert not saved.behavior.spoken_cues and not saved.behavior.meeting_prompts

@@ -76,6 +76,7 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
     if (key === "search_by_meaning") return meaningRows(label, detail, on, more);
     if (key === "search_by_meaning_older") return olderMeaningRow(label, detail, on, switches);
     const row = settingRow(key, label, detail, toggle("option", key, label, on), { more });
+    if (key === "sound_cues" && S.page === "settings") return [row, `<div class="fr" data-row="preview-tones"><span><b>Hear recording tones</b><span class="s">Preview the start and stop. No recording. Keep your usual output volume.</span></span><button type="button" class="btn" data-action="setup-tones" data-focus="preview-tones"${S.previewingPrompts ? " disabled" : ""}>${S.previewingPrompts ? "Playing…" : "Play tones"}</button></div>`];
     const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;
     if (!screen || screen === "unknown") return [row];
     // Without Screen Recording there is simply no screen reading: say so, and where to allow it.

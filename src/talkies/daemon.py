@@ -2137,7 +2137,7 @@ class TalkiesService:
             # left to the user (window_home.start_again).
             **(
                 {"starting_again" if self.starting_again else "needs_restart": True}
-                if self.first_run.recovery.allowed_since
+                if self.first_run.recovery.allowed_since or self.first_run.recovery.listening_since
                 else {}
             ),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
@@ -9807,10 +9807,17 @@ class TalkiesService:
         Input Monitoring; macOS's own answer stays "no" until Talkies restarts."""
 
         granted = _mac_permissions()
-        if "input_monitoring" in granted and self.hotkeys and self.hotkeys.running:
+        if (
+            "input_monitoring" in granted
+            and self.hotkeys
+            and self.hotkeys.running
+            and getattr(self.hotkeys, "tap_state", "working") in {"working", "partly"}
+        ):
             granted["input_monitoring"] = True
-        if self.starting_again:  # for a permission this process isn't told of
+        if self.first_run.recovery.allowed_since:  # for a permission this process isn't told of
             granted["accessibility"] = True
+        if self.first_run.recovery.listening_since:
+            granted["input_monitoring"] = True
         return granted
 
     def _deaf_reason(self, subject: str) -> str:
@@ -10934,8 +10941,10 @@ class Daemon:
     def _listen_again(self) -> None:
         recovery = self.service.first_run.recovery
         recovery.check(self.service)
-        if recovery.allowed_since:
+        if recovery.allowed_since or recovery.listening_since:
             window_home.start_again(self.service)
+        elif self.service.starting_again:
+            self.service.starting_again = 0.0
 
     def _end_for_setup(self) -> None:
         if window_home.ends_now(self.service):

@@ -171,7 +171,7 @@ return { before, after: part("home-fix"), top: part("home-top"),
 
 
 def test_a_microphone_that_macos_refuses_is_said_on_home(tmp_path: Path) -> None:
-    """The banner above the page knows of the other two permissions only."""
+    """The banner shows a denied or pending microphone once, with the right action."""
 
     result = run_page(
         tmp_path,
@@ -181,17 +181,20 @@ service = { ...service, permissions: { input_monitoring: true, accessibility: tr
 setup.access = [{ key: "input_monitoring", state: "allowed" },
   { key: "accessibility", state: "allowed" }, { key: "microphone", state: "needed" }];
 await open();
-const refused = part("home-fix");
+const refused = nodes.banner.innerHTML;
 setup.access[2].state = "unasked";
 await open();
-return { refused, unasked: part("home-fix") };
+return { refused, unasked: nodes.banner.innerHTML, extra: part("home-fix") };
 """,
     )
-    assert "Dictation needs permission" in result["refused"]
+    assert (
+        "Dictation needs access" in result["refused"] and "Privacy_Microphone" in result["refused"]
+    )
     assert "Microphone" in result["refused"]
     assert 'data-action="setup-repair"' in result["refused"]
     assert "paste" not in result["refused"] and "talk key" not in result["refused"]
-    assert "Microphone access not requested" in result["unasked"]
+    assert "Set up your microphone" in result["unasked"]
+    assert "Privacy_Microphone" not in result["unasked"] and "setup-repair" not in result["extra"]
     assert 'data-action="setup-repair"' in result["unasked"]
 
 

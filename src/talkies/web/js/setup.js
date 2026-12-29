@@ -39,24 +39,39 @@ function settingUp() {
   return data ? !data.first_day && !S.count : null;
 }
 
+let setupRead = 0;
 async function loadSetup() {
+  // The focus refresh after System Settings can overtake an older background poll.
+  const read = ++setupRead;
   try {
-    S.setup = await getJson("/api/setup");
+    const fresh = await getJson("/api/setup");
+    if (read !== setupRead) return;
+    if (S.micAsked && fresh.access?.some(row => row.key === "microphone" && row.state === "unasked")
+        && S.setup?.access?.some(row => row.key === "microphone" && row.state !== "unasked")) {
+      S.micAsked = false;
+      S.micHeard = false;
+    }
+    S.setup = fresh;
     S.setup.steps ||= [];
     S.setup.access ||= [];
     if (S.setup.starting_again) noteStarting(true);
   } catch {
+    if (read !== setupRead) return;
     S.setup ||= null;
+    S.setupAt = Date.now();
+    renderStatus();
+    return false;
   }
   S.setupAt = Date.now();
   renderStatus(); // health can arrive before setup, or a permission can change between polls
+  return true;
 }
 
 // Read actual access even on a Mac that has years of history or a completed setup.
 // A disabled talk key is a preference. Don't prompt someone to repair it on every launch.
 function setupBlocker() {
   if (!S.setup || S.offline) return "";
-  if (S.setup.access?.some(lacking) || S.setup.talk_key?.needs_restart) return "access";
+  if (dictationAccess().length || S.service?.needs_restart || S.setup.talk_key?.needs_restart) return "access";
   if (["missing", "failed"].includes(modelState(S.service || {}).state)) return "model";
   if (S.setup.talk_key?.on && S.setup.talk_key.works === false) return "key";
   return "";
@@ -210,7 +225,7 @@ function drawSetup() {
 
 const STEP_TITLES = {
   model: "Get the speech model",
-  access: "Let Talkies hear your key and paste",
+  access: "Allow dictation access",
   microphone: "Say something",
   key: "Press your talk key",
   keep: "What should Talkies keep?",
@@ -445,9 +460,9 @@ function viewModel() {
 /* ---------- permissions ---------- */
 
 const ACCESS = {
-  input_monitoring: ["Input Monitoring", "What macOS calls hearing the key you hold to talk, whichever app you’re in", "Privacy_ListenEvent"],
-  accessibility: ["Accessibility", "What macOS calls writing your words where your cursor is", "Privacy_Accessibility"],
-  microphone: ["Microphone", "To hear you while you hold the key", "Privacy_Microphone"],
+  input_monitoring: ["Input Monitoring", "Detect your talk key while you work in other apps", "Privacy_ListenEvent"],
+  accessibility: ["Accessibility", "Paste your words at the cursor and handle the talk key", "Privacy_Accessibility"],
+  microphone: ["Microphone", "Hear your voice while you dictate", "Privacy_Microphone"],
 };
 const PRIVACY = "x-apple.systempreferences:com.apple.preference.security?";
 
@@ -455,17 +470,26 @@ function viewAccess() {
   const access = S.setup?.access || [];
   // long: too much said to stand beside its button in a narrow window.
   const row = (label, detail, control, long = false) => `<div class="fr${long ? " wraps" : ""}"><span><b>${esc(label)}</b><span class="s">${detail}</span></span>${control}</div>`;
-  const allowed = '<span class="v ok">Allowed</span>';
+  const allowed = `<span class="v ok">${svg("check")}Allowed</span>`;
+  const check = '<button type="button" class="btn" data-action="setup-check-access" data-focus="check-access">Check again</button>';
   if (mac()) {
-    const rows = access.map((item) => {
+    // Accessibility may also unlock the talk key. Offer it before a second request.
+    const order = ["accessibility", "input_monitoring", "microphone"];
+    const next = order.find(key => access.some(item => item.key === key && item.state === "needed"));
+    const keyClass = item => item.key === next ? "btn pri" : "btn";
+    const rows = [...access].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).map((item) => {
       const [label, detail, pane] = ACCESS[item.key] || [item.key, "", ""];
       if (item.state === "allowed") return row(label, esc(detail), allowed);
-      if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`, true);
-      if (item.state === "unasked") return row(label, `${esc(detail)}. macOS asks the first time`, '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
-      if (["input_monitoring", "accessibility"].includes(item.key) && !S.requestedAccess?.has(item.key)) {
-        return row(label, esc(detail), `<button type="button" class="btn" data-action="setup-access" data-key="${item.key}" data-focus="access-${item.key}" aria-label="Request ${esc(label)} access">Request access</button>`);
+      const settings = `<a class="btn" href="${PRIVACY}${pane}" data-focus="settings-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`;
+      if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, settings, true);
+      if (item.state === "unasked") return row(label, esc(detail), '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
+      if (["input_monitoring", "accessibility"].includes(item.key)) {
+        const asked = S.requestedAccess?.has(item.key);
+        const pending = S.accessPending === item.key;
+        const request = `<button type="button" class="${asked ? "link" : keyClass(item)}" data-action="setup-access${asked ? "-again" : ""}" data-key="${item.key}" data-focus="access-${item.key}" aria-label="${asked ? "Request again for" : "Request access for"} ${esc(label)}"${S.accessPending ? " disabled" : ""}>${pending ? "Requesting…" : asked ? "Request again" : "Request access"}</button>`;
+        return row(label, esc(detail), asked ? `<span class="acts">${request}${settings}</span>` : request, true);
       }
-      return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
+      return row(label, esc(detail), settings);
     });
     let restart = "";
     if (S.setup?.starting_again) {
@@ -473,28 +497,34 @@ function viewAccess() {
     } else if (S.setup?.talk_key?.needs_restart) {
       restart = `<div class="aside-row"><p>Keyboard access is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
     } else if (access.some((item) => item.state === "needed" && item.key !== "microphone")) {
-      restart = `<div class="aside-row"><p>On there, but not ticked here? Turn its switch off and on again: after an update, macOS can leave one on that no longer counts. If that doesn’t help, restart Talkies.</p>${restartButton(false)}</div>`;
+      const reveal = S.setup.can_reveal_app ? '<button type="button" class="link" data-action="setup-reveal-app" data-focus="reveal-app">Show in Finder</button>' : "";
+      const requested = access.some((item) => lacking(item) && S.requestedAccess?.has(item.key));
+      const missing = requested || S.repair || S.recheck
+        ? `<p class="p">Talkies missing from the list? Choose ${requested ? "Request again" : "Request access"}. If you see a + in System Settings, use it to add this copy of Talkies.</p>` : "";
+      restart = `<div class="access-help">${missing}<p class="p">Already on after an update? Turn its switch off and on again, then check again.</p><div class="acts">${check}${restartButton(false)}${reveal}</div></div>`;
     }
     const all = access.length && access.every((item) => item.state === "allowed");
     const lead = all
       ? "These permissions are on. You can change them in System Settings at any time."
       : onlyMicLeft(access)
-        ? "Keyboard and paste access are on. You can allow microphone access when you test it next."
-        : "Request each permission, then turn on Talkies in System Settings if needed. You can allow the microphone when you test it.";
+        ? "You can allow microphone access when you test it next."
+        : "Choose a permission here, then approve it in macOS. Talkies checks again when you return.";
+    if (!all && !restart && !onlyMicLeft(access) && !S.setup?.starting_again) restart = `<div class="acts">${check}</div>`;
     paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
       if (item.key === "keyboards") {
         if (item.state === "allowed") return row("Hearing the talk key", "Talkies reads your keyboards through the input group", allowed);
-        if (item.log_in_again) return row("Hearing the talk key", "You’re in the input group now. Log out and back in, and Talkies can hear the key. If you have, and this is still here, restart the computer.", '<span class="v">Log in again</span>', true);
-        return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
+        if (item.log_in_again) return row("Hearing the talk key", esc(item.detail || "Log out and back in. If you have and this is still here, restart the computer."), '<span class="v">Log in again</span>', true);
+        if (!item.command) return row("Hearing the talk key", esc(item.detail || "Check this session’s keyboard access."), "<span></span>", true);
+        return `${row("Hearing the talk key", "The input group gives your account access to keyboard events across apps. To enable the hold key, run this in a terminal, then log out and back in.", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
       const why = item.error ? `<span class="err">${esc(item.error)}</span>` : esc(item.detail || "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share");
       return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : `<button type="button" class="btn" data-action="setup-paste" data-focus="paste">${item.state === "limited" ? "Ask again" : "Ask now"}</button>`, true);
     });
-    paint("step-main", `<p class="p">Wayland keeps apps from hearing keys and typing into each other. Talkies needs you to allow both.</p><div class="plain">${rows.join("")}</div>
-      <p class="p dim">Without them, press Ctrl + Super + Space to start and stop, and paste with Ctrl + V.</p>`);
+    paint("step-main", `<p class="p">Wayland manages keyboard and paste access separately. Check the features you use.</p><div class="plain">${rows.join("")}</div>
+      <p class="p dim">You can also use the toggle shortcut to start and stop, then paste with Ctrl + V.</p>${access.some(lacking) ? check : ""}`);
   }
   say(stepDone("access") ? "Everything Talkies needs is allowed" : stepStatus("access")[0]);
 }
@@ -547,7 +577,7 @@ function viewMicrophone() {
   const heard = S.micHeard && (!microphone || !lacking(microphone));
   // macOS shows its own question when the microphone is first opened: only after a click.
   const waiting = microphone?.state === "unasked" && !S.micAsked;
-  paint("step-lead", `<p class="p">${waiting ? "Talkies needs the microphone to hear you while you hold your key. Here, the line only moves" : "The line moves"} when Talkies hears you. Nothing is recorded, and Talkies listens only while this step is open.</p>`);
+  paint("step-lead", `<p class="p">${waiting ? "Allow microphone access to test your voice. The line moves" : "The line moves"} when Talkies hears you. Nothing is recorded, and Talkies listens only while this step is open.</p>`);
   let state = "";
   if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">Choose Allow when macOS asks to use your microphone</span></div>';
   else if (blocked) state = `<div class="aside-row"><p class="err">${esc(microphone.detail || "macOS isn’t letting Talkies use the microphone.")}</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
@@ -616,7 +646,10 @@ function viewKey() {
   const first = binding.split("+")[0];
   const switches = S.settings?.switches || {};
   const cues = switchRows(switches, null, { only: new Set(["sound_cues", "spoken_cues", "meeting_prompts"]) });
-  const preview = "spoken_cues" in switches ? `<div class="aside-row"><button type="button" class="btn" data-action="setup-prompts" data-focus="preview-prompts"${S.previewingPrompts ? " disabled" : ""}>${S.previewingPrompts ? "Playing…" : "Hear voice prompts"}</button><span class="dim">Preview only. No recording.</span></div>` : "";
+  const previewButton = (action, label) => `<button type="button" class="btn" data-action="setup-${action}" data-focus="preview-${action}"${S.previewingPrompts ? " disabled" : ""}>${S.previewingPrompts === action ? "Playing…" : label}</button>`;
+  const tones = "sound_cues" in switches ? previewButton("tones", "Play tones") : "";
+  const voice = "spoken_cues" in switches ? previewButton("prompts", "Hear voice prompts") : "";
+  const preview = tones || voice ? `<div class="acts">${tones}${voice}<span class="dim">Preview only. No recording.</span></div>` : "";
   const handsFree = mac()
     ? `<span class="keys">${caps([first, "space"])}</span>`
     : `<span class="keys">${caps(binding)}<span class="how">twice</span></span>`;
@@ -628,7 +661,7 @@ function viewKey() {
           ? `<select class="pop" data-input="setup-key" data-focus="key" aria-label="Talk key">${(presets.some(([v]) => v === binding) ? presets : [[binding, describeBinding(binding)], ...presets]).map(([v, l]) => `<option value="${esc(v)}"${v === binding ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
           : ""
       }<button type="button" class="btn" data-action="setup-detect" data-focus="detect">Press one…</button></span></div>
-      ${cues.join("")}</div>${preview}`,
+      </div>${preview}${cues.length ? `<div class="plain">${cues.join("")}</div>` : ""}`,
   );
 }
 
@@ -1127,21 +1160,40 @@ async function endSetup() {
 
 async function setupAction(action, target) {
   switch (action) {
+    case "setup-check-access":
+      if (S.step !== "access") break;
+      if (await loadSetup() === false) showToast("Couldn’t check access. Try again in a moment.", "error");
+      if (region("setup")) updateSetup();
+      break;
+    case "setup-reveal-app":
+      if (mac() && S.step === "access" && S.setup?.can_reveal_app) {
+        try {
+          await sendJson("/api/setup/reveal-app", "POST", {});
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+      }
+      break;
+    case "setup-access-again":
     case "setup-access": {
       const key = target.dataset.key;
-      if (!mac() || !["accessibility", "input_monitoring"].includes(key) || S.step !== "access"
+      if (S.accessPending || !mac() || !["accessibility", "input_monitoring"].includes(key) || S.step !== "access"
           || !S.setup?.access?.some((item) => item.key === key && item.state === "needed")) break;
       S.requestedAccess ||= new Set();
-      if (S.requestedAccess.has(key)) break;
-      S.requestedAccess.add(key);
+      // A stale double click is not a request to repeat a system prompt.
+      if (S.requestedAccess.has(key) !== (action === "setup-access-again")) break;
+      S.accessPending = key;
       updateSetup();
       try {
         await sendJson("/api/setup/access", "POST", { key });
         await loadSetup();
       } catch {
         showToast("Open System Settings to allow access for Talkies.", "error");
+      } finally {
+        S.requestedAccess.add(key);
+        S.accessPending = null;
+        if (region("setup")) updateSetup();
       }
-      if (region("setup")) updateSetup();
       break;
     }
     case "setup-example": {
@@ -1193,19 +1245,26 @@ async function setupAction(action, target) {
     case "setup-pace-again":
       openStep("pace");
       break;
-    case "setup-prompts":
+    case "setup-tones":
+    case "setup-prompts": {
       if (S.previewingPrompts) break;
-      S.previewingPrompts = true;
-      updateSetup();
+      const preview = action === "setup-tones" ? "tones" : "prompts";
+      const refresh = () => {
+        if (region("setup")) updateSetup();
+        else if (S.page === "settings") updatePage();
+      };
+      S.previewingPrompts = preview;
+      refresh();
       try {
-        await sendJson("/api/setup/prompts", "POST", {}, { within: 8000 });
+        await sendJson(`/api/setup/${preview}`, "POST", {}, { within: 8000 });
       } catch (error) {
         showToast(error.message, "error");
       } finally {
         S.previewingPrompts = false;
-        if (region("setup")) updateSetup();
+        refresh();
       }
       break;
+    }
     case "setup-mic":
       S.micAsked = true;
       S.meter = null;

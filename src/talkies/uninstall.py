@@ -130,6 +130,7 @@ def _ours(app: Path) -> bool:
 
 
 def plan(home: Path | None = None) -> Plan:
+    account = home
     home = home or Path.home()
     made = Plan()
     if IS_MACOS:
@@ -141,13 +142,23 @@ def plan(home: Path | None = None) -> Plan:
         made.last_step = f"Drag {app} to the Bin" if app else "Run: uv tool uninstall talkies-local"
         logs = home / "Library/Logs/talkies"
     else:
-        units = home / ".config/systemd/user"
+        units = install._linux_user_dir("XDG_CONFIG_HOME", ".config", account) / "systemd/user"
         made.program = [
             units / "talkies.service",
             units / "talkies.service.before-package",
             units / install.TRAY_SERVICE,
-            *install._user_entry_paths(home),
+            *install._user_entry_paths(account),
         ]
+        # Earlier installs ignored XDG locations. Include their own launchers and units too.
+        legacy = home / ".config/systemd/user"
+        for path in (
+            legacy / "talkies.service",
+            legacy / "talkies.service.before-package",
+            legacy / install.TRAY_SERVICE,
+            *install._user_entry_paths(home),
+        ):
+            if path not in made.program:
+                made.program.append(path)
         made.last_step = (
             "Run: sudo apt purge talkies"
             if package.info()

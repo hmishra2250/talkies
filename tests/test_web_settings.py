@@ -527,3 +527,42 @@ return { old, list, zoom, undone, other, refused, typed: [app, rows()] };
     assert result["typed"][0] == "org.example.call"
     assert '<option value="org.example.call" selected>' in result["typed"][1]
     assert field not in result["typed"][1]
+
+
+@pytest.mark.parametrize("error", [False, True])
+def test_settings_can_preview_recording_tones_without_changing_preferences(tmp_path, error):
+    result = run_page(
+        tmp_path,
+        PAGE
+        + f"const refuseTone = {str(error).lower()};"
+        + """
+panesShown = onePane;
+settings.switches.sound_cues = false;
+const said = [];
+showToast = (text) => said.push(text);
+go("settings");
+await H.advance(0);
+openPane("speech");
+const body = () => nodes.page.innerHTML;
+const before = body();
+let busy = "";
+H.routes["/api/setup/tones"] = () => {
+  busy = body();
+  return refuseTone ? {ok:false,error:"No audio output is available"} : {ok:true};
+};
+const writes = H.sent("/api/options").length;
+const attempts = H.sent("/api/setup/tones").length;
+await setupAction("setup-tones", {dataset:{}});
+return {before,busy,after:body(),said,playing:S.previewingPrompts,
+  unchanged:settings.switches.sound_cues === false,
+  writes:H.sent("/api/options").length-writes,
+  attempts:H.sent("/api/setup/tones").length-attempts,
+  recordings:H.sent("/api/meeting/start").length+H.sent("/api/setup/live").length};
+""",
+    )
+    assert "Play tones" in result["before"]
+    assert "disabled>Playing…" in result["busy"]
+    assert "Play tones" in result["after"] and not result["playing"]
+    assert result["unchanged"] and result["writes"] == result["recordings"] == 0
+    assert result["attempts"] == 1
+    assert result["said"] == (["No audio output is available"] if error else [])

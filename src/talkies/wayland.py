@@ -121,10 +121,17 @@ def listed_in_input_group() -> bool:
 def hold_key_advice() -> str:
     """What to do when the keyboards can't be read on Wayland."""
 
+    if in_input_group():
+        return (
+            "This process is already in the input group, but no keyboard is readable. "
+            "Check that a keyboard is connected and this desktop session can read its devices. "
+            "Until then, use Ctrl+Super+Space to start and stop."
+        )
     if listed_in_input_group():
         return (
             "Log out and back in: you were added to the input group since this login. If you have, "
-            "restart the computer: a login right after logging out can keep the old one's groups."
+            "restart the computer: a login right after logging out can keep the old one's groups. "
+            "Until then, use Ctrl+Super+Space to start and stop."
         )
     return (
         f"Run `{INPUT_GROUP_COMMAND}`, then log out and back in. Until then, use the "

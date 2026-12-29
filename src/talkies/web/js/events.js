@@ -48,6 +48,9 @@ async function onClick(event) {
     case "look-copy":
       if (item) await copyItem(item, "looked");
       break;
+    case "access-recheck":
+      await refreshAccess({ report: true });
+      break;
     case "reconnect":
       await refreshAll();
       break;

@@ -219,11 +219,11 @@ menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
 (`xcode-select --install`). At its end it asks, for each of Claude Code, Claude Desktop, Codex and
 Cursor on your Mac, whether to connect it to Talkies.
 
-macOS asks for three permissions, each naming **Talkies**: **Input Monitoring** (hearing the hold
-key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you dictate) and
-**Microphone** (on your first recording). The talk key works a few seconds after you allow the first
-two: Talkies starts again by itself, and its window says so. After an update, a switch can look on
-and no longer count: turn it off and on again. Details: [macOS guide](docs/guide.md#macos).
+Talkies walks you through **Accessibility** for pasting and handling the talk key,
+**Input Monitoring** if needed, and **Microphone** when you test it or record.
+You approve access in macOS. If a permission stops working after an update, choose
+**Fix access** in the Talkies window. You can request it again or find the exact
+copy of Talkies to add in System Settings. See the [macOS guide](docs/guide.md#macos).
 
 ### Linux (Ubuntu 24.04 or Debian 13 and newer, GNOME)
 

@@ -435,7 +435,9 @@ def install_service(*, home: Path | None = None, when_busy: Callable[[], None] =
     if IS_MACOS:
         return install_app()
     ensure_user_dirs()
-    service_path = (home or Path.home()) / ".config/systemd/user/talkies.service"
+    service_path = (
+        _linux_user_dir("XDG_CONFIG_HOME", ".config", home) / "systemd/user/talkies.service"
+    )
     packaged = package.info()
     vendor = package.installed(packaged.get("unit")) if packaged else None
     if vendor:
@@ -467,7 +469,7 @@ def install_tray(
     """
 
     run = run or _run
-    unit_path = (home or Path.home()) / ".config/systemd/user" / TRAY_SERVICE
+    unit_path = _linux_user_dir("XDG_CONFIG_HOME", ".config", home) / "systemd/user" / TRAY_SERVICE
     packaged = package.info()
     vendor = package.installed(packaged.get("tray_unit")) if packaged else None
     if vendor:
@@ -516,6 +518,7 @@ DESKTOP_ID = "dev.talkies.Window"  # the GNOME window's app id, so its window gr
 def _desktop_exec(argument: str) -> str:
     """One Exec= argument, quoted as the desktop entry spec asks when it needs to be."""
 
+    argument = argument.replace("%", "%%")  # Literal percent, never a desktop field code.
     if not any(char in argument for char in ' \t"`$\\'):
         return argument
     escaped = "".join("\\" + char if char in '"`$\\' else char for char in argument)
@@ -541,10 +544,20 @@ def desktop_entry_text(command: list[str]) -> str:
     )
 
 
-def _user_entry_paths(home: Path) -> tuple[Path, Path]:
+def _linux_user_dir(variable: str, fallback: str, home: Path | None = None) -> Path:
+    """Use the desktop's XDG location, or an explicitly supplied account for tests and repair."""
+
+    configured = os.environ.get(variable, "")
+    if home is None and configured and Path(configured).is_absolute():
+        return Path(configured)
+    return (home or Path.home()) / fallback
+
+
+def _user_entry_paths(home: Path | None = None) -> tuple[Path, Path]:
+    data = _linux_user_dir("XDG_DATA_HOME", ".local/share", home)
     return (
-        home / ".local/share/applications" / f"{DESKTOP_ID}.desktop",
-        home / ".local/share/icons/hicolor/scalable/apps" / f"{DESKTOP_ID}.svg",
+        data / "applications" / f"{DESKTOP_ID}.desktop",
+        data / "icons/hicolor/scalable/apps" / f"{DESKTOP_ID}.svg",
     )
 
 
@@ -555,7 +568,6 @@ def install_desktop_entry(command: list[str], *, home: Path | None = None) -> Pa
     packaged install ships its own entry and icon in /usr/share: this one would hide it.
     """
 
-    home = home or Path.home()
     entry, icon = _user_entry_paths(home)
     packaged = package.info()
     system_entry = package.installed(packaged.get("desktop")) if packaged else None

@@ -1611,9 +1611,12 @@ def _configure_logging() -> None:
 
 
 def run_app(show_window: bool = False, background: bool = False) -> int:
+    # Launch Services supplies no special arguments on a cold Spotlight / Finder launch.
+    # Only login and internal background requests should start with just the menu bar icon.
+    show_window = show_window or not background
     lock = acquire_single_instance()
-    if lock is None and (lock := wait_for_quitting()) is not None:
-        show_window = show_window or not background  # as below: opened again to see it
+    if lock is None:
+        lock = wait_for_quitting()
     if lock is None:
         # Already running. Opening Talkies again (Spotlight, Finder, the Dock) means "show me
         # the window", as with any Mac app; only Talkies' own background launches (`talkies
@@ -1629,6 +1632,12 @@ def run_app(show_window: bool = False, background: bool = False) -> int:
     secure_user_dirs(extra=(log_dir(),))
     _configure_logging()
     ensure_user_dirs()
+    from .macos_bundle import launched_app, refresh_discovery
+
+    if bundle := launched_app():
+        threading.Thread(
+            target=refresh_discovery, args=(bundle,), name="talkies-discovery", daemon=True
+        ).start()
     supervisor = DaemonSupervisor(
         daemon_command(),
         env=daemon_environment(),

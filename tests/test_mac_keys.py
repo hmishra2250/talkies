@@ -111,40 +111,11 @@ def test_the_state_of_each_permission_is_said_as_it_is(
     assert mac.asked == []  # looking never prompts
 
 
-@pytest.mark.parametrize(
-    "here, afresh, since",
-    [
-        ("missing", "1\n", True),
-        ("missing", "0\n", False),
-        ("missing", "", False),  # it failed
-        ("granted", None, False),  # and isn't asked
-        ("limited", None, False),
-    ],
-)
-def test_a_new_process_is_asked_what_this_one_may_not_be_told(
-    monkeypatch, here, afresh, since
-) -> None:
-    monkeypatch.setattr(mac_keys, "control_access", lambda *_a: here)
-    asked = []
-
-    def run(command, **options):
-        asked.append(options["timeout"])
-        return SimpleNamespace(stdout=afresh)
-
-    assert mac_keys.control_allowed_since(run) is since
-    assert len(asked) == (afresh is not None)
-
-    def fails(*_a, **_k):
-        raise subprocess.TimeoutExpired("python", 5)
-
-    assert mac_keys.control_allowed_since(fails) is False
-
-
 @pytest.mark.skipif(sys.platform != "darwin", reason="asks macOS itself")
 def test_the_new_process_says_what_macos_says(monkeypatch) -> None:
     here = mac_keys.control_access() != "missing"
     monkeypatch.setattr(mac_keys, "control_access", lambda *_a: "missing")
-    assert mac_keys.control_allowed_since() is here
+    assert mac_keys.keyboard_allowed_since()[0] is here
 
 
 def test_asking_for_a_permission_asks_for_that_one(mac) -> None:
@@ -154,3 +125,69 @@ def test_asking_for_a_permission_asks_for_that_one(mac) -> None:
     assert mac.asked == ["input_monitoring", "accessibility", "post"]
     with pytest.raises(ValueError):
         macos.request_permission("camera")
+
+
+@pytest.mark.parametrize(
+    "control, listening, expected",
+    [
+        (False, False, []),
+        (False, True, [("Session", "ListenOnly")]),
+        (True, False, [("HID", "Default")]),
+        (True, True, [("HID", "Default")]),
+    ],
+)
+def test_event_taps_only_attempt_already_allowed_access(mac, control, listening, expected):
+    mac.accessibility, mac.input_monitoring = control, listening
+    listener = macos.MacHotkeyListener(lambda _command: None)
+    listener._make_tap(sys.modules["Quartz"])
+    assert mac.made == expected
+    assert mac.asked == []
+
+
+@pytest.mark.parametrize(
+    "control,listening,stdout,expected",
+    [
+        ("missing", False, "0\n0\n", (False, False)),
+        ("missing", False, "1\n0\n", (True, False)),
+        ("missing", False, "0\n1\n", (False, True)),
+        ("missing", False, "1\n1\n", (True, True)),
+        ("missing", True, "1\n1\n", (True, False)),
+        ("limited", False, "1\n1\n", (False, True)),
+        ("missing", False, "1\n", (False, False)),
+        ("missing", False, "wrong", (False, False)),
+        ("missing", False, "", (False, False)),
+        ("granted", False, "", (False, False)),
+    ],
+)
+def test_passive_fresh_keyboard_checks_share_one_bounded_process(
+    monkeypatch, control, listening, stdout, expected
+):
+    monkeypatch.setattr(mac_keys, "control_access", lambda: control)
+    monkeypatch.setattr(mac_keys, "listening_access", lambda: listening)
+    calls = []
+
+    def run(command, **options):
+        calls.append(command)
+        assert options["timeout"] == 5 and options["check"] is False
+        script = command[-1]
+        assert "CGPreflightListenEventAccess" in script
+        assert "CGRequest" not in script and "AXIsProcessTrustedWithOptions" not in script
+        return SimpleNamespace(stdout=stdout, returncode=0)
+
+    assert mac_keys.keyboard_allowed_since(run) == expected
+    assert len(calls) == (control != "granted")
+
+    def fails(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("python", 5)
+
+    assert mac_keys.keyboard_allowed_since(fails) == (False, False)
+
+
+def test_an_unsuccessful_passive_probe_never_promises_a_grant(monkeypatch):
+    monkeypatch.setattr(mac_keys, "control_access", lambda: "missing")
+    monkeypatch.setattr(mac_keys, "listening_access", lambda: False)
+
+    def run(*_args, **_kwargs):
+        return SimpleNamespace(stdout="1\n1\n", returncode=1)
+
+    assert mac_keys.keyboard_allowed_since(run) == (False, False)

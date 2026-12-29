@@ -55,7 +55,8 @@ setup.state = "done";
 setup.steps = ["microphone", "key", "try", "elsewhere", "paste-verified"];
 await open();
 await loadHealth();
-const before = { title: S.status.title, home: part("home-fix"), opened: Boolean(region("setup")) };
+const before = { title: S.status.title, banner: nodes.banner.innerHTML,
+  hidden: nodes.banner.hidden, opened: Boolean(region("setup")) };
 await click({ action: "setup-repair" });
 await H.advance(1000);
 const repair = { steps: setupSteps().map(([key]) => key), step: S.step,
@@ -66,12 +67,16 @@ const closed = Boolean(region("setup"));
 setup.access[2].state = "allowed";
 S.setupAt = 0;
 await pollHome();
-return { before, repair, closed, after: part("home-fix"),
+return { before, repair, closed, after: nodes.banner.hidden,
   permissions: H.sent("/api/setup/access").length };
 """,
     )
     assert result["before"]["title"] != "Ready" and not result["before"]["opened"]
-    assert "setup-repair" in result["before"]["home"]
+    assert not result["before"]["hidden"]
+    assert "setup-repair" in result["before"]["banner"]
+    assert "Microphone" in result["before"]["banner"]
+    assert "access-recheck" in result["before"]["banner"]
+    assert ("Privacy_Microphone" in result["before"]["banner"]) is (state != "unasked")
     assert result["repair"] == {
         "steps": ["model", "access", "microphone", "key", "try"],
         "step": "access",
@@ -79,7 +84,7 @@ return { before, repair, closed, after: part("home-fix"),
         "pressed": False,
         "live": [],
     }
-    assert not result["closed"] and "setup-repair" not in result["after"]
+    assert not result["closed"] and result["after"]
     assert result["permissions"] == 0
 
 

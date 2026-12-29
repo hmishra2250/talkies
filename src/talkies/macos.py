@@ -902,11 +902,14 @@ class MacHotkeyListener(HotkeyListener):
         served = False  # a tap was there before this one, and only a moment has gone unheard
         while not self._stop.is_set():
             self._remake = False
-            self._allowed = mac_keys.control_access()
+            control = mac_keys.control_access()
+            if control != self._allowed:
+                self._weakest = 0
+            self._allowed = control
             self._tap = self._make_tap(Quartz)
             self._tap_ready.set()
             if self._tap is None:
-                # Its making is the test: macOS's own answer can stay "no" until a restart.
+                # Wait for a grant. Creating an unallowed tap can itself show a system prompt.
                 served = False
                 self._stop.wait(self.RETRY_SECONDS)
                 continue
@@ -1010,6 +1013,15 @@ class MacHotkeyListener(HotkeyListener):
     def _make_tap(self, quartz: Any) -> Any:
         """The strongest key event tap macOS allows, or None with tap_error saying what to do."""
 
+        control = mac_keys.control_access() == "granted"
+        listening = control or mac_keys.listening_access()
+        if not listening:
+            self._tap_error = (
+                f"Allow Input Monitoring for {_permission_subject()} in System Settings → "
+                "Privacy & Security to use the talk key."
+            )
+            return None
+
         def callback(_proxy, event_type, event, _refcon):
             if event_type in (_TAP_DISABLED_BY_TIMEOUT, _TAP_DISABLED_BY_USER_INPUT):
                 if self._tap is not None:
@@ -1065,6 +1077,8 @@ class MacHotkeyListener(HotkeyListener):
             mask |= quartz.CGEventMaskBit(_BUTTON_DOWN) | quartz.CGEventMaskBit(_BUTTON_UP)
         for level, option in _TAPS[self._weakest :]:
             listen_only = option == "ListenOnly"
+            if not listen_only and not control:
+                continue
             tap = quartz.CGEventTapCreate(
                 getattr(quartz, f"kCG{level}EventTap"),
                 quartz.kCGHeadInsertEventTap,
@@ -1075,7 +1089,7 @@ class MacHotkeyListener(HotkeyListener):
             )
             if tap is None:
                 continue
-            if listen_only and not self._tap_listen_only:
+            if control and listen_only and not self._tap_listen_only:
                 LOG.warning(
                     "macOS refused an active key event tap (Accessibility permission?); "
                     "only listening, so Fn+Space and Fn+N also type a space or an n"

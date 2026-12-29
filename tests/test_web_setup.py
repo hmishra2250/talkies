@@ -80,7 +80,9 @@ return { fresh, again, inUse };
     )
     assert result["fresh"] == {"setup": True, "step": "access", "marked": "started"}
     assert result["again"] == {"setup": True, "done": ["model", "microphone"]}
-    assert result["inUse"]["setup"] is False and "and talk" in result["inUse"]["home"]
+    assert result["inUse"]["setup"] is False
+    assert "Finish setting up dictation" in result["inUse"]["home"]
+    assert "and talk" not in result["inUse"]["home"]
     assert result["inUse"]["marked"] == ""
 
 
@@ -725,7 +727,7 @@ return { access, key: part("step-state") };
     )
     access = result["access"]
     assert "Starting again" in access["status"] and "access" not in access["done"]
-    assert "Accessibility is on. Talkies is starting again to use it" in access["line"]
+    assert "Talkies is starting again to apply the permission change" in access["line"]
     assert "Restart Talkies" not in access["main"] and "Restart Talkies" not in result["key"]
 
 

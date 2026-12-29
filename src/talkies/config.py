@@ -252,7 +252,7 @@ class BehaviorConfig:
     # keeps what that said.
     other_sound: str = "leave"
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
-    sound_cues: bool = False
+    sound_cues: bool = True
     # Spoken before hands-free dictation or a voice note starts, and after it stops.
     # Held dictation and commands use short tones, so key release never waits for speech.
     spoken_cues: bool = False
@@ -774,7 +774,7 @@ screen_ocr = false
 # it, or "pause" music and mute the rest. Put back as it was afterwards.
 other_sound = "leave"
 # A short tone when a dictation or note starts and stops.
-sound_cues = false
+sound_cues = true
 # Say the start and stop of hands-free dictation and voice notes. Held dictation uses tones.
 spoken_cues = false
 # Say "Starting recording" before opening meeting inputs and "Recording stopped" after closing.
@@ -1042,6 +1042,8 @@ def load_config(path: Path | None = None) -> Config:
     audio = _section(raw, "audio")
     transcription = _section(raw, "transcription")
     behavior = _section(raw, "behavior")
+    # Existing files from before tones were offered stay quiet through a reinstall or update.
+    behavior = {"sound_cues": False, **behavior}
     if not found.whole:
         behavior = {**behavior, **_safe_side(found)}
     replacements = _section(raw, "replacements")
