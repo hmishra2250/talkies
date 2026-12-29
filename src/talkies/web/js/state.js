@@ -9,6 +9,11 @@ const newList = (filter) => ({ items: [], filter, query: "", recoveryCounts: nul
 // Existing cache invalidations also retire reads begun before the change.
 class InsightsCache extends Map {
   pending = new Map();
+  // Already requested ranges must still finish, each checked against the confirmed speed.
+  changeSpeed(speed) {
+    super.clear();
+    for (const request of this.pending.values()) request.typing = speed;
+  }
   clear() {
     super.clear();
     this.pending.clear();

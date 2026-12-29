@@ -3,7 +3,9 @@
 from pathlib import Path
 
 import pytest
-from test_web_app import run_page
+from test_web_app import NODE, run_page
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
 DEFERRED = """
 S.insights.clear();
@@ -223,3 +225,101 @@ return { before, after, stale, cached: S.insights.get(7) };
         "stale": False,
         "cached": {"words": 60, "typing_wpm": 60},
     }
+
+
+def test_speed_changed_in_another_window_updates_each_pending_range(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        DEFERRED
+        + """
+S.insights.set(0, { words: 100, typing_wpm: 40 });
+S.settings.options.language = "en";
+H.routes["/api/settings"] = () => ({ ok: true, settings: { options: { typing_wpm: 60 } } });
+const week = loadInsights(7);
+const month = loadInsights(30);
+await H.settle();
+answer(0, 7, 60);
+await week;
+answer(1, 30, 60);
+await month;
+return { options: S.settings.options, old: S.insights.has(0),
+  week: S.insights.get(7)?.words, month: S.insights.get(30)?.words };
+""",
+    )
+    assert result == {
+        "options": {"language": "en", "typing_wpm": 60},
+        "old": False,
+        "week": 7,
+        "month": 30,
+    }
+
+
+def test_inconsistent_speed_recounts_once_then_offers_retry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        DEFERRED
+        + """
+S.insights.set(30, { words: 99, typing_wpm: 20 });
+H.routes["/api/settings"] = () => ({ ok: true, settings: { options: { typing_wpm: 40 } } });
+loadInsights(30).catch(() => {});
+await H.settle();
+answer(0, 31, 60);
+await H.settle();
+if (requests.length === 2) answer(1, 32, 60);
+await H.settle();
+return { count: requests.length, stale: S.insights.has(30),
+  retry: insightsPage().includes('data-action="insight-retry"'), pending: S.insights.pending.size };
+""",
+    )
+    assert result == {"count": 2, "stale": False, "retry": True, "pending": 0}
+
+
+def test_clear_while_checking_speed_retires_the_settings_response(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        DEFERRED
+        + """
+let reply;
+H.routes["/api/settings"] = () => new Promise(resolve => { reply = resolve; });
+const old = loadInsights(7);
+await H.settle();
+answer(0, 99, 60);
+await H.settle();
+S.insights.clear();
+const fresh = loadInsights(7);
+await H.settle();
+reply({ ok: true, settings: { options: { typing_wpm: 60 } } });
+await old;
+answer(1, 7, 40);
+await fresh;
+return { count: requests.length, speed: S.settings.options.typing_wpm,
+  words: S.insights.get(7)?.words };
+""",
+    )
+    assert result == {"count": 2, "speed": 40, "words": 7}
+
+
+def test_late_settings_check_cannot_undo_a_confirmed_speed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        DEFERRED
+        + """
+const checks = [];
+H.routes["/api/settings"] = () => new Promise(resolve => checks.push(typing_wpm =>
+  resolve({ ok: true, settings: { options: { typing_wpm } } })));
+const week = loadInsights(7);
+const month = loadInsights(30);
+await H.settle();
+answer(0, 7, 60);
+answer(1, 30, 60);
+await H.settle();
+checks[1](60);
+await month;
+checks[0](40);
+await H.settle();
+if (requests.length > 2) answer(2, 7, 40);
+await week;
+return { speed: S.settings.options.typing_wpm, count: requests.length, ranges: S.insights.size };
+""",
+    )
+    assert result == {"speed": 60, "count": 2, "ranges": 2}

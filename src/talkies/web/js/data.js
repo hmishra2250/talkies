@@ -152,26 +152,42 @@ async function loadInsights(days) {
   const typing = S.settings?.options?.typing_wpm;
   // Kept unless counted at another typing speed than the one set now.
   if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
+  if (kept) S.insights.delete(days);
   const pending = S.insights.pending;
   const waiting = pending.get(days);
   if (waiting && (waiting.typing === undefined || waiting.typing === typing)) return waiting.promise;
   const request = { typing, promise: null };
   const current = () => pending.get(days) === request &&
-    (typing === undefined || S.settings?.options?.typing_wpm === typing);
+    (request.typing === undefined || S.settings?.options?.typing_wpm === request.typing);
   S.insightErrors.delete(days);
   request.promise = (async () => {
     try {
-      const response = await getJson(`/api/insights?days=${days}`);
+      const url = `/api/insights?days=${days}`;
+      let { insights } = await getJson(url);
       if (!current()) return;
-      const speed = S.settings?.options?.typing_wpm;
-      if (speed !== undefined && response.insights.typing_wpm !== undefined && response.insights.typing_wpm !== speed) {
-        // Settings can arrive after Home's first read. Recount once at the now-known speed.
-        if (typing !== undefined) return;
-        pending.delete(days);
-        return loadInsights(days);
+      const matches = () => insights.typing_wpm === undefined || S.settings?.options?.typing_wpm === undefined ||
+        insights.typing_wpm === S.settings.options.typing_wpm;
+      if (!matches() && request.typing !== undefined) {
+        // A different window may have changed the speed. Confirm just that setting.
+        const previous = request.typing;
+        const { settings } = await getJson("/api/settings");
+        if (!current()) return;
+        const speed = settings?.options?.typing_wpm;
+        // Another range may already have confirmed a new speed during this check.
+        if (request.typing === previous && speed !== undefined && speed !== previous) {
+          S.settings.options.typing_wpm = speed;
+          S.insights.changeSpeed(speed);
+        }
       }
-      S.insights.set(days, response.insights);
-      return response.insights;
+      if (!matches()) {
+        // Settings may have arrived during the first read. Recount at most once.
+        request.typing = S.settings.options.typing_wpm;
+        ({ insights } = await getJson(url));
+        if (!current()) return;
+        if (!matches()) throw new Error("The figures don’t match your current typing speed.");
+      }
+      S.insights.set(days, insights);
+      return insights;
     } catch (error) {
       if (!current()) return;
       S.insightErrors.set(days, error.message);
