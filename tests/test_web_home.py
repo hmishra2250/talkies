@@ -109,7 +109,7 @@ return { top, memory, ticked,
     assert "Two things are late" in result["ticked"]
     assert "You have 3 open to-dos, 6 with everybody’s." in result["ticked"]
     assert "One thing is late" in result["late"] and "everybody" not in result["late"]
-    assert "One thing waiting" in result["lost"]
+    assert "One recording needs transcription" in result["lost"]
 
 
 NEXT = """
@@ -163,9 +163,10 @@ return { before, after: part("home-fix"), top: part("home-top"),
   sent: H.sent("/api/transcripts/2/retry").length };
 """,
     )
-    assert "One thing waiting" in result["before"]["top"]
-    assert "A dictation wasn’t written" in result["before"]["fix"]
-    assert "Its sound is kept" in result["before"]["fix"] and "in Mail" in result["before"]["fix"]
+    assert "One recording needs transcription" in result["before"]["top"]
+    assert "Your audio is saved" in result["before"]["top"] and "in Mail" in result["before"]["top"]
+    assert "Listen" in result["before"]["top"] and "Try again" in result["before"]["top"]
+    assert "needs transcription" not in result["before"]["fix"]
     assert result["sent"] == 1 and result["after"] == ""
     assert "Review your day" in result["top"]
 
@@ -597,3 +598,44 @@ return { first, stale, after, kept:storedKey, replacement:top(), writes:writes()
     assert "Review and copy" not in result["after"]
     assert "Review and copy" in result["replacement"] and 'data-id="9"' in result["replacement"]
     assert "Mail" not in result["kept"] and result["writes"] == 0
+
+
+def test_multiple_recoverable_recordings_have_one_clear_review_action(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+recall = { ...recall, to_retry: { count: 22, id: 2, mode: "dictation", seconds: 41,
+  app_name: "Mail", created_at: new Date().toISOString() } };
+await open();
+const before = { top: part("home-top"), fix: part("home-fix") };
+await homeAction("home-lost", { dataset: {} });
+await H.advance(0);
+return { before, page: S.page, filter: S.hist.filter };
+""",
+    )
+    assert "22 recordings need transcription" in result["before"]["top"]
+    assert "Your audio is saved" in result["before"]["top"]
+    assert "Review recordings" in result["before"]["top"]
+    assert 'data-action="home-lost"' in result["before"]["top"]
+    assert "transcription" not in result["before"]["fix"]
+    assert result["page"] == "history" and result["filter"] == "failed"
+
+
+def test_recording_recovery_keeps_personal_todo_priority(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+recall = { ...recall, yours: 3, open_actions: 5,
+  to_retry: { count: 22, id: 2, mode: "dictation", created_at: new Date().toISOString() } };
+await open();
+return { top: part("home-top"), fix: part("home-fix") };
+""",
+    )
+    assert "Three things to do" in result["top"]
+    assert "5 are open with everybody’s" in result["top"]
+    assert "22 recordings" not in result["top"]
+    assert "22 recordings need transcription" in result["fix"]
+    assert "Review recordings" in result["fix"]
+    assert 'class="row home-row"' in result["fix"]

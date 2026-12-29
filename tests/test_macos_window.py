@@ -330,3 +330,80 @@ def test_connection_recovery_dismisses_only_the_connection_error() -> None:
     assert "toast?.error == true" in recovery
     assert 'toast?.text == "Talkies isn’t answering"' in recovery
     assert "dismissToast()" in recovery
+
+
+def test_access_sheet_blocks_native_navigation_and_resets_for_a_new_page() -> None:
+    source = macos_window._source().decode()
+    for entry in (
+        "func open(page newPage:",
+        "private func openItem(",
+        "func go(_ key:",
+        "func command(_ id:",
+        "func goBack()",
+        "func undo(redo:",
+        "func tool(_ action:",
+    ):
+        body = source.split(entry, 1)[1].split("\n    }", 1)[0]
+        assert "!accessSheet" in body
+    # Closing the checklist restores the same controls; a new page cannot inherit a lock.
+    assert "self.accessSheet = accessSheet" in source
+    assert "var chromeAside: Bool { aside || accessSheet }" in source
+    assert ".disabled(bridge.accessSheet)" in source and ".disabled(blocked)" in source
+    assert "postMessage({ accessSheet: false })" in source
+    assert "        aside = false\n        accessSheet = false" in source
+
+
+def test_access_sheet_insets_follow_webview_bounds_and_page_zoom(tmp_path) -> None:
+    import shutil
+    import subprocess
+    import sys
+
+    compiler = shutil.which("swift")
+    if sys.platform != "darwin" or compiler is None:
+        pytest.skip("Runs the native geometry calculation with macOS Swift")
+    source = macos_window._source().decode()
+    function = (
+        "static func accessInsets("
+        + source.split("    static func accessInsets(", 1)[1].split(
+            "    private func tellAccessInsets()", 1
+        )[0]
+    )
+    script = tmp_path / "insets.swift"
+    script.write_text(
+        "import AppKit\nenum Layout {\n"
+        + function
+        + "}\n"
+        + """
+// SwiftUI may expose the entire unclipped window as the view's visibleRect.
+final class DetailPane: NSView {
+    override var visibleRect: NSRect {
+        guard let root = superview else { return bounds }
+        return convert(root.bounds, from: root)
+    }
+}
+let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+    // Window width/height, leading chrome, top chrome, zoom, expected left/top in CSS.
+    (1470, 923, 222, 52, 1, 222, 52),
+    (1120, 720, 280, 52, 1.25, 224, 41.6),
+    (760, 520, 0, 52, 1, 0, 52),
+    (760, 520, 0, 52, 2, 0, 26),
+    (3840, 2160, 320, 60, 1.5, 320 / 1.5, 40),
+    (1920, 1080, 222, 0, 1, 222, 0),
+]
+for (width, height, leading, top, zoom, expectedLeft, expectedTop) in cases {
+    let window = NSRect(x: 91, y: 307, width: width, height: height)
+    let root = NSView(frame: NSRect(origin: .zero, size: window.size))
+    let pane = DetailPane(frame: NSRect(x: leading, y: 0, width: width - leading,
+                                         height: height - top))
+    root.addSubview(pane)
+    let (left, insetTop) = Layout.accessInsets(window: window, web: pane, zoom: zoom)
+    precondition(abs(left - expectedLeft) < 0.01)
+    precondition(abs(insetTop - expectedTop) < 0.01)
+}
+print("6 native window and zoom geometries passed")
+"""
+    )
+    result = subprocess.run([compiler, str(script)], capture_output=True, text=True, timeout=45)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "6 native window and zoom geometries passed"
+    assert "web: web, zoom: web.pageZoom" in source

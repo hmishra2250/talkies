@@ -291,7 +291,7 @@ function talkCaps() {
 
 // One quiet line: its mark, what it is, a few words more, and what can be done.
 function homeRow(mark, title, detail, acts) {
-  return `<div class="row"><span class="row-i" aria-hidden="true">${mark}</span><span class="step"><span>${title}</span>${detail ? `<span class="s">${detail}</span>` : ""}</span><span class="acts">${acts}</span></div>`;
+  return `<div class="row home-row"><span class="row-i" aria-hidden="true">${mark}</span><span class="step"><span>${title}</span>${detail ? `<span class="s">${detail}</span>` : ""}</span><span class="acts">${acts}</span></div>`;
 }
 
 function homeRows() {
@@ -310,7 +310,7 @@ function homeUpdates() {
   if (settingUp() !== false || !S.setup?.steps || Number(S.count) <= 0 || S.setup.steps.includes(HOME_UPDATE)
     || S.offline || document.hidden || service.state !== "idle" || service.busy
     || service.writing_up?.length || service.separating?.length || !modelState(service).usable
-    || !stepDone("access") || homeFix() || leading() === "delivery") return "";
+    || !stepDone("access") || homeFix() || onlyRecordingsWaiting() || leading() === "delivery") return "";
   return `<section aria-labelledby="home-update-title"><div class="sh"><h2 id="home-update-title">What’s new in Talkies</h2><button type="button" class="link" data-action="home-update-dismiss"${homeUpdateSaving ? " disabled" : ""}>${homeUpdateSaving ? "Saving…" : "Got it"}</button></div>
     <div class="grp todo">${homeRow(svg("search"), "Check the details", "Open a recording and choose Check details to review numbers, addresses and code before using the text.", '<button type="button" class="btn" data-page-link="history">Open History</button>')}
     ${homeRow(svg("book"), "Reuse a phrase", "Save a recording’s words as a snippet, then copy it from Dictionary or the command palette.", '<button type="button" class="btn" data-page-link="dictionary">Open Dictionary</button>')}
@@ -350,23 +350,42 @@ function homeFix() {
     rows.push(homeRow(svg("info"), issue, "Check the model, microphone, talk key and pasting.", '<button type="button" class="btn" data-action="setup-repair">Check dictation</button>'));
   }
   const lost = S.recall?.to_retry;
-  if (lost?.count) rows.push(lostRow(lost));
+  if (lost?.count && !(leading() === "waiting" && onlyRecordingsWaiting())) rows.push(lostRow(lost));
   return rows.join("");
 }
 
-// A recording that no words came of: its sound is there, so it can be tried again.
+// Saved audio is the task itself when there are no personal to-dos to lead with.
+function onlyRecordingsWaiting() {
+  const { yours, today, late } = openTodos();
+  return Boolean(S.recall?.to_retry?.count && !yours && !today && !late);
+}
+
+function lostTitle(lost) {
+  const count = Number(lost.count);
+  return `${SPELLED[count] || fmt(count)} ${plural(count, "recording")} ${count === 1 ? "needs" : "need"} transcription`;
+}
+
+function lostDetail(lost) {
+  const where = lost.app_name && lost.mode === "dictation" ? ` in ${lost.app_name}` : "";
+  const when = whenLong(lost.created_at).replace(/^(Today|Yesterday)/, word => word.toLowerCase());
+  return lost.count > 1
+    ? `Your audio is saved. Latest recorded ${when}${where}.`
+    : `Your audio is saved${lost.seconds ? ` (${fmtSeconds(lost.seconds)})` : ""}. Recorded ${when}${where}.`;
+}
+
+function lostActions(lost, prominent = false) {
+  const review = prominent ? "btn pri" : "btn";
+  return lost.count > 1
+    ? `<button type="button" class="${review}" data-action="home-lost">Review recordings</button>`
+    : `<button type="button" class="btn" data-action="home-listen" data-id="${lost.id}">Listen</button><button type="button" class="${review}" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Transcribing…" : "Try again"}</button>`;
+}
+
+function lostHead(lost) {
+  return `<h2 class="big">${esc(lostTitle(lost))}</h2><p class="lead">${esc(lostDetail(lost))}</p><div class="acts home-acts">${lostActions(lost, true)}</div>`;
+}
+
 function lostRow(lost) {
-  const what = { note: "voice note", meeting: "meeting" }[lost.mode] || "dictation";
-  const many = lost.count > 1;
-  const title = many ? `${SPELLED[lost.count] || fmt(lost.count)} recordings weren’t written` : `A ${what} wasn’t written`;
-  const where = lost.app_name && lost.mode === "dictation" ? `, in ${lost.app_name}` : "";
-  const detail = many
-    ? `The sound of all of them is kept. The latest is from ${shortWhen(lost.created_at)}${where}.`
-    : `Its sound is kept: ${lost.seconds ? `${fmtSeconds(lost.seconds)}, ` : ""}${whenLong(lost.created_at).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}${where}.`;
-  const act = many
-    ? '<button type="button" class="btn" data-action="home-lost">See them</button>'
-    : `<button type="button" class="btn" data-action="home-listen" data-id="${lost.id}">Listen</button><button type="button" class="btn" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Writing it…" : "Try again"}</button>`;
-  return homeRow('<i class="lost-dot"></i>', esc(title), esc(detail), act);
+  return homeRow('<i class="lost-dot"></i>', esc(lostTitle(lost)), esc(lostDetail(lost)), lostActions(lost));
 }
 
 async function retryLost(id) {

@@ -281,3 +281,66 @@ return {strip,open:sheet,recovered,closed:!accessSheet.open,page:S.page,state:S.
     )
     assert "Access is ready" in result["recovered"] and result["closed"]
     assert result["state"] == "done" and result["asked"] == result["live"] == 0
+
+
+@pytest.mark.parametrize("skin", ["mac", "gnome"])
+def test_access_dialog_syncs_with_native_window_until_closed(tmp_path: Path, skin: str) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + f'root.dataset.skin = "{skin}";'
+        + """
+const style = {};
+accessSheet.style.setProperty = (k, v) => style[k] = v;
+service.permissions = undefined;
+setup.access = mac()
+  ? [{ key: "accessibility", state: "needed" }, { key: "microphone", state: "unasked" }]
+  : [{ key: "keyboards", state: "needed", command:"echo <local>" },
+     { key: "paste", state: "limited" }];
+await loadSetup();
+await click({action:"access-review"});
+accessInsets(222,52);
+accessInsets(NaN,Infinity);
+const opened = accessSheet.innerHTML;
+await click({action:"access-close"});
+accessInsets(0,0);
+return {style, opened, messages:H.posted.filter(m=>'accessSheet' in m),
+        closed:!accessSheet.open, requested:H.sent('/api/setup/access').length};
+""",
+        search="?shell=native",
+    )
+    assert result["messages"] == [{"accessSheet": True}, {"accessSheet": False}]
+    assert result["style"] == {"--access-left": "222px", "--access-top": "52px"}
+    assert result["closed"] and not result["requested"]
+    assert result["opened"].count('class="permit-action"') == 2
+    if skin == "gnome":
+        assert "echo &lt;local&gt;" in result["opened"] and "<local>" not in result["opened"]
+
+
+def test_access_recheck_explains_unchanged_or_failed_checks_inside_dialog(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+setup.access[0].state = "needed";
+await loadSetup();
+await click({action:"access-review"});
+await click({action:"access-recheck"});
+const same = accessSheet.innerHTML;
+setup.access[0].state = "allowed";
+await loadSetup();
+renderStatus();
+const ready = accessSheet.innerHTML;
+setup.access[0].state = "needed";
+await loadSetup();
+renderStatus();
+H.routes["/api/setup"] = () => ({ok:false,error:"Failed"});
+await click({action:"access-recheck"});
+return {same, ready, failed:accessSheet.innerHTML, asked:H.sent("/api/setup/access").length};
+""",
+    )
+    assert "No change" in result["same"]
+    assert "Access is ready" in result["ready"]
+    assert "No change" not in result["ready"]
+    assert "Couldn’t recheck access" in result["failed"]
+    assert not result["asked"]
