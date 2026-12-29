@@ -71,8 +71,10 @@ WRITES = {
     "/api/setup/live": ("setup_live", ("meter", "key", "words")),
     # Ask macOS only after the user chooses the permission's button in setup.
     "/api/setup/access": ("setup_access", ("key",)),
+    "/api/setup/reveal-app": ("setup_reveal_app", ()),
     "/api/setup/paste": ("setup_ask_to_paste", ()),
     "/api/setup/prompts": ("setup_prompts", ()),
+    "/api/setup/tones": ("setup_tones", ()),
     "/api/setup/restart": ("restart_service", ()),
     # What to keep: {"preset", "days"}, or one kind's days ({"setting", "days"}), and
     # {"confirmed"} once told what it deletes now.
@@ -111,7 +113,23 @@ RECORDING = "Talkies is recording or transcribing: restart it when that’s done
 
 
 def _setup_status(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
-    return service.first_run.status()
+    from .macos_bundle import launched_app
+
+    status = service.first_run.status()
+    if IS_MACOS and launched_app():
+        status["can_reveal_app"] = True
+    return status
+
+
+def _setup_reveal_app(_service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    """Show the actual responsible app, never a path supplied by the dashboard."""
+    from .companion import show_file
+    from .macos_bundle import launched_app
+
+    if not IS_MACOS or not (app := launched_app()):
+        raise ValueError("Open the installed Talkies app to check its permissions.")
+    show_file(app)
+    return {"ok": True}
 
 
 def _setup_mark(service: Any, request: dict[str, Any]) -> dict[str, Any]:
@@ -161,6 +179,10 @@ def _setup_access(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return service.first_run.ask_to_paste()
+
+
+def _setup_tones(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return service.first_run.preview_tones()
 
 
 def _setup_prompts(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
@@ -497,9 +519,11 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "setup_mark": _setup_mark,
     "setup_live": _setup_live,
     "setup_access": _setup_access,
+    "setup_reveal_app": _setup_reveal_app,
     "setup_did": _setup_did,
     "setup_ask_to_paste": _ask_to_paste,
     "setup_prompts": _setup_prompts,
+    "setup_tones": _setup_tones,
     "restart_service": _restart,
     "trouble_seen": lambda service, request: service.trouble_seen(str(request.get("short") or "")),
     "set_retention": _set_retention,

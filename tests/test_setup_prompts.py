@@ -233,3 +233,87 @@ def test_preview_endpoint_requires_the_dashboard_key_and_ignores_payload_paths(
         assert played == ["starting", "stopped"]
     finally:
         window.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["dictation", "note", "meeting"])
+def test_tone_preview_never_overlaps_a_recording(tmp_path, monkeypatch, mode):
+    instance = preview_service(tmp_path, monkeypatch)
+    instance.start(mode)
+    assert "Finish the recording" in instance.handle({"command": "setup_tones"})["error"]
+    instance.stop(cancelled=True)
+
+
+def test_tone_preview_reserves_capture_until_playback_really_finishes(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+
+    instance = preview_service(tmp_path, monkeypatch)
+    pending = Future()
+    entered = threading.Event()
+    answers = []
+
+    def sample():
+        entered.set()
+        return pending
+
+    monkeypatch.setattr(instance.speakers, "preview_tones", sample)
+    worker = threading.Thread(
+        target=lambda: answers.append(instance.handle({"command": "setup_tones"}))
+    )
+    worker.start()
+    try:
+        assert entered.wait(2)
+        assert instance.first_run.previewing and instance.active is None
+        for command in ("start", "record_note", "setup_prompts", "setup_tones"):
+            answer = instance.handle({"command": command})
+            assert not answer["ok"] and "playing" in answer["error"]
+        assert not instance.first_run.meter.in_use
+        pending.set_result(None)
+        worker.join(3)
+        assert answers == [{"ok": True}] and not instance.first_run.previewing
+        assert instance.active is None
+    finally:
+        if not pending.done():
+            pending.set_result(None)
+        worker.join(3)
+
+
+def test_failed_tone_preview_clears_reservation_and_surfaces_playback_error(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+
+    instance = preview_service(tmp_path, monkeypatch)
+    pending = Future()
+    pending.set_exception(OSError("Output is unavailable"))
+    monkeypatch.setattr(instance.speakers, "preview_tones", lambda: pending)
+    answer = instance.handle({"command": "setup_tones"})
+    assert not answer["ok"] and "Output is unavailable" in answer["error"]
+    assert not instance.first_run.previewing and instance.active is None
+
+
+def test_tone_endpoint_requires_dashboard_key_and_only_plays_fixed_pair(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+
+    from test_dashboard import TOKEN, _send_json
+
+    from talkies.dashboard import start_dashboard
+
+    instance = preview_service(tmp_path, monkeypatch)
+    played = []
+
+    def play():
+        played.append("pair")
+        done = Future()
+        done.set_result(None)
+        return done
+
+    monkeypatch.setattr(instance.speakers, "preview_tones", play)
+    window = start_dashboard(instance, port=0, token=TOKEN)
+    try:
+        with pytest.raises(HTTPError) as refused:
+            _send_json(f"{window.url}api/setup/tones", "POST", {}, {"X-Talkies-Token": "wrong"})
+        assert refused.value.code in (401, 403) and played == []
+        assert _send_json(f"{window.url}api/setup/tones", "POST", {"path": "/private.wav"}) == {
+            "ok": True
+        }
+        assert played == ["pair"] and instance.active is None
+    finally:
+        window.shutdown()

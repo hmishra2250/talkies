@@ -42,6 +42,7 @@ def test_x11_session_type_wins_over_a_stray_wayland_socket() -> None:
 
 
 def test_hold_key_advice_names_the_group_command(monkeypatch) -> None:
+    monkeypatch.setattr(wayland, "in_input_group", lambda: False)
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
     assert "sudo usermod -aG input $USER" in wayland.hold_key_advice()
     monkeypatch.setattr(wayland, "listed_in_input_group", lambda: True)

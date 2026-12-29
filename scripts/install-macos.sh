@@ -42,13 +42,12 @@ cat <<'MESSAGE'
 
 Talkies is in your menu bar and opens when you log in.
 
-macOS asks for three permissions, each for "Talkies":
-  • Input Monitoring  (hearing the hold key)
-  • Accessibility     (pasting, and keeping fn and Esc to Talkies while you dictate)
-  • Microphone        (asked on your first recording)
-The Talkies menu bar menu shows which are missing and opens the right System Settings pane.
-If one is allowed and still shown as missing, macOS has not told Talkies yet: run
-  talkies restart
+Open Talkies to check Accessibility for pasting, Input Monitoring if needed, and
+Microphone when you test it or record. Approve each request in macOS.
+After reinstalling, choose Fix access in the Talkies window. If Talkies is missing
+from a keyboard permission list, choose Request again. Under “Can’t find Talkies?”
+choose Show in Finder to locate this copy.
+If the switch is already on, turn it off and on again, then choose Check again.
 
 Hold fn, speak, and let go to paste. Press fn+Space for hands-free and fn to finish; Esc cancels.
 Control+Command+V pastes the last transcript again, Control+Command+C copies it.

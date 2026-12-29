@@ -44,7 +44,7 @@ def listen(mac):
         listener = macos.MacHotkeyListener(said.append, **options)
         listener.start()
         started.append(listener)
-        assert eventually(lambda: mac.made)
+        assert eventually(listener._tap_ready.is_set)
         time.sleep(0.03)
         return listener, said
 
@@ -176,7 +176,7 @@ def test_a_tap_that_will_not_come_back_on_is_made_again(mac, listen):
     assert eventually(lambda: said == ["start"])
 
 
-def test_a_tap_macos_makes_and_turns_off_at_once_is_no_leave_to_listen(mac, listen, caplog):
+def test_missing_access_never_creates_a_tap_even_if_macos_would_make_one(mac, listen, caplog):
     """Without Input Monitoring: Talkies took it for allowed, and made and logged it for ever."""
 
     caplog.set_level("INFO", "talkies")
@@ -191,9 +191,10 @@ def test_a_tap_macos_makes_and_turns_off_at_once_is_no_leave_to_listen(mac, list
     assert seen == {("off", False)}
     assert mac_keys.permission_state(listener)["input_monitoring"] == "missing"
     lines = [record.getMessage() for record in caplog.records]
-    assert sum("as soon as it is made" in line for line in lines) == 1
-    assert sum("turned the key event tap off" in line for line in lines) == 1
-    assert sum("Key event tap at the" in line for line in lines) <= 2
+    assert not mac.made and not mac.asked
+    assert sum("as soon as it is made" in line for line in lines) == 0
+    assert sum("turned the key event tap off" in line for line in lines) == 0
+    assert sum("Key event tap at the" in line for line in lines) == 0
     mac.input_monitoring = True
     assert eventually(lambda: listener.tap_state == "partly" and listener.running)
     assert listener.tap_error is None
@@ -465,3 +466,15 @@ def test_command_c_is_as_pressed_when_copies_go_nowhere_or_shift_is_held(mac, li
     mac.flags_to_app.clear()
     mac.press(KEY_C)
     assert _to_app(mac, KEY_C) & GENERIC[FN]
+
+
+def test_accessibility_granted_after_waiting_retries_the_strongest_tap(mac, listen):
+    mac.accessibility = mac.input_monitoring = False
+    listener, said = listen()
+    assert not mac.made
+    listener._weakest = 2  # a previous listener had fallen back to listen-only
+    mac.accessibility = True
+    assert eventually(lambda: listener.tap_state == "working")
+    assert mac.made[0] == ("HID", "Default")
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])

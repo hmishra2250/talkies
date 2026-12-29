@@ -4,7 +4,7 @@
 
 /* A sheet that lies over the page has all the keys, also while nothing in it has the focus: none of
    the page's own may do something to what is behind it. Asked here, before any of them is told. */
-const SHEETS = [shareSheet, clipSheet, checkSheet, redactSheet, answererSheet, callSheet, recordSheet];
+const SHEETS = [shareSheet, clipSheet, checkSheet, redactSheet, answererSheet, callSheet, recordSheet, accessSheet];
 function keyForSheet(event) {
   const over = SHEETS.find((sheet) => sheet.open);
   if (over && !over.contains(event.target)) event.stopPropagation(); // Escape still closes it: the browser does that
@@ -89,6 +89,10 @@ function boot() {
   nodes.player.addEventListener("ended", () => {
     S.playing = null;
     paintPlayer();
+  });
+  // System Settings can cover the window without hiding its web view.
+  window.addEventListener("focus", () => {
+    if (!document.hidden) refreshAccess();
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) poll();

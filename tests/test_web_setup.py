@@ -80,7 +80,9 @@ return { fresh, again, inUse };
     )
     assert result["fresh"] == {"setup": True, "step": "access", "marked": "started"}
     assert result["again"] == {"setup": True, "done": ["model", "microphone"]}
-    assert result["inUse"]["setup"] is False and "and talk" in result["inUse"]["home"]
+    assert result["inUse"]["setup"] is False
+    assert "Finish setting up dictation" in result["inUse"]["home"]
+    assert "and talk" not in result["inUse"]["home"]
     assert result["inUse"]["marked"] == ""
 
 
@@ -686,6 +688,7 @@ def test_a_permission_ticks_itself_and_a_restart_is_asked_for_only_when_needed(
         + """
 const look = async () => { S.setupAt = 0; await H.advance(600); };
 await open();
+await click({action:"access-help"});
 const first = { status: part("status-access"), main: part("step-main") };
 setup.access[0].state = setup.access[1].state = "allowed";
 setup.talk_key.needs_restart = true;
@@ -700,7 +703,7 @@ return { first, stuck, fine: { main: part("step-main"), done: done() } };
     assert 'data-action="setup-access" data-key="input_monitoring"' in result["first"]["main"]
     # An update can leave a switch on that no longer counts, and nothing in macOS says so.
     assert "Turn its switch off and on again" in result["first"]["main"]
-    assert "won’t let Talkies hear keys until it starts again" in result["stuck"]["main"]
+    assert "Restart Talkies to use the new permissions" in result["stuck"]["main"]
     assert "needs a restart" in result["stuck"]["status"]
     assert "access" not in result["stuck"]["done"]
     assert "Restart" not in result["fine"]["main"] and "access" in result["fine"]["done"]
@@ -725,7 +728,7 @@ return { access, key: part("step-state") };
     )
     access = result["access"]
     assert "Starting again" in access["status"] and "access" not in access["done"]
-    assert "Accessibility is on. Talkies is starting again to use it" in access["line"]
+    assert "Talkies is starting again to apply the permission change" in access["line"]
     assert "Restart Talkies" not in access["main"] and "Restart Talkies" not in result["key"]
 
 

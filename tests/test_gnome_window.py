@@ -918,3 +918,13 @@ def test_the_window_steps_back_while_the_palette_is_open_and_keeps_its_sub_page(
     assert bridge.aside and bridge.back and bridge.heading()[0] == "Slack"
     bridge.receive({"aside": False, "taken": True})
     assert not bridge.aside
+
+
+def test_connection_recovery_removes_only_the_matching_queued_error() -> None:
+    bridge, _, _ = make_bridge()
+    bridge.receive({"toast": {"text": "Talkies isn’t answering", "tone": "error"}})
+    bridge.receive({"toast": {"text": "Couldn’t save the change", "tone": "error"}})
+    bridge.receive({"toast": {"text": "Copied", "tone": "ok"}})
+    bridge.receive({"connectionRestored": True})
+    assert bridge.errors == ["Couldn’t save the change"]
+    assert bridge.toasts == ["Copied"] and bridge.connection_restored

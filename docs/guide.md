@@ -31,8 +31,10 @@ Codex have their own sign-in and usage terms.
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
 window and carry on later: it opens where you left off. **Go through setup again**, in Settings
 under General, starts with a review of your speech model. You can use the downloaded files
-and keep your existing settings and History. If dictation loses access after an update, choose
-**Check dictation** on Home to review just the model, permissions, microphone, key and paste.
+and keep your existing settings and History. If a permission is missing, choose
+**Fix access** at the top of the window. Talkies checks the features you use, including
+after an update or reinstall. **Check again** refreshes the status without opening the
+microphone or asking the system for permission.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
 - **Speech model.** Choose your language before downloading. For Hindi or Hinglish, choose
@@ -43,19 +45,20 @@ and keep your existing settings and History. If dictation loses access after an 
   is optional. If the files arrived but the model failed to load, **Try again** uses the
   files on this computer.
 - **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland). On a Mac, choose
-  **Request access** for each missing permission, then **Open Settings** if needed. Each
-  is ticked within a few seconds of being allowed, and Talkies starts hearing the talk key without
-  a restart where the system lets it. Where macOS only tells an app when it starts, Talkies starts
-  again by itself, and the page says so. On Wayland, joining the `input` group needs you to log
-  out and back in ([what each is for](#wayland)).
+  **Request access** for a missing keyboard permission, then **Open Settings** if needed.
+  Approve access in macOS and return to Talkies. The list updates automatically.
+  See [Mac permission recovery](#macos) if a switch is already on or Talkies is missing.
+  On Wayland, the hold key and pasting have separate checks. The toggle shortcut works
+  without joining the `input` group. See [Wayland](#wayland) for details.
 - **Microphone.** Choose one, and a line moves as you talk. The microphone is open only while this
   step is on screen, three minutes at most, and the sound is measured and dropped: nothing is
   recorded or saved.
-- **Talk key.** Press it to light up the keycap. Choose **Hear voice prompts** to preview
-  the two English phrases without recording or changing a setting. All three feedback
-  options start off.
+- **Talk key.** Press it to light up the keycap. Choose **Play tones** or **Hear voice
+  prompts** to preview the sounds without recording or changing a setting.
   - **Start and stop tones** gives you a rising tone when the mic is ready and a falling
-    tone when capture ends. Try these during **Try it**.
+    tone when capture ends. Tones are on for new installations. Existing settings are
+    preserved, including older configurations that had no tone setting. Both spoken
+    options start off.
   - **Spoken recording prompts** says “Starting recording” before opening the mic for a
     voice note or a dictation started hands-free. Wait for the recording indicator or the
     rising tone before speaking. “Recording stopped” replaces the falling tone. Check the
@@ -2632,14 +2635,31 @@ The permissions macOS asks for depend on the features you use.
 | **System Audio Recording** | capturing what the Mac plays in meetings | the first time a sound check or meeting uses the built-in call input |
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |
 
-[Setup](#setting-up) and the menu bar menu list the permissions with a check mark; choose a missing
-one to open the right pane of System Settings → Privacy & Security. The talk key starts working a
-couple of seconds after you allow it. macOS can tell an app of Accessibility only when it starts, so
-Talkies then starts again by itself, once it isn't recording or transcribing. That takes a few
-seconds, and its window says so meanwhile. If the key still does nothing, press **Restart Talkies**
-in setup, or run `talkies restart`. A switch that is on while Talkies says the permission is missing
-belongs to the version before an update: turn it off and on again. `talkies doctor` reports what the
-running app has. Talkies checks **System Audio Recording** when a meeting starts and says so if it
+Open **Talkies** from Applications or Spotlight to see the window. Closing the window
+leaves Talkies in the menu bar. Command+Q quits the app. If Spotlight cannot find a
+replacement, open the installed copy from Applications once. Talkies checks its search
+registration there. Spotlight may take time to index it. If search still misses it,
+try `open -a Talkies` in Terminal. If `mdutil -s /System/Volumes/Data` says the index is
+read-only, check available disk space. Talkies cannot make the system index writable.
+
+If an update or reinstall interrupts dictation, choose **Fix access** at the top of the
+window. The checklist opens over your current page. Your settings, models and History stay in place.
+
+1. Choose **Request access** beside the missing permission. Follow the macOS prompt or
+   select **Open Settings**. Choose **Test mic** for a microphone you have never used.
+2. If a keyboard permission is missing from the list, choose **Request again**. Open
+   **Can’t find Talkies?** then **Show in Finder**. If System Settings offers **+**, select the running
+   copy and add it. See [Apple’s Accessibility instructions](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
+3. If an old switch is still on, turn it off and on again. Return to Talkies or choose
+   **Check again**. Talkies waits for active work to finish before restarting to pick up
+   a new grant. If the talk key still fails, choose **Restart Talkies** and test the key.
+   `talkies doctor` reports the running app’s access.
+
+A locally built, ad-hoc signed replacement can have a different
+[code identity](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements).
+Only macOS can approve access for that copy.
+
+Talkies checks **System Audio Recording** when a meeting starts and says so if it
 is missing. Without **Microphone** a recording doesn't start, and Talkies names the setting to turn
 on. **Screen Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
 [Screen context](#screen-context)).
@@ -2801,9 +2821,28 @@ System packages may require your `sudo` password. The Talkies daemon runs as you
 `talkies dashboard` opens the window, the first time on its [setup](#setting-up).
 For the self-contained `.deb`, see [distribution.md](distribution.md#linux).
 
+### Reinstall and check access
+
+A reinstall keeps your settings, History, saved audio and downloaded models. Run the installer
+again to refresh the app launcher, shortcuts and background service. An active recording or
+meeting work prevents the speech service from restarting. Finish that work, then run
+`talkies restart` to use the new version.
+
+The source installer puts the launcher and icon under `XDG_DATA_HOME` and the user service under
+`XDG_CONFIG_HOME`, using `~/.local/share` and `~/.config` when those variables are unset. If Talkies
+is missing from the app grid after moving an installation, run `talkies install` from the new
+installation. A packaged install uses its supplied system launcher and service instead.
+Uninstall also recognizes launcher files left in the older default locations.
+
+Check **Keyboard and pasting** in setup after a reinstall or a new desktop login. A remembered
+Wayland grant can expire or be revoked. Choose **Ask now** or **Ask again** to request it from
+the current desktop, then confirm Clipboard Access. Until pasting is allowed, review and paste
+the copied text yourself. If the service reports no desktop session, open Talkies from this
+login's app launcher and run `talkies doctor` to check the session and required packages.
+
 ### Wayland
 
-Two things need you once:
+The access you need depends on whether you use automatic pasting and a held talk key:
 
 - **Pasting.** When Talkies starts, GNOME asks to allow remote interaction. Turn on **Allow
   Remote Interaction**, keep **Allow Clipboard Access** and **Remember This Selection** on, and
@@ -2813,15 +2852,19 @@ Two things need you once:
   message saying so, until you choose **Ask now** in [setup](#setting-up) or run `talkies restart`.
   If only the keyboard was shared and no clipboard fallback is available, choose **Ask again**
   to request a new session with Clipboard Access.
-- **The talk key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
-  keyboards' device files, which needs the `input` group:
+- **The held talk key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
+  keyboards' device files, which needs the `input` group. If you turn hold-to-talk off, setup
+  stops asking for this access. Ctrl+Super+Space starts and stops without it:
 
   ```bash
   sudo usermod -aG input $USER    # then log out and back in
   ```
 
-  If the talk key still isn't heard after that, restart the computer: a login right after logging
-  out can keep the old one's groups.
+  Setup distinguishes membership added since login from a process already in the group.
+  Log out and back in when setup asks. If the old login's groups are still in use, restart
+  the computer. If setup says the current process is already in the group, check that a
+  keyboard is connected and its device is readable. Repeated logouts cannot repair that
+  device problem. Ctrl+Super+Space remains available.
 
   This lets programs you run read all keyboards. Talkies only reads: it watches for the hold
   key and the keys that go with it, and keeps and logs no other key. With **Talk with a mouse
@@ -2940,7 +2983,7 @@ Useful defaults:
 | `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
-| `behavior.sound_cues` | `false` | Short tones when the microphone is ready and when capture ends for dictation, commands and voice notes. A spoken stop replaces the falling tone |
+| `behavior.sound_cues` | `true` for a fresh install | Short tones when the microphone is ready and when capture ends for dictation, commands and voice notes. A spoken stop replaces the falling tone. Existing choices stay unchanged, and older files without this option stay quiet. Check your output with Settings → Speech → Play tones. |
 | `behavior.spoken_cues` | `false` | Spoken start and stop for voice notes and dictation started hands-free. Held dictation and commands use short tones |
 | `behavior.meeting_prompts` | `false` | Spoken start and stop for meetings, including automatic recordings |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |

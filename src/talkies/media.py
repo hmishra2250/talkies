@@ -126,6 +126,16 @@ class Speakers:
     def play(self, cue: str) -> Future[None]:
         return self._worker.submit(self._guard, lambda: self._play(cue))
 
+    def preview_tones(self) -> Future[None]:
+        """An explicit sample on the sound worker. Playback failures reach the page."""
+
+        def play_pair() -> None:
+            self._play("start", preview=True)
+            time.sleep(0.12)
+            self._play("stop", preview=True)
+
+        return self._worker.submit(play_pair)
+
     def meeting_prompt(self, word: Literal["starting", "stopped"]) -> None:
         """Play a fixed phrase with the capture lock held and all recording inputs closed.
 
@@ -150,16 +160,27 @@ class Speakers:
         except Exception:
             LOG.warning("Could not play the recording prompt", exc_info=True)
 
-    def _play(self, cue: str) -> None:
+    def _play(self, cue: str, *, preview: bool = False) -> None:
         command = None if IS_MACOS else player()
         if not IS_MACOS and command is None:
-            return
+            raise OSError("No audio player found. Install pw-play, paplay or aplay.")
         path = self._cue_path(cue)
         if IS_MACOS:
             sound = self._mac_sounds.get(cue) or _mac_sound(path)
             self._mac_sounds[cue] = sound  # kept: a released NSSound stops playing
+            if sound is None:
+                raise OSError("The recording tone could not be loaded.")
             sound.stop()
-            sound.play()
+            if not sound.play():
+                raise OSError("The audio output could not play the recording tone.")
+        elif preview:
+            # A successfully spawned player may still fail to open its output device.
+            # Only a preview waits for it to exit. Normal cues must not delay the hush.
+            try:
+                subprocess.run([*command, str(path)], capture_output=True, timeout=2.5, check=True)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                raise OSError("The audio output could not play the recording tone.") from exc
+            return
         else:
             self._players = [process for process in self._players if process.poll() is None]
             self._players.append(_spawn([*command, str(path)]))

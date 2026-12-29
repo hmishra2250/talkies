@@ -5,10 +5,13 @@
 // Longer than a very busy computer needs to say that all is well.
 const HEALTH_MS = 8000;
 
-async function loadHealth() {
+let healthAsked = 0;
+async function loadHealth({ refreshSetup = true } = {}) {
+  const asked = ++healthAsked;
   const previousDownload = S.service?.model_download?.state;
   try {
     const response = await getJson("/api/health", { within: HEALTH_MS });
+    if (asked !== healthAsked) return;
     // "busy" is also true for the moment the service answers another request of this page: it is
     // a recording being written after one was made, or when it still is at the next look.
     const before = S.service;
@@ -26,6 +29,7 @@ async function loadHealth() {
       }
     }
   } catch {
+    if (asked !== healthAsked) return;
     if (!S.offline) S.awaySince = Date.now();
     S.offline = true;
   }
@@ -47,7 +51,7 @@ async function loadHealth() {
   noteUpdate(S.service?.update);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
-    S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
+    S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.needs_restart, S.service?.screen_recording,
     S.service?.model, S.service?.model_ready, S.service?.model_needed, S.service?.model_size, S.service?.model_upgrade,
     S.service?.model_download_for, download?.model, download?.state, download?.done, download?.total, download?.percent, download?.error, download?.load_failed, S.service?.meaning,
   ]);
@@ -58,6 +62,8 @@ async function loadHealth() {
     const finishedDownload = previousDownload !== download?.state && (download?.state === "done" || download?.load_failed);
     if (S.speech && (S.page === "settings" || (finishedDownload && region("setup") && !S.setupSavingSpeech))) loadSpeech();
   }
+  // Permission changes also matter while History or another working page stays open.
+  if (refreshSetup && !S.offline && S.page !== "home" && Date.now() - (S.setupAt || 0) > SETUP_STATUS_MS) await loadSetup();
 }
 
 // Nobody answers for some seconds while Talkies starts again, and that is no fault: after an update,
@@ -77,9 +83,9 @@ function startingAgain() {
   const told = S.starting.at > 0 && now - S.starting.at < TOLD_MS;
   const busy = S.service?.state === "recording" || S.transcribing || now - S.starting.since > AWAY_MS;
   if (told && busy && !S.offline) {
-    return { waits: true, line: "Accessibility is on. Talkies starts again to use it, once it has finished what it is doing." };
+    return { waits: true, line: "Talkies will restart to apply the permission change when the current task finishes." };
   }
-  if (told) return { title: "Talkies is starting again", detail: "It takes a few seconds", line: "Accessibility is on. Talkies is starting again to use it, which takes a few seconds." };
+  if (told) return { title: "Talkies is starting again", detail: "It takes a few seconds", line: "Talkies is starting again to apply the permission change, which takes a few seconds." };
   if (S.offline && now - S.awaySince < AWAY_MS) return { title: "Talkies isn’t answering", detail: "It may be starting again", line: "Talkies isn’t answering. It may be starting again, which takes a few seconds." };
   return null;
 }

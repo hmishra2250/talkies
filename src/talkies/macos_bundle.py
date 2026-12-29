@@ -439,6 +439,51 @@ def assemble_bundled_app(
     return destination
 
 
+def launched_app() -> Path | None:
+    """The responsible bundle, including the local launcher with an external Python."""
+    app = running_bundle()
+    if app is None:
+        origin = os.environ.get("TALKIES_APP_BUNDLE")
+        if not origin:
+            return None
+        app = Path(origin)
+    if app.is_absolute() and app.suffix == ".app" and (app / "Contents/MacOS/Talkies").is_file():
+        return app
+    return None
+
+
+def register_app(app: Path) -> None:
+    """Refresh only this copy. A Launch Services entry does not imply a Spotlight result."""
+    register = (
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+        "/Support/lsregister"
+    )
+    for command in ([register, "-f", str(app)], ["/usr/bin/mdimport", "-i", str(app)]):
+        try:
+            subprocess.run(command, capture_output=True, check=False, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            # Disabled Spotlight, or no registration tool. Neither should break installation.
+            continue
+
+
+def refresh_discovery(app: Path) -> None:
+    """Handle Finder installs and replacements. Never promote a DMG, build or backup copy."""
+    if app.parent not in (Path("/Applications"), Path.home() / "Applications"):
+        return
+    try:
+        lookup = subprocess.run(
+            ["/usr/bin/mdls", "-raw", "-name", "kMDItemCFBundleIdentifier", str(app)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if lookup.returncode or lookup.stdout.strip() != BUNDLE_ID:
+        register_app(app)
+
+
 def build_app(
     destination: Path | None = None,
     *,
@@ -463,6 +508,8 @@ def build_app(
     icon = icon_source()
     stamp = fingerprint(plist, source, icon_digest(icon))
     if not force and app.exists() and _existing_fingerprint(app) == stamp and _signature_valid(app):
+        if register:
+            register_app(app)
         return app
 
     app.parent.mkdir(parents=True, exist_ok=True)
@@ -513,13 +560,8 @@ def build_app(
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-    # Tell LaunchServices about the new bundle so `open -a Talkies` finds it immediately.
-    lsregister = (
-        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
-        "/Support/lsregister"
-    )
-    if register and Path(lsregister).exists():
-        subprocess.run([lsregister, "-f", str(app)], capture_output=True, check=False)
+    if register:
+        register_app(app)
     return app
 
 

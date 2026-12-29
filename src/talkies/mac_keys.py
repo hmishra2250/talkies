@@ -9,7 +9,7 @@ microphone or posts a key, except request_permission.
 Three things about macOS shape it. The CGPreflight... calls keep the answer they gave when
 the process began, so a permission given since shows only in what then works (measured by others
 on 27.2). AXIsProcessTrusted did the same to Talkies' service on 26.5: a minute after Accessibility
-was allowed it was still told no, and the next process yes at once; control_allowed_since asks from
+was allowed it was still told no, and the next process yes at once; keyboard_allowed_since asks from
 such a one. And from 27.3 the user can let an app control only chosen apps: AXIsProcessTrusted
 still says yes, but an active event tap hears nothing and keys posted at the HID level are dropped.
 Talkies was written on macOS 26, where neither the setting nor its constants exist, so that part
@@ -200,33 +200,45 @@ def control_access(services: Any = None, every_app: Any = _every_app_option) -> 
     return "granted" if services.AXIsProcessTrustedWithOptions({key: value}) else "limited"
 
 
-_ASK_AFRESH = """
+_ASK_KEYBOARD_AFRESH = """
 import ctypes
 frameworks = "/System/Library/Frameworks/"
 services = ctypes.CDLL(frameworks + "ApplicationServices.framework/ApplicationServices")
 services.AXIsProcessTrusted.restype = ctypes.c_bool
 print(int(services.AXIsProcessTrusted()))
+quartz = ctypes.CDLL(frameworks + "CoreGraphics.framework/CoreGraphics")
+quartz.CGPreflightListenEventAccess.restype = ctypes.c_bool
+print(int(quartz.CGPreflightListenEventAccess()))
 """
 
 
-def control_allowed_since(run: Any = subprocess.run) -> bool:
-    """Whether Accessibility was allowed after this process began, which macOS may never tell it.
-    Asked from a new process, which counts as Talkies as this one does: 0.04 s, and only while
-    the answer here is no."""
+def keyboard_allowed_since(run: Any = subprocess.run) -> tuple[bool, bool]:
+    """Accessibility and Input Monitoring newly allowed, read without requesting either.
 
-    if control_access() != "missing":
-        return False
+    Both questions share one fresh process. Accessibility is enough for an active listener,
+    so an old Input Monitoring answer alone never calls for a restart when control is granted.
+    """
+
+    control = control_access()
+    if control == "granted":
+        return False, False
+    listening = listening_access()
     try:
         answer = run(
-            [sys.executable, "-I", "-S", "-B", "-c", _ASK_AFRESH],
+            [sys.executable, "-I", "-S", "-B", "-c", _ASK_KEYBOARD_AFRESH],
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return False
-    return answer.stdout.strip() == "1"
+        return False, False
+    if answer.returncode != 0:
+        return False, False
+    values = answer.stdout.split()
+    if values not in (["0", "0"], ["0", "1"], ["1", "0"], ["1", "1"]):
+        return False, False
+    return control == "missing" and values[0] == "1", not listening and values[1] == "1"
 
 
 def can_post_keys() -> bool:

@@ -145,6 +145,7 @@ def service(tmp_path: Path, monkeypatch) -> TalkiesService:
     # Voices are told apart only where a test asks for it (the models may be on this machine).
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: False)
     instance = TalkiesService(Config())
+    instance.config.behavior.sound_cues = False  # Processing tests choose desktop audio explicitly.
     instance.recorder = FakeRecorder()
     instance.transcriber = FakeTranscriber()
     instance.injector = FakeInjector()

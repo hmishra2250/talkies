@@ -171,7 +171,7 @@ return { before, after: part("home-fix"), top: part("home-top"),
 
 
 def test_a_microphone_that_macos_refuses_is_said_on_home(tmp_path: Path) -> None:
-    """The banner above the page knows of the other two permissions only."""
+    """The banner shows a denied or pending microphone once, with the right action."""
 
     result = run_page(
         tmp_path,
@@ -181,18 +181,23 @@ service = { ...service, permissions: { input_monitoring: true, accessibility: tr
 setup.access = [{ key: "input_monitoring", state: "allowed" },
   { key: "accessibility", state: "allowed" }, { key: "microphone", state: "needed" }];
 await open();
-const refused = part("home-fix");
+await click({action:"access-review"});
+const refused = accessSheet.innerHTML;
+await click({action:"access-close"});
 setup.access[2].state = "unasked";
 await open();
-return { refused, unasked: part("home-fix") };
+await click({action:"access-review"});
+return { refused, unasked: accessSheet.innerHTML, banner: nodes.banner.innerHTML,
+  extra: part("home-fix") };
 """,
     )
-    assert "Dictation needs permission" in result["refused"]
-    assert "Microphone" in result["refused"]
-    assert 'data-action="setup-repair"' in result["refused"]
-    assert "paste" not in result["refused"] and "talk key" not in result["refused"]
-    assert "Microphone access not requested" in result["unasked"]
-    assert 'data-action="setup-repair"' in result["unasked"]
+    assert (
+        "Privacy_Microphone" in result["refused"] and "access-microphone" not in result["refused"]
+    )
+    assert "Test mic" in result["unasked"] and "access-microphone" in result["unasked"]
+    assert "Privacy_Microphone" not in result["unasked"]
+    assert "Microphone" in result["banner"] and "access-review" in result["banner"]
+    assert "access-review" not in result["extra"] and "Privacy_" not in result["banner"]
 
 
 def test_the_last_dictations_are_copied_by_button_and_by_number(tmp_path: Path) -> None:

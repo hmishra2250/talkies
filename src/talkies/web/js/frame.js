@@ -345,10 +345,10 @@ function renderStatus() {
     title = failed ? "Couldn’t load the speech model" : "Almost ready";
     detail = failed ? "Try loading it again" : availableCachedModels(S.speech).length
       ? "Choose a speech model" : "Download the speech model";
-  } else if (blocker === "access") {
+  } else if (dictationAccess().length || service.needs_restart || S.setup?.talk_key?.needs_restart) {
     state = "busy"; // the key it would name isn't heard yet
     title = "Almost ready";
-    detail = S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : mac() ? "Permissions still needed" : "Keyboard and pasting still needed";
+    detail = service.needs_restart || S.setup?.talk_key?.needs_restart ? "Talkies needs a restart" : mac() ? "Permissions still needed" : "Keyboard and pasting still needed";
   } else if (blocker === "key" || S.setup?.talk_key?.on === false) {
     state = "busy";
     title = S.setup.talk_key.on ? "Check your talk key" : "Talk key off";
@@ -372,9 +372,44 @@ function renderStatus() {
   renderBanner();
 }
 
+// Required dictation access stays visible after setup, on every page.
+function dictationAccess() {
+  const keys = new Set(["accessibility", "input_monitoring", "microphone", "keyboards", "paste"]);
+  const rows = new Map((S.setup?.access || []).filter((item) => keys.has(item.key)).map((item) => [item.key, item]));
+  for (const [key, granted] of Object.entries(S.service?.permissions || {})) {
+    if (keys.has(key) && granted === false) rows.set(key, { ...rows.get(key), key, state: "needed" });
+  }
+  if (S.setup?.talk_key?.on === false && S.setup.talk_key.paste === false) rows.delete("accessibility");
+  return [...rows.values()].filter((item) => item.state !== "allowed" &&
+    !(S.setup?.talk_key?.on === false && ["input_monitoring", "keyboards"].includes(item.key)));
+}
+
+function accessWarning(items) {
+  const key = items[0].key;
+  const single = { accessibility: "Allow Accessibility to paste", input_monitoring: "Allow Input Monitoring for the talk key",
+    microphone: "Microphone access needed", keyboards: "Keyboard access needed", paste: "Paste access needed" };
+  const label = items.length === 1 ? single[key] : `Dictation needs ${items.length} permissions`;
+  return `<button type="button" class="access-blocker" data-action="access-review" aria-haspopup="dialog">${svg("access")}<span>${label}</span><b>Fix access${svg("forward")}</b></button>`;
+}
+
+let accessChecking = null;
+async function refreshAccess({ report = false } = {}) {
+  if (accessChecking) return accessChecking;
+  accessChecking = Promise.all([loadHealth({ refreshSetup: false }), loadSetup()]);
+  renderBanner();
+  try {
+    const [, checked] = await accessChecking;
+    if (report && checked === false) showToast("Couldn’t recheck access. Try again.", "error");
+  } finally {
+    accessChecking = null;
+    renderStatus();
+    if (S.page === "home") updateHome();
+  }
+}
+
 function renderBanner() {
   const service = S.service || {};
-  const missing = Object.entries(service.permissions || {}).filter(([, granted]) => !granted);
+  const missing = dictationAccess();
   let html = "";
   let tone = "info";
   const starting = startingAgain();
@@ -385,15 +420,11 @@ function renderBanner() {
     html = `<span>Talkies isn’t responding. ${
       mac() ? `Open Talkies from Applications${hasCommand() ? ", or run <code>talkies restart</code>" : ""}` : "Run <code>talkies restart</code>"
     }.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
-  } else if (service.needs_restart && !region("setup")) {
-    html = `<span>Accessibility is on, but Talkies has to start again to use it.</span>${restartButton(true)}`;
-  } else if (missing.length && !region("setup") && !(S.page === "home" && setupBlocker() === "access")) {
-    // Setup has a step for them, which says more than this line can.
-    const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
-    // With Accessibility the talk key is heard as well. An update that changes the app leaves the
-    // switch on, and it no longer counts: nothing else would say why.
-    const pane = missing.some(([key]) => key === "accessibility") ? "Privacy_Accessibility" : "Privacy_ListenEvent";
-    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste. If the switch is on already, turn it off and on again.</span><a class="btn pri" href="${PRIVACY}${pane}">Open Settings</a>`;
+  } else if ((service.needs_restart || S.setup?.talk_key?.needs_restart) && !region("setup")) {
+    html = `<span>Restart Talkies to use keyboard access.</span>${restartButton(true)}`;
+  } else if (missing.length && !region("setup")) {
+    tone = "access";
+    html = accessWarning(missing);
   } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
     // The offer on the pill hides itself; here it stays for as long as the call does. Those two
     // pages say it themselves.
@@ -410,6 +441,7 @@ function renderBanner() {
   } else if (service.update?.waiting) {
     html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }
+  if (accessSheet.open) drawAccessSheet();
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;
   if (html) draw(nodes.banner, html); // said again, and its button replaced, only when it changes

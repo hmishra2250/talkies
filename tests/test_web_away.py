@@ -57,9 +57,9 @@ const gone = await look();
 return { asks, told, away, help, gone };
 """,
     )
-    assert "Talkies needs Accessibility" in result["asks"]["says"]
+    assert "Accessibility" in result["asks"]["says"] and "Fix access" in result["asks"]["says"]
     for now in (result["told"], result["away"]):
-        assert "Accessibility is on. Talkies is starting again to use it" in now["says"]
+        assert "Talkies is starting again to apply the permission change" in now["says"]
         assert (now["tone"], now["state"]) == ("info", "busy")
         assert now["title"] == "Talkies is starting again" and FAULT not in now["says"]
     assert "Talkies is starting again" in result["help"]
@@ -112,10 +112,10 @@ later(21);
 return { recording, over, held: await look() };
 """,
     )
-    waits = "Talkies starts again to use it, once it has finished what it is doing"
+    waits = "Talkies will restart to apply the permission change when the current task finishes"
     assert waits in result["recording"]["says"]
     assert result["recording"]["title"] == "Recording a meeting"  # and the page still shows it
-    assert "Talkies is starting again to use it" in result["over"]["says"]
+    assert "Talkies is starting again to apply the permission change" in result["over"]["says"]
     assert waits in result["held"]["says"]  # something else keeps it
 
 
@@ -140,7 +140,7 @@ return { asks, pressed, after: nodes.banner.innerHTML };
 """,
     )
     says = result["asks"]["says"]
-    assert "Accessibility is on, but Talkies has to start again to use it." in says
+    assert "Restart Talkies to use keyboard access." in says
     assert "Restart Talkies" in says and "off and on" not in says  # that wouldn't help
     assert "Restarting…" in result["pressed"] and "disabled" in result["pressed"]
     assert "Restart Talkies" in result["after"]
@@ -164,10 +164,21 @@ def test_a_missing_permission_opens_its_list_and_says_what_a_switch_already_on_m
 ) -> None:
     result = run_page(
         tmp_path,
-        WINDOW + f"for (const key of {missing}) permissions[key] = false;\nreturn look();",
+        WINDOW
+        + f"const missing = {missing};"
+        + """
+for (const key of missing) permissions[key] = false;
+H.routes["/api/setup"]=()=>({ok:true,state:"done",access:missing.map(key=>({key,state:"needed"})),talk_key:{on:true}});
+H.routes["/api/setup/access"]=()=>({ok:true});
+await look(); await loadSetup(); await setupAction("access-review",{});
+await setupAction("access-help",{});
+await setupAction("setup-access",{dataset:{key:missing[0]}});
+return {says:accessSheet.innerHTML,home:nodes.banner.innerHTML};
+""",
     )
-    assert f"Talkies needs {names} to hear the talk key and paste." in result["says"]
-    assert "If the switch is on already, turn it off and on again." in result["says"]
+    for label in names.split(" and "):
+        assert f"<b>{label}</b>" in result["says"]
+    assert "Turn its switch off and on again" in result["says"] and "Fix access" in result["home"]
     assert f"?{pane}" in result["says"]
 
 
@@ -317,3 +328,60 @@ return { waits, offline: S.offline, says: nodes.banner.innerHTML };
     )
     assert result["waits"] is False and result["offline"] is True
     assert "Talkies isn’t answering" in result["says"]
+
+
+@pytest.mark.parametrize("search", ["", "?shell=native"])
+def test_a_successful_response_clears_the_previous_connection_error(tmp_path: Path, search) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+H.routes["/api/action"] = () => { throw new TypeError("refused"); };
+try { await sendJson("/api/action", "POST", {}); }
+catch (error) { showToast(error.message, "error"); }
+const before = nodes.toast.hidden;
+await look();
+await look();
+return {before, after: nodes.toast.hidden,
+  restored: H.posted.filter(message => message.connectionRestored === true).length};
+""",
+        search=search,
+    )
+    if search:
+        assert result["restored"] == 1
+    else:
+        assert result["before"] is False and result["after"] is True
+
+
+@pytest.mark.parametrize("search", ["", "?shell=native"])
+def test_a_successful_response_preserves_a_failed_action_error(tmp_path: Path, search) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+showToast("Talkies isn’t answering", "error");
+H.routes["/api/action"] = () => ({ok: false, error: "Couldn’t save the change"});
+try { await sendJson("/api/action", "POST", {}); }
+catch (error) { showToast(error.message, "error"); }
+await look();
+return { hidden: nodes.toast.hidden, text: nodes.toast.textContent,
+  restored: H.posted.filter(message => message.connectionRestored === true).length};
+""",
+        search=search,
+    )
+    assert result["restored"] == 0
+    if not search:
+        assert result["hidden"] is False and "Couldn’t save the change" in result["text"]
+
+
+def test_a_failed_response_does_not_clear_a_connection_error(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+showToast("Talkies isn’t answering", "error");
+H.routes["/api/action"] = () => ({ok: false, error: "busy"});
+try { await getJson("/api/action"); } catch {}
+return {hidden: nodes.toast.hidden, text: nodes.toast.textContent};
+""",
+    )
+    assert result["hidden"] is False and "Talkies isn’t answering" in result["text"]

@@ -187,6 +187,7 @@ function savedToCopy() {
 }
 
 function talkSmall() {
+  if (dictationAccess().length || S.setup?.talk_key?.needs_restart || S.service?.needs_restart) return "";
   // One recording at a time: the key does nothing until this one ends.
   if (S.service?.state === "recording" && S.service.mode !== "dictation") return '<p class="hold">Dictation waits until you stop</p>';
   const talk = S.setup?.talk_key;
@@ -262,6 +263,9 @@ async function pollHome() {
 // under it the whole of it in order: where the words go, when to stop, and when one came out wrong.
 const putRight = () => (Number(S.stats?.by_mode?.dictation || 0) ? '<p class="lead">A word came out wrong? Open the dictation in <button type="button" class="link" data-page-link="history">History</button> and press Fix a word: Talkies then offers to remember it.</p>' : "");
 function talkBig() {
+  if (dictationAccess().length || S.setup?.talk_key?.needs_restart || S.service?.needs_restart) {
+    return '<h2 class="big">Finish setting up dictation</h2><p class="lead">Your settings and saved recordings stay in place while you check access.</p>';
+  }
   const talk = S.setup?.talk_key;
   if (talk && talk.on === false) {
     return mac()
@@ -341,16 +345,9 @@ function homeFix() {
   if (homeError) rows.push(homeRow(svg("info"), "Couldn’t load your latest work", S.recall ? "Showing the last loaded work. Try again for the latest changes." : "Your saved recordings are still in History. Try again to load Home.", '<button type="button" class="btn" data-action="home-refresh">Try again</button>'));
   if (!S.offline && (service.model_ready === false || service.model_upgrade || fetching)) rows.push(modelStep(service, false));
   const blocker = setupBlocker();
-  if (blocker && service.state !== "recording") {
-    const issue = blocker === "key" ? "Talkies can’t hear the talk key yet"
-      : blocker === "model" ? "Check your speech model"
-      : S.setup.talk_key?.needs_restart ? "Talkies needs a restart"
-      : onlyMicLeft(S.setup.access) ? "Microphone access not requested"
-      : "Dictation needs permission";
-    const detail = blocker === "access" && !S.setup.talk_key?.needs_restart
-      ? S.setup.access.filter(lacking).map((item) => ACCESS[item.key]?.[0] || (item.key === "keyboards" ? "Keyboard" : "Pasting")).join(", ")
-      : "Check the model, microphone, talk key and pasting.";
-    rows.push(homeRow(svg("info"), issue, esc(detail), '<button type="button" class="btn" data-action="setup-repair">Check dictation</button>'));
+  if (blocker && blocker !== "access" && service.state !== "recording") {
+    const issue = blocker === "key" ? "Talkies can’t hear the talk key yet" : "Check your speech model";
+    rows.push(homeRow(svg("info"), issue, "Check the model, microphone, talk key and pasting.", '<button type="button" class="btn" data-action="setup-repair">Check dictation</button>'));
   }
   const lost = S.recall?.to_retry;
   if (lost?.count) rows.push(lostRow(lost));
@@ -567,6 +564,7 @@ const TIP_AFTER = 10;
 const TIP_UNTIL = 40;
 
 function homeTip() {
+  if (dictationAccess().length || S.setup?.talk_key?.needs_restart) return "";
   const said = Number(S.stats?.by_mode?.dictation || 0);
   const due = said >= TIP_AFTER && said <= TIP_UNTIL && S.setup?.steps && !S.setup.steps.includes("tip");
   // Something that went wrong comes first: the tip waits until it is seen to.

@@ -616,6 +616,7 @@ class Bridge:
     pending: str | None = None
     toasts: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # toasts that stay until they are dismissed
+    connection_restored: bool = False
     # Toasts with a button: the text, the button's, and the page's command it is for.
     offers: list[tuple[str, str, str]] = field(default_factory=list)
     loads: int = 0
@@ -697,6 +698,11 @@ class Bridge:
         # So does the palette's opening and closing ({aside}).
         if "aside" in body:
             self.aside = body.get("aside") is True
+            self.changed()
+            return
+        if body.get("connectionRestored") is True:
+            self.errors = [text for text in self.errors if text != "Talkies isn’t answering"]
+            self.connection_restored = True
             self.changed()
             return
         # A toast arrives on its own ({toast}, as window.swift reads it): it says nothing about
@@ -1509,6 +1515,11 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.state.set_label(status.title)
             self.detail.set_label(status.detail)
             self.detail.set_visible(bool(status.detail))
+            if bridge.connection_restored:
+                bridge.connection_restored = False
+                if self.error and self.error.get_title() == "Talkies isn’t answering":
+                    self.error.dismiss()
+                    self.error = None
             while bridge.toasts:
                 self.say(bridge.toasts.pop(0))
             while bridge.offers:
