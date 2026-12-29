@@ -323,3 +323,31 @@ return { speed: S.settings.options.typing_wpm, count: requests.length, ranges: S
 """,
     )
     assert result == {"speed": 60, "count": 2, "ranges": 2}
+
+
+@pytest.mark.parametrize("missing", ["{}", "{ insights: null }"])
+def test_missing_figures_offer_retry_without_a_home_toast(tmp_path: Path, missing: str) -> None:
+    result = run_page(
+        tmp_path,
+        DEFERRED
+        + f"""
+S.insightDays = 7;
+const loading = load("home");
+await H.settle();
+requests[0].resolve({{ ok: true, ...{missing} }});
+await loading;
+const error = {{ retry: insightsPage().includes('data-action="insight-retry"'),
+  cached: S.insights.has(7), toast: H.posted.some(message => message.toast) }};
+const fresh = loadInsights(7);
+await H.settle();
+answer(1, 12);
+await fresh;
+return {{ error, words: S.insights.get(7)?.words, cleared: !S.insightErrors.has(7) }};
+""",
+        search="?shell=native",
+    )
+    assert result == {
+        "error": {"retry": True, "cached": False, "toast": False},
+        "words": 12,
+        "cleared": True,
+    }

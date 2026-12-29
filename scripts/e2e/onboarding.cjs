@@ -39,7 +39,16 @@ async function main() {
     assert(Date.now() < end, 'setup did not load');
     await new Promise(r => setTimeout(r, 75));
   }
-  await evaluate(`window.acceptanceHealth={...S.service};`);
+  // Health polls continue between the click, assertions and screenshot. Keep the
+  // simulated service in effect for the entire scene, including the retry at 0%.
+  await evaluate(`(() => {
+    window.acceptanceHealth={...S.service};
+    const demoGet=getJson;
+    getJson=async (path,options) => {
+      const response=await demoGet(path,options);
+      return path==='/api/health' && window.sceneService ? {...response,service:window.sceneService} : response;
+    };
+  })()`);
   const cases = [
     ['fresh','model','missing'], ['model-cached','model','cached'], ['permissions-denied','access','ready'],
     ['model-downloading','model','downloading'], ['model-failed','model','failed'],
@@ -77,6 +86,7 @@ async function main() {
           S.setup.steps=['microphone','key','try'];
           S.trial.elsewhere={id:42,mode:'dictation',status:'pasted',text:'Please review the draft.',app_name:'Mail'};
         }
+        window.sceneService={...S.service};
         drawSetup();updateSetup();renderStatus();
         if(${JSON.stringify(model)}==='example') {
           const sample=document.querySelector('[data-action="setup-example"][data-line="3"]');
@@ -86,9 +96,15 @@ async function main() {
         }
         if(${JSON.stringify(model)}==='help') await onClick({target:document.querySelector('[data-action="setup-external-no"]')});
         if(${JSON.stringify(model)}==='retry') {
-          const realSend=sendJson, realGet=getJson;let asked=0;const retried={...S.service,model_ready:false,model_download:{state:'downloading',model:'parakeet-tdt-0.6b-v3',percent:0,done:0,total:1000000000}};getJson=async(p)=>{const response=await realGet(p);return p==='/api/health'?{...response,service:retried}:response;};
-          sendJson=async(p,m,b)=>{if(p==='/api/model/download'){asked++;return {ok:true,...retried};}return realSend(p,m,b);};
-          try{await onClick({target:document.querySelector('[data-action="model-download"]')});}finally{sendJson=realSend;getJson=realGet;}
+          const realSend=sendJson;
+          let asked=0;
+          sendJson=async(p,m,b)=>{
+            if(p!=='/api/model/download')return realSend(p,m,b);
+            asked++;
+            window.sceneService={...S.service,model_ready:false,model_download:{state:'downloading',model:'parakeet-tdt-0.6b-v3',percent:0,done:0,total:1000000000}};
+            return {ok:true,...window.sceneService};
+          };
+          try{await onClick({target:document.querySelector('[data-action="model-download"]')});}finally{sendJson=realSend;}
           if(asked!==1)throw Error('Retry must request one download');
           if(S.service.model_download?.state!=='downloading')throw Error('Retry did not enter download state');updateSetup();
         }

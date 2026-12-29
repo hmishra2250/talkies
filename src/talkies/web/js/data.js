@@ -165,7 +165,7 @@ async function loadInsights(days) {
       const url = `/api/insights?days=${days}`;
       let { insights } = await getJson(url);
       if (!current()) return;
-      const matches = () => insights.typing_wpm === undefined || S.settings?.options?.typing_wpm === undefined ||
+      const matches = () => insights?.typing_wpm === undefined || S.settings?.options?.typing_wpm === undefined ||
         insights.typing_wpm === S.settings.options.typing_wpm;
       if (!matches() && request.typing !== undefined) {
         // A different window may have changed the speed. Confirm just that setting.
@@ -185,6 +185,11 @@ async function loadInsights(days) {
         ({ insights } = await getJson(url));
         if (!current()) return;
         if (!matches()) throw new Error("The figures don’t match your current typing speed.");
+      }
+      // A partial response should offer a retry in Insights without interrupting Home.
+      if (!insights) {
+        S.insightErrors.set(days, "No figures were returned.");
+        return;
       }
       S.insights.set(days, insights);
       return insights;
