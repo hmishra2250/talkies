@@ -2583,6 +2583,7 @@ class TalkiesService:
                 fill_holes=own_words.checked(_careful(engine), listed) if meeting else None,
                 speech=speech_finder(engine),
                 by_channel=mode == "meeting" and self._channels_apart(),
+                meeting=mode == "meeting",
                 preview=transcribe_samples if mode in {"meeting", "note"} else None,
                 poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
             )
