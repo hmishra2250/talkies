@@ -73,7 +73,7 @@ function openCheck(item) {
   if (S.page === "meeting") closeMenu();
   else closeMore();
   const { matches, more } = checkDetails(item.text);
-  checking = { item, matches, more, times: detailTimes(item, matches), before: document.activeElement, written: false, preview: null, reading: false, playing: null };
+  checking = { item: { ...item }, matches, more, times: detailTimes(item, matches), before: document.activeElement, written: false, preview: null, reading: false, playing: null };
   drawCheck();
   checkSheet.showModal();
   checkSheet.querySelector('[data-check="close"]')?.focus();
@@ -89,6 +89,17 @@ function closeCheck() {
   giveBack(before);
 }
 
+function recognitionBeforeFormatting(item) {
+  if (item.metadata?.source || typeof item.raw_text !== "string" || !item.raw_text.trim() || item.raw_text === item.text) return "";
+  const limit = 12000;
+  return `<details><summary>Recognition before formatting</summary>
+    <p class="note">This transcript can also contain mistakes. Listen to the recording to check what was said.</p>
+    <pre dir="auto">${esc(item.raw_text.slice(0, limit))}</pre>
+    ${item.raw_text.length > limit ? '<p class="note">First 12,000 characters shown.</p>' : ""}</details>`;
+}
+
+const canHearChecked = (item) => Boolean(item.audio_path && !item.text_only);
+
 function drawCheck(focus = "") {
   const view = checking;
   const { item, matches, more, written, preview, reading, error } = view;
@@ -96,18 +107,19 @@ function drawCheck(focus = "") {
     <button type="button" data-check="list" aria-pressed="${!written}">Details</button>
     <button type="button" data-check="written" aria-pressed="${written}">Code and numbers</button></div>` : "";
   const found = matches.length ? `${more ? "First " : ""}${fmt(matches.length)} ${plural(matches.length, "detail")} to check` : "No details picked out";
-  const hint = written ? "Local formatting only. Your saved words stay as they are." : "Talkies can miss things. Check important details against the original.";
+  const hint = written ? "Local formatting only. Your saved words stay as they are." : "Check important times, addresses, names and commands against the recording before using them.";
   const rows = written ? "" : matches.map((match, i) => detailRow(view, match, i)).join("");
   const list = `<h3>${found}</h3>${rows ? `<ol>${rows}</ol>` : '<p class="note">Look for names, addresses and numbers in the full text.</p>'}
     ${more ? '<p class="note">This is a partial list. Review the rest in the transcript.</p>' : ""}
-    ${draftOf(item) !== null ? '<p class="note">Finish your pending correction to edit another detail.</p>' : ""}`;
+    ${draftOf(item) !== null ? '<p class="note">Finish your pending correction to edit another detail.</p>' : ""}${recognitionBeforeFormatting(item)}`;
   const changed = preview && preview !== item.text;
   const result = preview ? `<h3>${changed ? "Written copy" : "No formatting changes"}</h3>
     <pre dir="auto">${esc(preview)}</pre>${changed ? `<details><summary>Original text</summary><pre dir="auto">${esc(item.text)}</pre></details>` : ""}` : "";
   const previewAction = written && preview ? '<button type="button" class="btn pri" data-check="copy-written">Copy text</button>' : "";
   const privateNote = item.metadata?.private && mac() ? " Copies stay on this Mac." : "";
   checkSheet.innerHTML = `<div class="sh-top"><h2 id="check-title">Check details</h2><button type="button" class="icon-btn" data-check="close" aria-label="Close">${svg("x")}</button></div>
-    <div class="sh-opts">${options}<p class="note">${hint}${privateNote}</p></div>
+    <div class="sh-opts">${options}<p class="note">${hint}${privateNote}</p>
+    ${canHearChecked(item) ? `<button type="button" class="btn" data-check="recording">${view.playing === "recording" ? "Stop recording playback" : "Play recording"}</button>` : ""}</div>
     <div class="check-body" tabindex="0">${written ? result : list}</div>
     <div class="sh-foot"><div class="acts"><span class="note" role="status" data-part="check-status">${!written ? "" : reading ? "Preparing a local copy…" : esc(error || "")}</span>
     ${previewAction}<button type="button" class="btn" data-check="close">Done</button></div></div>`;
@@ -118,7 +130,7 @@ function drawCheck(focus = "") {
 function checkedItem() {
   const current = showsItem() && shownItem();
   const old = checking?.item;
-  if (old && current?.id === old.id && current.shown === old.shown && current.text === old.text && canCheckDetails(current)) return current;
+  if (old && current?.id === old.id && current.shown === old.shown && current.text === old.text && current.raw_text === old.raw_text && current.audio_path === old.audio_path && current.text_only === old.text_only && canCheckDetails(current)) return current;
   closeCheck();
   showToast("This recording changed. Open it again to check the current text.", "error");
   return null;
@@ -212,12 +224,33 @@ async function hearChecked(index, button) {
   }
 }
 
+async function hearCheckRecording(button) {
+  const view = checking;
+  const item = checkedItem();
+  if (!view || !item || !canHearChecked(item)) return;
+  if (view.playing === "recording") {
+    stopCheckAudio();
+    button.textContent = "Play recording";
+    return;
+  }
+  if (view.playing !== null) checkPaused();
+  view.playing = "recording";
+  button.textContent = "Stop recording playback";
+  await playFrom(item, 0);
+  if (checking === view && view.playing === "recording" && S.playing !== item.id) {
+    view.playing = null;
+    button.textContent = "Play recording";
+    checkStatus("Couldn’t play this recording.");
+  }
+}
+
 function checkPaused() {
   if (!checking || checking.playing === null) return;
   const index = checking.playing;
   checking.playing = null;
-  const button = checkSheet.querySelector(`[data-check="hear"][data-index="${index}"]`);
-  if (button) button.textContent = `Hear ${clock(checking.times[index][0])}`;
+  const whole = index === "recording";
+  const button = checkSheet.querySelector(whole ? '[data-check="recording"]' : `[data-check="hear"][data-index="${index}"]`);
+  if (button) button.textContent = whole ? "Play recording" : `Hear ${clock(checking.times[index][0])}`;
 }
 
 nodes.player.addEventListener("pause", () => {
@@ -240,5 +273,6 @@ checkSheet.addEventListener("click", (event) => {
     case "copy": copyChecked(index); break;
     case "fix": fixChecked(index); break;
     case "hear": hearChecked(index, button); break;
+    case "recording": hearCheckRecording(button); break;
   }
 });

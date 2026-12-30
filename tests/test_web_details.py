@@ -53,7 +53,7 @@ def test_exact_values_are_whole_ordered_nonoverlapping_spans() -> None:
         ("-q", "Option"),
         ("$1,234.50", "Number"),
         ("November 11, 2026", "Date"),
-        ("9:20", "Number"),
+        ("9:20", "Time"),
         ("getUserById", "Name or identifier"),
         ("APT-0426-903", "Name or identifier"),
         ("USER_ID", "Name or identifier"),
@@ -156,3 +156,31 @@ def test_repeated_delimiters_and_long_paths_do_not_stall_the_window() -> None:
         [str(NODE), "-e", code], capture_output=True, text=True, check=True, timeout=10
     )
     assert result.stdout.strip() == "done"
+
+
+def test_clock_phrases_keep_meridiem_and_zone_without_converting() -> None:
+    text = (
+        "Start at 9 30 a.m. Pacific, then 4:09 PM PT. "
+        "End at 23:15:02 UTC. Four oh nine PM stays as spoken. "
+        "Meet at 10:00 Monday and 7 PM Today."
+    )
+    assert slices(text, scan(text)) == [
+        ("9 30 a.m. Pacific", "Time"),
+        ("4:09 PM PT", "Time"),
+        ("23:15:02 UTC", "Time"),
+        ("Four oh nine PM", "Time"),
+        ("10:00", "Time"),
+        ("7 PM", "Time"),
+    ]
+
+
+def test_explicit_commands_remain_whole_and_do_not_execute_or_rewrite() -> None:
+    text = "Review `git push --force origin main` and `rm -rf /tmp/example`. git is useful."
+    assert slices(text, scan(text)) == [
+        ("git push --force origin main", "Command"),
+        ("rm -rf /tmp/example", "Command"),
+    ]
+    assert all(
+        kind != "Command"
+        for _, kind in slices("`git status\nrm -rf example`", scan("`git status\nrm -rf example`"))
+    )

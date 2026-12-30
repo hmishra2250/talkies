@@ -7,6 +7,8 @@
 const DETAILS_MAX_TEXT = 500000;
 const DETAILS_MAX_MATCHES = 200;
 const DETAIL_NUMBER_WORD = `(?:${"zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion".replace(/\b[a-z]/g, (letter) => `[${letter.toUpperCase()}${letter}]`)})`;
+const DETAIL_MERIDIEM = "[aApP]\\.?[mM]\\.?";
+const DETAIL_ZONE = "(?:UTC|GMT|P[SD]?T|E[SD]?T|C[SD]?T|M[SD]?T|IST|CET|CEST|BST|[Pp]acific|[Ee]astern|[Cc]entral|[Mm]ountain)(?:[ \\t]+[Tt]ime)?";
 const DETAIL_MONTH = "(?:January|February|March|April|May|June|July|August|September|October|November|December)";
 
 // No capturing groups inside a rule. Each rule gets one group in the scanner. Specific forms
@@ -14,6 +16,10 @@ const DETAIL_MONTH = "(?:January|February|March|April|May|June|July|August|Septe
 const DETAIL_RULES = [
   ["Email address", "[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){1,6}"],
   ["Web address", "(?:https?://|www\\.)[^\\s<>\"'`]{1,2048}"],
+  ["Command", "(?<=`)(?:git|rg|grep|find|ls|cat|cd|cp|mv|rm|chmod|curl|ssh|scp|rsync|python[23]?|pip[23]?|uv|node|npm|npx|pnpm|yarn|bun|docker|kubectl|cargo|go|make|brew)(?:[ \\t]+[^`\\r\\n]{1,1000})(?=`)"],
+  ["Time", `(?:0?[1-9]|1[0-2])(?:(?::|[ \\t]+)[0-5][0-9])?[ \\t]*${DETAIL_MERIDIEM}(?:[ \\t]+${DETAIL_ZONE})?`],
+  ["Time", `(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?:[ \\t]+${DETAIL_ZONE})?`],
+  ["Time", `${DETAIL_NUMBER_WORD}(?:[ \\t]+${DETAIL_NUMBER_WORD}){0,3}[ \\t]+${DETAIL_MERIDIEM}(?:[ \\t]+${DETAIL_ZONE})?`],
   ["Date", `${DETAIL_MONTH}[ \\t]+(?:[0-9]{1,2}(?:st|nd|rd|th)?|${DETAIL_NUMBER_WORD}(?:[ \\t]+${DETAIL_NUMBER_WORD})?)(?:,?[ \\t]+[0-9]{4})?`],
   ["Option", "--[A-Za-z][A-Za-z0-9-]{0,100}(?:=[^\\s<>\"'`]{1,200})?|-[A-Za-z]{1,5}"],
   ["File or code", "(?:~?/|\\.\\.?/|[A-Za-z]:\\\\)[^\\s<>\"'`,;!?]{1,300}|[A-Za-z0-9_.-]{1,80}(?:/[^/\\s<>\"'`,;!?]{1,100}){1,8}"],
