@@ -10,6 +10,85 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's scr
 
 
 @pytest.mark.parametrize("page", ["live", "meetings"])
+def test_adjacent_draft_fragments_read_as_one_line_without_changing_the_source(
+    tmp_path: Path, page: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + f'const page = "{page}";'
+        + """
+const snapshot = live("A", { segments: [line(0, "Saved line")],
+  voices: { "them-1": { name: "Priya" } },
+  partial_segments: [line(4, "We should", { voice: "them-1" }),
+    line(7, "review the", { voice: "them-1" }),
+    line(10, "<proposal>", { voice: "them-1" })] });
+const before = JSON.stringify(snapshot);
+H.routes["/api/live"] = () => snapshot;
+go(page);
+await H.advance(0);
+const box = region(page === "live" ? "lp-lines" : "mtg-lines");
+const html = box.querySelector('[data-region="live-partials"]').innerHTML;
+return { html, unchanged: before === JSON.stringify(snapshot) };
+""",
+        search=PANEL if page == "live" else "",
+    )
+    assert result["html"].count('class="ln provisional') == 1
+    assert result["html"].count("Draft") == 1
+    assert "We should review the &lt;proposal&gt;" in result["html"]
+    assert "Priya" not in result["html"] and "Them" in result["html"]
+    assert "data-action" not in result["html"] and result["unchanged"]
+
+
+def test_draft_grouping_keeps_speaker_voice_pause_and_long_line_boundaries(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+const view = (segments) => partialLines({ partial_segments: segments });
+const count = (html) => (html.match(/class="ln provisional/g) || []).length;
+const repeated = "a".repeat(590);
+return {
+  speaker: count(view([line(0, "Remote"), line(3, "Local", { speaker: "you" })])),
+  voice: count(view([line(0, "First", { voice: "them-1" }),
+    line(3, "Second", { voice: "them-2" })])),
+  pause: count(view([line(0, "Before"), line(3, "After", { after_pause: true })])),
+  gap: count(view([line(0, "Before"), line(6, "After")])),
+  reversed: count(view([line(3, "Later"), line(0, "Earlier")])),
+  long: count(view([line(0, repeated), line(3, "b".repeat(20))])),
+  unknown: count(view([line(0, "Still", { speaker: null }),
+    line(3, "speaking", { speaker: null })])),
+};
+""",
+    )
+    assert result == {
+        "speaker": 2,
+        "voice": 2,
+        "pause": 2,
+        "gap": 2,
+        "reversed": 2,
+        "long": 2,
+        "unknown": 1,
+    }
+
+
+def test_a_final_line_from_another_voice_does_not_hide_the_draft(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+return partialLines({ segments: [line(3, "Already final", { voice: "them-1" })],
+  partial_segments: [line(1, "Stale", { voice: "them-1" }),
+    line(1, "Other voice", { voice: "them-2" })] });
+""",
+    )
+    assert "Stale" not in result and "Other voice" in result
+
+
+@pytest.mark.parametrize("page", ["live", "meetings"])
 def test_drafts_update_in_place_then_give_way_to_final_lines(tmp_path: Path, page: str) -> None:
     result = run_page(
         tmp_path,

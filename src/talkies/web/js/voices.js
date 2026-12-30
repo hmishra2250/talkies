@@ -59,9 +59,26 @@ function transcriptLines(segments, voices, { copy = false, at = null, play = fal
 // Drafts are display-only. They never join the finalized segments used by Copy, chat or
 // saved history, and their source side is shown without assigning a speaker's identity.
 function partialLines(live) {
-  return (live.partial_segments || [])
+  const turns = [];
+  const fragments = (live.partial_segments || [])
     .filter((seg) => seg.text?.trim() && !(live.segments || []).some((final) =>
-      final.speaker === seg.speaker && Number(final.end) >= Number(seg.end)))
+      final.speaker === seg.speaker && (!seg.voice || seg.voice === final.voice)
+      && Number(final.end) >= Number(seg.end)));
+  for (const seg of fragments) {
+    const last = turns[turns.length - 1];
+    const text = seg.text.trim();
+    // Decoder fragments can be parts of one sentence. Keep actual source/voice changes,
+    // pauses and long lines distinct, without modifying the provisional source segments.
+    if (last && !seg.after_pause && last.speaker === seg.speaker
+      && (last.voice || null) === (seg.voice || null) && seg.start >= last.start
+      && seg.start - last.end <= 2 && last.text.length + text.length + 1 <= 600) {
+      last.text += ` ${text}`;
+      last.end = Math.max(last.end, seg.end);
+    } else {
+      turns.push({ ...seg, text });
+    }
+  }
+  return turns
     .map((seg) => {
       const side = ["you", "them", "mic"].includes(seg.speaker) ? seg.speaker : "";
       const who = speakerLabel({ speaker: side }, {});
