@@ -78,12 +78,14 @@ function speechRows(speech, service, loaded) {
 // The same model explanation before confirmation in Settings and setup.
 function speechModelDetail(choice) {
   if (!choice) return "";
+  const nativeNano = choice.value === "cohere-transcribe-2.0-nano-gguf";
   const sentences = [String(choice.description || "").replace(/[.\s]+$/, "")];
   if (choice.experimental && /^cohere-/.test(choice.value) && !/experimental/i.test(choice.description || "")) {
     sentences.push("Experimental English dictation. Meetings and voice notes use their own model");
   }
   if (!choice.downloaded && choice.weights_size) {
-    sentences.push(`${sizeLabel(choice.weights_size)} model files${choice.runtime_size ? ` + about ${sizeLabel(choice.runtime_size)} for ${/^cohere-/.test(choice.value) ? "the shared Cohere runtime" : "its runtime"}` : ""}`);
+    const runtime = nativeNano ? "the native runtime" : /^cohere-/.test(choice.value) ? "the shared Cohere runtime" : "its runtime";
+    sentences.push(`${sizeLabel(choice.weights_size)} model files${choice.runtime_size ? ` + about ${sizeLabel(choice.runtime_size)} for ${runtime}` : ""}`);
   }
   if (!choice.downloaded && choice.runtime_size && choice.runtime_note) {
     sentences.push(String(choice.runtime_note).replace(/[.\s]+$/, ""));

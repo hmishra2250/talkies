@@ -70,7 +70,8 @@ def test_unsupported_computers_and_languages(mac, monkeypatch):
         assert {c["value"] for c in choices if not c["speaks"]} >= set(FOUR_BIT)
     monkeypatch.setattr(nano, "unsupported", lambda: "Linux")
     assert not any(
-        nano.is_nano(c["value"]) for c in speech_model.model_choices(TranscriptionConfig())
+        c["value"] in (*FOUR_BIT, nano.MODEL)
+        for c in speech_model.model_choices(TranscriptionConfig())
     )
 
 

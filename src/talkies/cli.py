@@ -880,16 +880,20 @@ def _download_model(model: str) -> int:
         print(f"{model} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again")
         return 1
     from . import nano, qwen
+    from .transcriber import model_available
 
     runtime = speech_model.runtime_of(model)  # Qwen3-ASR's or Nano's environment of its own
     if nano.is_nano(model):
         print(f"{nano.label(model)} is experimental. For English dictation only when selected.")
     if qwen.is_qwen(model) and not qwen.runtime_installed():
         print(f"Installing {qwen.LABEL}'s runtime (PyTorch, a gigabyte or more) with uv…")
-    if nano.is_nano(model) and not nano.runtime_installed() and not nano.unsupported():
-        print(f"Installing {nano.label(model)}'s runtime (MLX, about half a gigabyte) with uv…")
+    if nano.is_nano(model) and not runtime.runtime_installed() and not runtime.unsupported():
+        if runtime is nano:
+            print(f"Installing {nano.label(model)}'s runtime (MLX, about half a gigabyte) with uv…")
+        else:
+            print(f"Installing {nano.label(model)}'s native runtime…")
     path = speech_model.local_path(model)
-    if path is not None and (runtime is None or runtime.available(model)):
+    if path is not None and (runtime is None or model_available(model)):
         print(f"Already available offline: {model}")
         if parakeet.is_parakeet(model) and parakeet.outdated(model, path):
             print(f"Downloading a better version of {model}…")
