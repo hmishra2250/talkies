@@ -432,6 +432,7 @@ SPEECH_SETTINGS = (
     "initial_prompt",
     "offline",
     "local_model",
+    "native_language_beta",
 )
 
 
@@ -1209,7 +1210,7 @@ class TalkiesService:
         self._auto_stop_pending: ActiveRecording | None = None
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
         self._limit_stops = Retries(time.monotonic)  # of a dictation at its time limit
-        self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
+        self._alternate: tuple[tuple[Any, ...], Any] | None = None  # speech settings and engine
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
         self._notes_lock = threading.Lock()  # two assistants may add to the same notes at once
@@ -3729,7 +3730,12 @@ class TalkiesService:
         if getattr(preview, "streaming_supported", False):
             from .streaming import StreamWords
 
-            active.words = StreamWords(active.path, preview, show)
+            active.words = StreamWords(
+                active.path,
+                preview,
+                show,
+                stability_seconds=0.4 if self.config.behavior.stable_live_words else 0.0,
+            )
         else:
             active.words = LiveWords(
                 active.path,
@@ -7068,11 +7074,13 @@ class TalkiesService:
             raise ValueError(f"{model} is not installed; run talkies download-model {model}")
         with self._compare_lock:
             loaded_now = False
-            if self._alternate is None or self._alternate[0] != model:
+            # Native workers hold their language for the entire process lifetime.
+            config = replace(self.config.transcription, model=model)
+            key = (model, *(getattr(config, name) for name in SPEECH_SETTINGS))
+            if self._alternate is None or self._alternate[0] != key:
                 self._release_alternate()
-                config = replace(self.config.transcription, model=model)
                 # Strict: the comparison is labelled with this model, so nothing stands in.
-                self._alternate = (model, make_transcriber(config, strict=True))
+                self._alternate = (key, make_transcriber(config, strict=True))
                 loaded_now = True
             self._alternate_used = time.monotonic()
             try:
@@ -9662,7 +9670,9 @@ class TalkiesService:
                     offered, used["model"] = here, now["model"]  # rather than a download
             if offered[value].get("model"):
                 used["model"] = offered[value]["model"]  # a Whisper for it already here
-            elif not speech_model.model_speaks(used["model"], value):
+            elif not speech_model.model_speaks(
+                used["model"], value, native_language_beta=config.native_language_beta
+            ):
                 used["model"] = "auto"
             if used["meeting_model"] and not speech_model.model_speaks(
                 used["meeting_model"], value

@@ -47,6 +47,7 @@ class BenchmarkOptions:
     offline: bool = True
     # None scales the per-model worker deadline with the total audio duration.
     timeout_seconds: float | None = None
+    native_language_beta: bool = False
 
 
 def word_error_rate(reference: str, hypothesis: str, *, normalize: bool = True) -> float:
@@ -136,6 +137,7 @@ def _benchmark_model(
         beam_size=options.beam_size,
         vad_filter=options.vad_filter,
         initial_prompt=options.initial_prompt,
+        native_language_beta=options.native_language_beta,
         offline=options.offline,
     )
     # Strict: a model that is not here (offline) or cannot be fetched (online) fails the run,
