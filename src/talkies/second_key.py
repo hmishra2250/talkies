@@ -167,7 +167,10 @@ class SecondKey:
         if found.kind == respeak.CHANGE:
             return self._change(last, found.changes[0])
         if found.kind == respeak.CHOOSE:
-            self.choice = Choice(last, found.changes)
+            with self._service._privacy_lock:
+                if not self._source_exists(last.transcript_id):
+                    return {"ok": False, "error": "That recording no longer exists"}
+                self.choice = Choice(last, found.changes)
             places = [change.where for change in found.changes]
             self._service._say(
                 {
@@ -258,6 +261,10 @@ class SecondKey:
         return self._change(last, choice.changes[number])
 
     def _undo(self) -> Response:
+        with self._service._privacy_lock:
+            return self._undo_current()
+
+    def _undo_current(self) -> Response:
         fix, self.fix = self.fix, None
         last = self.last()
         if fix is None or last is None or last.text != fix.after:
@@ -295,27 +302,42 @@ class SecondKey:
             return {"ok": False, "error": "Nothing to remember"}
         if len(fix.lists) == 1:
             return self._add(fix, fix.lists[0])
-        if len(fix.lists) > 2:  # more than the pill has buttons for: the window has them all
-            message = "Choose its dictionary"
+        with self._service._privacy_lock:
+            if self.fix is not fix or not self._source_exists(fix.transcript_id):
+                if self.fix is fix:
+                    self.fix = None
+                return {"ok": False, "error": "That recording no longer exists"}
+            if len(fix.lists) > 2:  # more than the pill has buttons for: the window has them all
+                message = "Choose its dictionary"
+                self._service._say(
+                    {
+                        "kind": "quiet",
+                        "message": message,
+                        "detail": "Talkies › Dictionary asks which",
+                    }
+                )
+                return {"ok": True, "status": "choose", "lists": list(fix.lists)}
+            self.choice, self.fix = None, replace(fix, asked=True, at=time.monotonic())
+            places = [name or second_pill.PERSONAL for name in fix.lists]
             self._service._say(
-                {"kind": "quiet", "message": message, "detail": "Talkies › Dictionary asks which"}
+                {
+                    "kind": second_pill.CHOOSE,
+                    "message": "Add it to",
+                    "places": places,
+                    "adding": True,
+                    "action": "choose_1",
+                    "second_action": "choose_2",
+                }
             )
             return {"ok": True, "status": "choose", "lists": list(fix.lists)}
-        self.choice, self.fix = None, replace(fix, asked=True, at=time.monotonic())
-        places = [name or second_pill.PERSONAL for name in fix.lists]
-        self._service._say(
-            {
-                "kind": second_pill.CHOOSE,
-                "message": "Add it to",
-                "places": places,
-                "adding": True,
-                "action": "choose_1",
-                "second_action": "choose_2",
-            }
-        )
-        return {"ok": True, "status": "choose", "lists": list(fix.lists)}
 
     def _add(self, fix: Fix, name: str) -> Response:
+        with self._service._privacy_lock:
+            if not self._source_exists(fix.transcript_id):
+                return {"ok": False, "error": "That recording no longer exists"}
+            return self._add_current(fix, name)
+
+    def _add_current(self, fix: Fix, name: str) -> Response:
         """The corrected word into the client's dictionary ``name``, or the personal one ("")."""
 
         assert fix.pair is not None
@@ -340,6 +362,22 @@ class SecondKey:
         return self._make(last, change.text, label, old=change.old, shown=change.new, learn=True)
 
     def _make(
+        self, last: Last, text: str, label: str, *, shown: str, old: str = "", learn: bool = False
+    ) -> Response:
+        with self._service._privacy_lock:
+            if not self._source_exists(last.transcript_id):
+                return {"ok": False, "error": "That recording no longer exists"}
+            return self._make_current(last, text, label, shown=shown, old=old, learn=learn)
+
+    def _source_exists(self, transcript_id: int) -> bool:
+        row = self._service.store.get(transcript_id)
+        return bool(
+            row
+            and row.get("status") != "cancelled"
+            and transcript_id not in self._service._deleting
+        )
+
+    def _make_current(
         self,
         last: Last,
         text: str,
@@ -422,18 +460,26 @@ class SecondKey:
         that the window offers it as well."""
 
         service = self._service
-        replacements, lists = service.learns(last.transcript_id)
-        known = vocabulary_terms(service.config.transcription.initial_prompt, replacements)
-        pairs = modes.offered(learn_corrections(last.text, text, replacements, known), lists)
-        if len(pairs) != 1:
-            return None, lists
-        pair = {"heard": pairs[0]["heard"], "written": pairs[0]["written"]}
-        with service._learned_lock:
-            if not service._offers(pairs[0]):
-                item = {**pairs[0], "transcript_id": last.transcript_id, "app": None}
-                service._learned.append(item)
-                service._learned_revision += 1
-        return pair, lists
+        source = service._begin_learning(last.transcript_id)
+        if source is None:
+            return None, ()
+        try:
+            replacements, lists = service.learns(last.transcript_id)
+            known = vocabulary_terms(service.config.transcription.initial_prompt, replacements)
+            pairs = modes.offered(learn_corrections(last.text, text, replacements, known), lists)
+            if len(pairs) != 1:
+                return None, lists
+            pair = {"heard": pairs[0]["heard"], "written": pairs[0]["written"]}
+            with service._learned_lock:
+                if not service._learning_valid_locked(last.transcript_id, source):
+                    return None, lists
+                if not service._offers(pairs[0]):
+                    item = {**pairs[0], "transcript_id": last.transcript_id, "app": None}
+                    service._learned.append(item)
+                    service._learned_revision += 1
+            return pair, lists
+        finally:
+            service._end_learning(last.transcript_id, source[0])
 
     def _forget(self, fix: Fix) -> None:
         if fix.pair is not None:

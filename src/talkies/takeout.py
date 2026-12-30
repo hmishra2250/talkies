@@ -148,12 +148,22 @@ class TakeOut:
             if not sound:
                 plan.sound.clear()
             _room(into, plan)
-            work = _Work(_unfinished(into), len(plan.rows))
-            self._work = work
-            self._thread = threading.Thread(
-                target=self._run, args=(work, plan, private), name="talkies-takeout", daemon=True
-            )
-            self._thread.start()
+            # Redaction checks running under this same lock before marking its source.
+            # Register the export atomically with that check, before any text is fetched.
+            with self._service._writing_lock:
+                if self._service._deleting:
+                    raise TakeOutError(
+                        "A recording is being removed. Try exporting again when that finishes"
+                    )
+                work = _Work(_unfinished(into), len(plan.rows))
+                self._work = work
+                self._thread = threading.Thread(
+                    target=self._run,
+                    args=(work, plan, private),
+                    name="talkies-takeout",
+                    daemon=True,
+                )
+                self._thread.start()
         return self.status()
 
     def stop(self) -> dict[str, Any]:

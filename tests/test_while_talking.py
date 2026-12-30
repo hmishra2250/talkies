@@ -624,7 +624,17 @@ def test_a_fix_to_what_was_copied_is_not_learnt(dictate, monkeypatch) -> None:
         "talkies.daemon.learn_corrections",
         lambda *_a, **_k: [{"heard": "cache", "written": "cash"}, {"heard": "fix", "written": "x"}],
     )
-    added = instance._learn_from_edit("fix [1]\n\n[1] Safari: cache", "…", 1, None, said="fix [1]")
+    row = instance.store.save(
+        mode="dictation",
+        text="fix [1]\n\n[1] Safari: cache",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="pasted",
+    )
+    added = instance._learn_from_edit(
+        "fix [1]\n\n[1] Safari: cache", "…", row, None, said="fix [1]"
+    )
     assert [pair["heard"] for pair in added] == ["fix"]
 
 

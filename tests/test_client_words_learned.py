@@ -4,6 +4,7 @@ from the app it was dictated into and from the correction key; never quietly to 
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 import test_second_key as keys
@@ -247,3 +248,255 @@ def test_a_kept_mode_says_which_dictionaries(talkies) -> None:
     row = talkies.store.get(_dictated(talkies, "Acme work"))
     metadata = json.loads(row["metadata_json"])
     assert modes.learns(metadata, talkies.config) == ({"plim": "Plimsy"}, ("Acme",))
+
+
+def _privacy_row(instance) -> int:
+    return instance.store.save(
+        mode="dictation",
+        text=SAID,
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="pasted",
+    )
+
+
+def _privacy_delete(instance, row):
+    instance.store.set_status(row, "cancelled")
+    return instance.delete_permanently(row)
+
+
+def test_permanent_deletion_forgets_pending_corrections_only(talkies, monkeypatch):
+    _notes(monkeypatch)
+    row = _privacy_row(talkies)
+    other = _privacy_row(talkies)
+    assert talkies._learn_from_edit(SAID, FIXED, row, "Synthetic App")
+    unrelated = {"heard": "zephyr in", "written": "Zephyrine", "transcript_id": other, "app": None}
+    talkies._learned.append(unrelated)
+    talkies.config.replacements["PreviouslyHeard"] = "PreviouslyWritten"
+    accepted = dict(talkies.config.replacements)
+    revision = talkies._learned_revision
+    assert _privacy_delete(talkies, row)["deleted"]
+    assert talkies.learned()["suggestions"] == [unrelated]
+    assert talkies._learned_revision > revision
+    assert talkies.config.replacements == accepted
+
+
+def test_a_final_field_callback_after_deletion_cannot_restore_a_correction(talkies, monkeypatch):
+    _notes(monkeypatch)
+    row = _privacy_row(talkies)
+    ready, resume, done = (threading.Event() for _ in range(3))
+
+    def watch(_target, _pasted, found, _stop):
+        ready.set()
+        assert resume.wait(3)
+        assert _stop.is_set()
+        found(FIXED)
+        done.set()
+        return "changed"
+
+    monkeypatch.setattr("talkies.daemon.watch_field", watch)
+    talkies._watch_edits(SAID, row, "Synthetic App", None)
+    assert ready.wait(2)
+    assert _privacy_delete(talkies, row)["deleted"]
+    resume.set()
+    assert done.wait(2)
+    assert talkies.learned()["suggestions"] == []
+
+
+def test_deletion_during_correction_parsing_invalidates_the_pending_commit(talkies, monkeypatch):
+    from talkies import daemon
+
+    _notes(monkeypatch)
+    row = _privacy_row(talkies)
+    ready, resume, done = (threading.Event() for _ in range(3))
+    original = daemon.learn_corrections
+    errors = []
+
+    def delayed(*args, **kwargs):
+        ready.set()
+        assert resume.wait(3)
+        return original(*args, **kwargs)
+
+    def work():
+        try:
+            talkies._learn_from_edit(SAID, FIXED, row, "Synthetic App")
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(daemon, "learn_corrections", delayed)
+    thread = threading.Thread(target=work)
+    thread.start()
+    assert ready.wait(2)
+    assert _privacy_delete(talkies, row)["deleted"]
+    resume.set()
+    assert done.wait(2)
+    thread.join(2)
+    assert errors == [] and talkies.learned()["suggestions"] == []
+
+
+def test_unrelated_deletion_preserves_a_live_correction_watch(talkies, monkeypatch):
+    _notes(monkeypatch)
+    row, other = _privacy_row(talkies), _privacy_row(talkies)
+    ready, resume, done = (threading.Event() for _ in range(3))
+
+    def watch(_target, _pasted, found, _stop):
+        ready.set()
+        assert resume.wait(3)
+        found(FIXED)
+        done.set()
+        return "changed"
+
+    monkeypatch.setattr("talkies.daemon.watch_field", watch)
+    talkies._watch_edits(SAID, row, "Synthetic App", None)
+    assert ready.wait(2)
+    assert _privacy_delete(talkies, other)["deleted"]
+    resume.set()
+    assert done.wait(2)
+    assert [item["transcript_id"] for item in talkies.learned()["suggestions"]] == [row]
+
+
+def test_a_source_removed_before_learning_offers_nothing(talkies, monkeypatch):
+    _notes(monkeypatch)
+    row = _privacy_row(talkies)
+    assert _privacy_delete(talkies, row)["deleted"]
+    assert talkies._learn_from_edit(SAID, FIXED, row, "Synthetic App") == []
+    assert talkies.learned()["suggestions"] == []
+
+
+def test_age_retention_forgets_pending_corrections(talkies, monkeypatch):
+    from datetime import datetime, timedelta
+
+    _notes(monkeypatch)
+    row = talkies.store.save(
+        mode="dictation",
+        text=SAID,
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="pasted",
+        created_at=datetime.now().astimezone() - timedelta(days=10),
+    )
+    assert talkies._learn_from_edit(SAID, FIXED, row, "Synthetic App")
+    talkies.config.behavior.dictation_text_retention_days = 1
+    monkeypatch.setattr(talkies, "_clock_agrees", lambda: True)
+    assert talkies.prune_words() == 1
+    assert talkies.learned()["suggestions"] == []
+
+
+def test_import_undo_forgets_pending_corrections(talkies, monkeypatch):
+    from talkies.store import as_imported
+
+    _notes(monkeypatch)
+    metadata = {"source": "synthetic", "imported": "2026-12-31"}
+    metadata["imported_as"] = as_imported(SAID, metadata)
+    row = talkies.store.save(
+        mode="dictation",
+        text=SAID,
+        audio_path=None,
+        note_path=None,
+        metadata=metadata,
+        status="pasted",
+    )
+    assert talkies._learn_from_edit(SAID, FIXED, row, "Synthetic App")
+    assert talkies._remove_imported("synthetic") == 1
+    assert talkies.learned()["suggestions"] == []
+
+
+def test_failed_permanent_deletion_preserves_pending_corrections(talkies, monkeypatch):
+    _notes(monkeypatch)
+    row = _privacy_row(talkies)
+    assert talkies._learn_from_edit(SAID, FIXED, row, "Synthetic App")
+    expected = talkies.learned()["suggestions"]
+    monkeypatch.setattr(talkies.store, "delete_discarded", lambda _row: None)
+    talkies.store.set_status(row, "cancelled")
+    with pytest.raises(ValueError, match="restored meanwhile"):
+        talkies.delete_permanently(row)
+    assert talkies.learned()["suggestions"] == expected
+
+
+def test_old_watch_is_revoked_even_if_source_number_and_time_are_reused(talkies, monkeypatch):
+    _notes(monkeypatch)
+    row = _privacy_row(talkies)
+    before = talkies.store.get(row)
+    ready, resume, done = (threading.Event() for _ in range(3))
+
+    def watch(_target, _pasted, found, _stop):
+        ready.set()
+        assert resume.wait(3)
+        found(FIXED)
+        done.set()
+        return "changed"
+
+    monkeypatch.setattr("talkies.daemon.watch_field", watch)
+    talkies._watch_edits(SAID, row, "Synthetic App", None)
+    assert ready.wait(2)
+    assert _privacy_delete(talkies, row)["deleted"]
+    original_get = talkies.store.get
+    # An adversarial store snapshot. Normal allocation already prevents ID reuse.
+    monkeypatch.setattr(
+        talkies.store, "get", lambda ident: before if ident == row else original_get(ident)
+    )
+    resume.set()
+    assert done.wait(2)
+    assert talkies.learned()["suggestions"] == []
+
+
+def test_spoken_fix_cache_cannot_be_remembered_after_source_deletion(key):
+    row = say(key, SAID)["transcript_id"]
+    correct(key, "Priya")
+    assert key.second.fix is not None
+    assert _privacy_delete(key, row)["deleted"]
+    assert key.second.fix is None and key.second.choice is None
+    assert key._typed is None
+    assert not key.handle({"command": "remember_fix"})["ok"]
+    assert "Kriya" not in key.config.replacements
+
+
+def test_spoken_correction_parser_cannot_reappend_a_deleted_sources_offer(key, monkeypatch):
+    from talkies import second_key
+
+    row = say(key, SAID)["transcript_id"]
+    last = key.second.last()
+    ready, resume, done = (threading.Event() for _ in range(3))
+    original = second_key.learn_corrections
+    errors = []
+
+    def delayed(*args, **kwargs):
+        ready.set()
+        assert resume.wait(3)
+        return original(*args, **kwargs)
+
+    def work():
+        try:
+            key.second._to_learn(last, FIXED)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(second_key, "learn_corrections", delayed)
+    thread = threading.Thread(target=work)
+    thread.start()
+    assert ready.wait(2)
+    assert _privacy_delete(key, row)["deleted"]
+    resume.set()
+    assert done.wait(2)
+    thread.join(2)
+    assert errors == [] and key.learned()["suggestions"] == []
+
+
+def test_stale_two_dictionary_remember_cannot_restore_a_deleted_fix(key):
+    _set(key, "Everyday", dictionaries=["Acme"])
+    row = say(key, SAID)["transcript_id"]
+    correct(key, "Priya")
+    stale = key.second.fix
+    assert stale is not None and len(stale.lists) == 2
+    assert _privacy_delete(key, row)["deleted"]
+    # Emulate an already-captured reference arriving after the source was removed.
+    key.second.fix = stale
+    assert not key.handle({"command": "remember_fix"})["ok"]
+    assert key.second.fix is None
+    assert key.learned()["suggestions"] == []
