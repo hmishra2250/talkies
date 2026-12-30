@@ -70,7 +70,8 @@ H.routes["/api/options"] = ({ body }) => {
 };
 H.routes["/api/speech"] = () => ({ ok: true, language: "en", model: "auto", microphone: "auto",
   languages: [{ value: "en", label: "English", ready: true }, { value: "hi", label: "Hindi" }],
-  models: [{ value: "auto", label: "Automatic", description: "Picks", speaks: true }],
+  models: [{ value: "auto", label: "Automatic", description: "Picks", speaks: true },
+    { value: "cohere-transcribe-2.0-nano-gguf", label: "Native Nano", speaks: true }],
   microphones: [{ value: "auto", label: "Automatic" }], meeting_model: "",
   meeting_models: [{ value: "", label: "Same" }] });
 H.routes["/api/health"] = () => ({ ok: true, service: { state: "idle", meaning: { ready: true },

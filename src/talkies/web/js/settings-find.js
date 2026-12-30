@@ -17,6 +17,8 @@ const SETTING_WORDS = {
   language: "hindi hinglish english spanish multilingual translate tongue languages",
   your_name: "you i me myself share email who am i",
   model: "whisper parakeet qwen nano cohere engine speech recognition stt asr accuracy download",
+  native_language_beta: "nano german french spanish italian portuguese dutch polish multilingual beta",
+  stable_live_words: "stable preview revisions flicker delay incremental streaming Parakeet",
   streaming_dictation: "experimental incremental streaming Parakeet cache latency",
   live_words: "preview captions overlay partial",
   copy_while_talking: "clipboard paste this that reference attach snippet code point",
