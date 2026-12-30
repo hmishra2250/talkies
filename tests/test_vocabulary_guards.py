@@ -98,3 +98,55 @@ def test_several_of_a_joined_word_are_joined_too() -> None:
     )
     assert apply_vocabulary("one sub agent", words) == "one subagent"
     assert apply_vocabulary("our sales forces", words) == "our sales forces"
+
+
+@pytest.mark.parametrize(
+    ("said", "words"),
+    [
+        ("Use FooBar for this call.", ["FooBar", "Foobar"]),
+        ("Use Foobar for this call.", ["FooBar", "Foobar"]),
+        ("I asked Jose about it.", ["José", "Jose"]),
+        ("I asked José about it.", ["José", "Jose"]),
+        ("Send it to Open Telemetry.", ["OpenTelemetry", "Open Telemetry"]),
+        ("Send it to OpenTelemetry.", ["OpenTelemetry", "Open Telemetry"]),
+        ("Use foo bar for this call.", ["FooBar", "Foobar"]),
+    ],
+)
+def test_competing_dictionary_spellings_do_not_choose_for_the_user(said, words) -> None:
+    for listed in (words, words[::-1], set(words)):
+        assert apply_vocabulary(said, listed) == said
+
+
+@pytest.mark.parametrize(
+    ("heard", "words"),
+    [
+        ("Kalina", ["Malina", "Dalina"]),
+        ("Marina", ["Marisa", "Marita"]),
+        ("Kriya", ["Priya", "Kriyo"]),
+        ("Kithub", ["GitHub", "JitHub"]),
+        ("Kubernets", ["Kubernetes", "Kubernet"]),
+    ],
+)
+def test_similar_dictionary_names_need_a_clear_winner(heard, words) -> None:
+    said = f"I asked {heard} about it."
+    for listed in (words, words[::-1], set(words)):
+        assert apply_vocabulary(said, listed) == said
+
+
+def test_unambiguous_names_are_still_corrected_with_nearer_competitors_absent() -> None:
+    assert apply_vocabulary("I asked Kriya about it.", ["Priya", "GitHub"]) == (
+        "I asked Priya about it."
+    )
+    assert apply_vocabulary("Use Foo Bar here.", ["FooBar"]) == "Use FooBar here."
+    assert apply_vocabulary("I asked Jose about it.", ["José"]) == "I asked José about it."
+
+
+def test_an_explicit_dictionary_alias_can_choose_between_similar_names() -> None:
+    assert (
+        normalize_text(
+            "I asked Kriya about it.",
+            replacements={"Kriya": "Priya", "Kriyo": "Kriyo"},
+            vocabulary=["Priya", "Kriyo"],
+        )
+        == "I asked Priya about it."
+    )
