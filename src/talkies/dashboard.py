@@ -1311,16 +1311,19 @@ class _DashboardContext:
             ended = {"unshared": changed["unshared"]} if "unshared" in changed else {}
             return {**self.command({"command": "modes"}), **ended}
         fields = payload.get("fields")
+        kind_change = "add_kind" in payload or "remove_kind" in payload
         request: dict[str, object] = {
-            "command": "remove_mode" if fields is None else "set_mode",
+            "command": "remove_mode" if fields is None and not kind_change else "set_mode",
             "name": str(payload.get("name") or ""),
         }
-        if fields is not None:
+        if fields is not None or kind_change:
             request.update(
-                fields=fields,
+                fields=fields if fields is not None else {},
                 previous=str(payload.get("previous") or ""),
                 adding=bool(payload.get("adding")),
             )
+        if kind_change:
+            request.update(add_kind=payload.get("add_kind"), remove_kind=payload.get("remove_kind"))
         self.service_call(request)
         return self.command({"command": "modes"})
 

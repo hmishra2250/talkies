@@ -4,8 +4,9 @@ it, picking one for the next, their shortcuts, and the window's page and the ter
 from __future__ import annotations
 
 import json
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from urllib.error import HTTPError
 
 import pytest
@@ -812,7 +813,7 @@ return { first, open, next, posted: posted.map((request) => request.body) };
     assert copied["name"] == "Exact copy" and copied["adding"] is True
     assert copied["fields"]["level"] == "exact" and "kinds" not in copied["fields"]
     assert picked == {"name": "Exact"}
-    assert terminals == {"name": "Exact", "fields": {"kinds": ["code"]}}
+    assert terminals == {"name": "Exact", "add_kind": "code"}
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")
@@ -1071,3 +1072,108 @@ return { tried, changed, sent, reset, base: S.modes.example, stale: S.modePrevie
     assert "&lt;sample result&gt;" not in result["reset"]
     assert view["example"] == result["base"]
     assert result["stale"] is None
+
+
+def test_atomic_kind_change_keeps_current_app_rules_and_other_categories(talkies) -> None:
+    assert _set(talkies, "Exact", kinds=["messages"], apps=["Code"])["ok"]
+    assert _set(talkies, "Polished", apps=["Slack"])["ok"]
+    add = {"command": "set_mode", "name": "Exact", "add_kind": "code"}
+    assert talkies.handle(add)["ok"]
+    assert talkies.modes.find("Exact").kinds == ("messages", "code")
+    # A later app/category edit must survive the inverse action.
+    assert _set(talkies, "Exact", kinds=["messages", "code", "email"], apps=["Zed"])["ok"]
+    assert talkies.handle({"command": "set_mode", "name": "Exact", "remove_kind": "code"})["ok"]
+    exact = talkies.modes.find("Exact")
+    assert exact.kinds == ("messages", "email") and exact.apps == ("Zed",)
+    assert talkies.modes.find("Polished").apps == ("Slack",)
+    assert talkies.config.behavior.default_mode == "Everyday"
+    assert load_config().modes == talkies.config.modes
+
+
+def test_atomic_kind_change_rejects_rule_taken_since_the_page_loaded(talkies) -> None:
+    _set(talkies, "Polished", kinds=["code"])
+    before = load_config().modes
+    failed = talkies.handle({"command": "set_mode", "name": "Exact", "add_kind": "code"})
+    assert not failed["ok"] and "Polished is already used for code" in failed["error"]
+    assert load_config().modes == before == talkies.config.modes
+    # General mode edits retain the existing explicit reassignment behavior.
+    assert _set(talkies, "Exact", kinds=["code"])["ok"]
+    assert talkies.modes.find("Polished").kinds == ()
+
+
+def test_atomic_kind_undo_rejects_a_rule_moved_elsewhere(talkies) -> None:
+    assert talkies.handle({"command": "set_mode", "name": "Exact", "add_kind": "code"})["ok"]
+    _set(talkies, "Polished", kinds=["code"])
+    before = load_config().modes
+    failed = talkies.handle({"command": "set_mode", "name": "Exact", "remove_kind": "code"})
+    assert not failed["ok"] and "changed" in failed["error"]
+    assert load_config().modes == before == talkies.config.modes
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"add_kind": "games"},
+        {"add_kind": "code", "remove_kind": "code"},
+        {"add_kind": "code", "fields": {"apps": ["Zed"]}},
+        {"add_kind": "code", "previous": "Polished"},
+        {"add_kind": "code", "adding": True},
+    ],
+)
+def test_atomic_kind_change_refuses_mixed_or_unknown_changes(talkies, extra) -> None:
+    before = load_config().modes
+    failed = talkies.handle({"command": "set_mode", "name": "Exact", **extra})
+    assert not failed["ok"] and "one app category" in failed["error"]
+    assert load_config().modes == before == talkies.config.modes
+
+
+def test_atomic_kind_change_through_dashboard(talkies) -> None:
+    handle = start_dashboard(talkies, port=0, token=TOKEN)
+    try:
+        url = f"{handle.url}api/modes"
+        assert _read_json(url)["kind_changes"] is True
+        added = _send_json(url, "POST", {"name": "Exact", "add_kind": "code"})
+        assert next(m for m in added["modes"] if m["name"] == "Exact")["kinds"] == ["code"]
+        removed = _send_json(url, "POST", {"name": "Exact", "remove_kind": "code"})
+        assert next(m for m in removed["modes"] if m["name"] == "Exact")["kinds"] == []
+        assert load_config().modes == {}
+        with pytest.raises(HTTPError) as mixed:
+            _send_json(url, "POST", {"name": "Exact", "add_kind": "code", "adding": True})
+        assert mixed.value.code == 400 and load_config().modes == {}
+        _set(talkies, "Polished", kinds=["code"])
+        with pytest.raises(HTTPError) as conflict:
+            _send_json(url, "POST", {"name": "Exact", "add_kind": "code"})
+        assert conflict.value.code == 400
+        assert talkies.modes.find("Polished").kinds == ("code",)
+    finally:
+        handle.shutdown()
+
+
+def test_atomic_kind_check_and_save_share_the_operation_lock(talkies, monkeypatch) -> None:
+    from talkies import service_modes
+
+    entered, release = Event(), Event()
+    save = service_modes.save_modes
+
+    def blocked_save(*args, **kwargs):
+        assert talkies._operation_lock.locked()
+        entered.set()
+        assert release.wait(timeout=5)
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(service_modes, "save_modes", blocked_save)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(
+            talkies.handle, {"command": "set_mode", "name": "Exact", "add_kind": "code"}
+        )
+        try:
+            assert entered.wait(timeout=5)
+            second = talkies.handle({"command": "set_mode", "name": "Polished", "add_kind": "code"})
+            assert not second["ok"] and "busy" in second["error"].lower()
+        finally:
+            release.set()
+        assert first.result(timeout=5)["ok"]
+    assert talkies.modes.find("Exact").kinds == ("code",)
+    assert talkies.modes.find("Polished").kinds == ()
+    retry = talkies.handle({"command": "set_mode", "name": "Polished", "add_kind": "code"})
+    assert not retry["ok"] and "Exact is already used" in retry["error"]

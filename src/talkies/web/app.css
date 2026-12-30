@@ -1292,6 +1292,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode-cards > .open { grid-column: 1 / -1; }
 .mode-b { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 8px; font-size: 11px; line-height: 16px; background: var(--hover); color: var(--ink2); }
 .mode .fr .acts { margin: 0; flex-wrap: nowrap; }
+.mode.exact-code .fr .acts { flex-wrap: wrap; }
 .mode .fr select[data-input="mode-app"] { width: 180px; }
 .mode .field[data-key="name"] { margin-bottom: 4px; }
 .mode-t { margin: 0; padding: 0 16px 10px; font-size: 11.5px; line-height: 16px; color: var(--danger); }

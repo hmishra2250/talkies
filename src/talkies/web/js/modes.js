@@ -71,7 +71,7 @@ const canOfferExactCode = (view) => Boolean(view?.modes?.some((mode) => mode.nam
 
 function modeExactSuggestion(view) {
   if (view.default !== "Everyday" || !canOfferExactCode(view) || (exactCodeDismissed ??= keptChoice("exact-code-dismissed", false))) return "";
-  return `<section class="grp mode" aria-labelledby="exact-code-title"><div class="fr">
+  return `<section class="grp mode exact-code" aria-labelledby="exact-code-title"><div class="fr">
     <span><b id="exact-code-title">Writing code or commands?</b><span class="s">Exact keeps more of what you say and formats spoken code. Try it in terminals, code editors and coding agents. Your app-specific modes keep priority. You can undo this choice.</span></span>
     <span class="acts"><button type="button" class="btn pri" data-action="mode-terminals"${exactCodeSaving ? " disabled" : ""}>${exactCodeSaving ? "Saving…" : "Use Exact for code"}</button><button type="button" class="link" data-action="mode-exact-dismiss"${exactCodeSaving ? " disabled" : ""}>Don’t suggest again</button></span>
   </div></section>`;
@@ -399,6 +399,7 @@ async function useExactInTerminals() {
     // Another window may have set a rule since this suggestion was shown.
     const view = await getJson("/api/modes");
     if (!Array.isArray(view.modes)) throw new Error("Couldn’t check your modes. Try again.");
+    if (view.kind_changes !== true) throw new Error("Restart Talkies before changing the code rule.");
     S.modes = view;
     S.modePreview = null;
     const owner = exactCodeOwner(view);
@@ -408,7 +409,18 @@ async function useExactInTerminals() {
     }
     const exact = findMode("Exact");
     if (!exact) throw new Error("Exact is unavailable. Try loading Modes again.");
-    await changeMode({ name: "Exact", fields: { kinds: [...exact.kinds, "code"] } }, "Terminals, code editors and coding agents use Exact");
+    const put = (action) => async () => {
+      S.modes = await sendJson("/api/modes", "POST", { name: "Exact", [action]: "code" });
+      S.modePreview = null;
+    };
+    await put("add_kind")();
+    sayInMode("");
+    did({
+      said: "Terminals, code editors and coding agents use Exact",
+      undone: "Removed Exact’s code app rule",
+      back: put("remove_kind"),
+      again: put("add_kind"),
+    });
   } catch (error) {
     showToast(error.message, "error");
   } finally {

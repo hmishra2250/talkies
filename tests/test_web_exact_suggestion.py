@@ -12,7 +12,7 @@ const mode = (name, extra = {}) => ({
   switches: {}, base: {}, own: {}, after: "test", rewrites: [], ...extra,
 });
 let view = {
-  ok: true, default: "Everyday", next: "", order: "", with_a_transform: "",
+  ok: true, kind_changes: true, default: "Everyday", next: "", order: "", with_a_transform: "",
   kinds: ["code", "email", "messages"], dictionaries: {}, languages: [],
   cue_lists: [], limits: { name: 40 }, example: "test",
   modes: [mode("Everyday"), mode("Exact", { level: "exact" }), mode("Polished")],
@@ -20,7 +20,16 @@ let view = {
 S.modes = clone(view);
 H.routes["/api/modes"] = ({ method, body }) => {
   if (method === "POST") {
-    view.modes = view.modes.map((m) => m.name === body.name ? { ...m, ...body.fields } : m);
+    if (body.add_kind && view.modes.some((m) => m.kinds.includes(body.add_kind)))
+      return { ok: false, error: "This app rule has changed" };
+    if (body.remove_kind
+      && !view.modes.find((m) => m.name === body.name)?.kinds.includes(body.remove_kind))
+      return { ok: false, error: "This app rule has changed" };
+    view.modes = view.modes.map((m) => m.name === body.name ? {
+      ...m, ...body.fields,
+      ...(body.add_kind ? { kinds: [...m.kinds, body.add_kind] } : {}),
+      ...(body.remove_kind ? { kinds: m.kinds.filter((kind) => kind !== body.remove_kind) } : {}),
+    } : m);
   }
   return clone(view);
 };
@@ -116,8 +125,8 @@ return { applied, restored: S.modes, writes: writes(), message };
     assert result["restored"]["modes"][1]["kinds"] == ["messages"]
     assert result["restored"]["modes"][0]["apps"] == ["Terminal", "Code"]
     assert result["writes"] == [
-        {"name": "Exact", "fields": {"kinds": ["messages", "code"]}},
-        {"name": "Exact", "fields": {"kinds": ["messages"]}},
+        {"name": "Exact", "add_kind": "code"},
+        {"name": "Exact", "remove_kind": "code"},
     ]
     assert "use Exact" in result["message"]
 
@@ -158,7 +167,7 @@ await first;
 return { writes: writes(), pending, busy: exactCodeSaving };
 """,
     )
-    assert result["writes"] == [{"name": "Exact", "fields": {"kinds": ["code"]}}]
+    assert result["writes"] == [{"name": "Exact", "add_kind": "code"}]
     assert "Saving…" in result["pending"] and " disabled" in result["pending"]
     assert result["busy"] is False
 
@@ -185,3 +194,56 @@ return { failed, kinds: findMode("Exact").kinds };
     assert result["failed"]["busy"] is False
     assert result["failed"]["kinds"] == []
     assert result["kinds"] == ["code"]
+
+
+def test_undo_preserves_other_mode_and_app_edits(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODES
+        + """
+await action("mode-terminals");
+view.modes[1].apps = ["Code"];
+view.modes[1].kinds.push("email");
+view.modes[2].apps = ["Slack"];
+await takeBack("undo");
+const undone = clone(S.modes);
+await takeBack("redo");
+return { undone, redone: S.modes };
+""",
+    )
+    for state in (result["undone"], result["redone"]):
+        assert state["modes"][1]["apps"] == ["Code"]
+        assert state["modes"][2]["apps"] == ["Slack"]
+    assert result["undone"]["modes"][1]["kinds"] == ["email"]
+    assert result["redone"]["modes"][1]["kinds"] == ["email", "code"]
+
+
+def test_redo_does_not_take_the_rule_from_another_mode(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODES
+        + """
+await action("mode-terminals");
+await takeBack("undo");
+view.modes[2].kinds.push("code");
+await takeBack("redo");
+return { current: view, message: nodes.toast.textContent };
+""",
+    )
+    assert result["current"]["modes"][1]["kinds"] == []
+    assert result["current"]["modes"][2]["kinds"] == ["code"]
+    assert "changed" in result["message"]
+
+
+def test_old_service_needs_restart_before_the_new_guarded_action(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODES
+        + """
+delete view.kind_changes;
+await action("mode-terminals");
+return { writes: writes(), message: nodes.toast.textContent };
+""",
+    )
+    assert result["writes"] == []
+    assert "Restart Talkies" in result["message"]

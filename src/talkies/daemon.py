@@ -10677,6 +10677,8 @@ class TalkiesService:
                     dict(fields) if isinstance(fields, dict) else {},
                     previous=str(request.get("previous") or ""),
                     adding=bool(request.get("adding")),
+                    add_kind=str(request.get("add_kind") or ""),
+                    remove_kind=str(request.get("remove_kind") or ""),
                 )
             if command == "remove_mode":
                 return self.modes.update(str(request.get("name") or ""), None)
