@@ -246,10 +246,10 @@ the write-up, <kbd>↑</kbd> and <kbd>↓</kbd> from line to line, <kbd>Space</k
 <kbd>Esc</kbd> closes. On a touch screen, tap the line. Without its recording you get the words
 alone, and without times when the transcript was [written anew by hand](#cancel-undo-and-corrections).
 
-Talkies finds the passage itself, by the words, with no model. A number, date or name in the line
-has to have been said there, and a to-do has to have been taken on by whoever it names, or there is
-no match. Where few of the words are shared it says **Probably here**, and where nothing is close
-enough, **No source found**: the model may have put it in quite other words, or made it up.
+Talkies checks the wording against the transcript. **Related passage** means the words overlap
+but the passage may say something different. **Source for original wording** points to the source
+of an earlier version of a line you edited. **No source found** means there was no close match.
+Even with a timestamp, listen for who agreed to do what, any conditions and the deadline.
 
 ### Put the notes right
 
@@ -501,7 +501,10 @@ details**. You can also search for the command with ⌘K on Mac or Ctrl+K on Lin
 - Read the highlighted number, address, date, code or identifier in context. The list is a
   prompt to check your work. It can miss important words, including names and negations.
   It shows up to 100 matches and scans up to 500,000 UTF-16 code units.
-- Choose **Hear** when a matching timed passage and its audio are available. **Fix** opens
+- Check times such as “9:30 am” and commands in backticks together. Expand **Recognition before
+  formatting** when available to compare up to 12,000 characters of what the recognizer heard.
+- Choose **Hear** for a matching timed passage, or **Play recording** to listen from the start
+  if you kept the audio. **Fix** opens
   the existing editor with the detail selected. **Copy** copies just that detail.
 - For a dictation or original voice note up to 12,000 characters without attached clipboard
   text, **Code and numbers** previews local formatting. For example, “port eight zero eight
@@ -1221,7 +1224,9 @@ your default.
   kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what
   it leaves out there (a "like" or "you know" that is plainly a filler, a word stumbled over) is
   clutter. If you would rather a coding agent got every word, **Use in terminals and code editors**
-  on Exact's card does that.
+  on Exact's card does that. With Everyday as the default and no mode assigned to that group,
+  **Use Exact for code** offers the same shortcut. App-specific choices keep priority.
+  **Undo** removes that assignment. **Don’t suggest again** hides the suggestion.
 - **By shortcut:** give a mode one, and hold it to dictate in that mode, or tap it to pick the
   mode for your next dictation (tap it again to take that back).
 - **By hand:** **Use next** on the Modes page, or `talkies mode Exact`, picks a mode for one
@@ -1875,6 +1880,11 @@ versions offer an extra vocabulary check with Nano or a larger model with Large.
 Choose **Automatic** to switch back. Meetings and voice notes use a separate model,
 normally Parakeet v3.
 
+To try native Nano for German, French, Spanish, Italian, Portuguese, Dutch or Polish,
+find **Try seven more languages with native Nano** in Settings, turn it on, then select
+your language and **Cohere Nano · native 4-bit**. This beta applies to dictation only.
+Automatic selection stays the same. The switch alone downloads nothing.
+
 Under **Advanced**, **Frees the speech model’s memory after → Adaptive** keeps
 the model warm for 30 idle minutes, or 5 if system memory is low. A recording in
 progress keeps the model loaded. The next dictation may take a few seconds longer
@@ -1998,6 +2008,10 @@ Private and discarded recordings are left out, and it says how many. The file ca
 account alone, and one that is there already is replaced only after you say yes.
 `talkies benchmark` uses already-downloaded models by default. Add `--online` only when you want
 it to download a missing model. More in [benchmark.md](benchmark.md).
+
+To score a separate English test WAV, use [`talkies compare-cloud`](compare-cloud.md).
+It runs locally unless you explicitly choose a billable upload to AssemblyAI EU.
+Never send anything blocks that upload. Your reference transcript stays on this computer.
 
 To try another model for dictation, download it once and then change `transcription.model` (or
 pick it under Settings › Speech › Speech model):
@@ -2995,6 +3009,8 @@ Useful defaults:
 | `behavior.meeting_prompts` | `false` | Spoken start and stop for meetings, including automatic recordings |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.streaming_dictation` | `false` | Experimental incremental preview for Parakeet on Apple silicon when live words and the pill are enabled |
+| `behavior.stable_live_words` | `false` | Steadier live words waits at least 0.4 seconds for a stable preview. Requires live words and streaming dictation on Apple silicon with Parakeet. The final paste is unchanged |
+| `transcription.native_language_beta` | `false` | Allow [native Nano](nano-local-fast.md) for seven additional languages when you explicitly choose both language and model |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
@@ -3232,6 +3248,7 @@ talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
 talkies export-benchmark   # list the dictations you corrected, with their sound
 talkies benchmark       # compare speech models on them (see Compare models and benchmark your voice)
+talkies compare-cloud   # score an external test WAV locally, optionally against AssemblyAI EU
 talkies shadow export   # the other cleanup's versions of your dictations, as a file
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
