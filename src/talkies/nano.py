@@ -6,9 +6,10 @@ unchanged while live use, more Macs and the remaining language coverage are eval
 
 English only: with any other language Talkies does what Automatic does (Parakeet v3
 for its languages). Dictation only: meetings and voice notes keep Parakeet v3 (see
-``meetings_model``). Apple silicon only, for now: it runs on the GPU with MLX (mlx-audio).
+``meetings_model``). The MLX models run on Apple silicon. The native GGUF option runs
+transcribe.cpp in a separate worker on Apple silicon or Linux CPU.
 
-As Qwen3-ASR (qwen.py), it runs in a Python environment of its own, in Talkies' data folder,
+The MLX worker runs in its own Python environment in Talkies' data folder,
 installed with uv only when the user downloads the model, and in a process of its own
 (nano_worker.py) fed samples over a pipe. ``TALKIES_NANO_PYTHON`` names another runtime's Python
 (a development environment, say), and ``TALKIES_NANO_MODEL`` another folder of its weights.
@@ -46,6 +47,7 @@ from collections import Counter, deque
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from . import outbound
@@ -57,7 +59,9 @@ SAMPLE_RATE = 16000
 MODEL = "cohere-transcribe-2.0-nano"
 NANO_4BIT = "cohere-transcribe-2.0-nano-4bit"
 LARGE_4BIT = "cohere-transcribe-2.0-4bit"
-MODELS = (MODEL, NANO_4BIT, LARGE_4BIT)
+NATIVE = "cohere-transcribe-2.0-nano-gguf"
+NATIVE_FILE = "cohere-transcribe-2.0-nano-Q4_K_M.gguf"
+MODELS = (MODEL, NANO_4BIT, LARGE_4BIT, NATIVE)
 REPO = "CohereLabs/cohere-transcribe-2.0-nano"
 # Pinned to the commit Run 11 measured; licence Apache-2.0.
 REVISION = "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"
@@ -79,6 +83,12 @@ LABEL = "Cohere Transcribe 2 Nano"
 # installing one never makes another look downloaded or changes an existing selection.
 _SOURCES = {
     MODEL: (REPO, REVISION, LABEL, WEIGHTS_BYTES),
+    NATIVE: (
+        "handy-computer/cohere-transcribe-2.0-nano-gguf",
+        "e964315c3683c5c767418452ccce0819f455ac11",
+        "Cohere Nano · native 4-bit",
+        334_728_224,
+    ),
     NANO_4BIT: (
         "nativ-community/cohere-transcribe-2.0-nano-4bit",
         "eca8f6ddd116824c1f1c1b98bbf8742d90f1c8df",
@@ -93,6 +103,10 @@ _SOURCES = {
     ),
 }
 _WEIGHT_FILES = {
+    NATIVE: (
+        334_728_224,
+        "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+    ),
     NANO_4BIT: (
         365_132_891,
         "280a3add69cea1d8596da278e4f58ee51547c573905b1931a84be564936cd9ae",
@@ -192,6 +206,22 @@ def label(model: str = MODEL) -> str:
 
 def weights_bytes(model: str = MODEL) -> int:
     return _SOURCES[model][3]
+
+
+def runtime_for(model: str) -> ModuleType:
+    if model == NATIVE:
+        from . import nano_native
+
+        return nano_native
+    return sys.modules[__name__]
+
+
+def files_for(model: str) -> list[str]:
+    return [NATIVE_FILE] if model == NATIVE else FILES
+
+
+def _weight_name(model: str) -> str:
+    return NATIVE_FILE if model == NATIVE else "model.safetensors"
 
 
 def unsupported() -> str | None:
@@ -378,11 +408,11 @@ def model_path(*, offline: bool = True, model: str = MODEL) -> Path:
                 snapshot_download(
                     repo(model),
                     revision=revision(model),
-                    allow_patterns=FILES,
+                    allow_patterns=files_for(model),
                     local_files_only=True,
                 )
             )
-            weight = cached / "model.safetensors"
+            weight = cached / _weight_name(model)
             fingerprint = _fingerprint(weight)
             force = (
                 fingerprint[1] != _WEIGHT_FILES[model][0]
@@ -396,7 +426,7 @@ def model_path(*, offline: bool = True, model: str = MODEL) -> Path:
             snapshot_download(
                 repo(model),
                 revision=revision(model),
-                allow_patterns=FILES,
+                allow_patterns=files_for(model),
                 local_files_only=offline,
                 **options,
             )
@@ -425,7 +455,7 @@ def _verify_weights(folder: Path, model: str) -> None:
 
     if model not in _WEIGHT_FILES:
         return
-    path = folder / "model.safetensors"
+    path = folder / _weight_name(model)
     size, expected = _WEIGHT_FILES[model]
     try:
         fingerprint = _fingerprint(path)
@@ -466,11 +496,11 @@ def weights_here(model: str = MODEL) -> bool:
         folder = model_path(offline=True, model=model)
     except Exception:  # noqa: BLE001 - not in the cache
         return False
-    if not all((folder / name).is_file() for name in FILES):
+    if not all((folder / name).is_file() for name in files_for(model)):
         return False
     if model in _WEIGHT_FILES:
         try:
-            path = folder / "model.safetensors"
+            path = folder / _weight_name(model)
             fingerprint = _fingerprint(path)
             if (
                 fingerprint[1] != _WEIGHT_FILES[model][0]
@@ -489,10 +519,11 @@ def weights_here(model: str = MODEL) -> bool:
 def why_unavailable(model: str = MODEL) -> str | None:
     """Why Nano can't load without the network here; None when it can."""
 
-    reason = unsupported()
+    runtime = runtime_for(model)
+    reason = runtime.unsupported()
     if reason:
         return reason
-    if not runtime_installed():
+    if not runtime.runtime_installed():
         return f"its runtime isn’t installed (talkies download-model {model})"
     if not weights_here(model):
         return f"its weights aren’t downloaded (talkies download-model {model})"
@@ -616,12 +647,23 @@ class NanoTranscriber:
 
     @property
     def backend(self) -> str:
+        if self.config.model == NATIVE:
+            return "transcribe.cpp/metal" if sys.platform == "darwin" else "transcribe.cpp/cpu"
         return "mlx/gpu"
 
     def runtime_identity(self) -> dict[str, Any]:
         from .transcriber import snapshot_revision
 
         model = self.config.model
+        if model == NATIVE:
+            return {
+                "runtime": f"transcribe.cpp {self._ready.get('runtime_version')}",
+                "device": self._ready.get("device"),
+                "precision": "Q4_K_M",
+                "repository": repo(model),
+                "revision": snapshot_revision(self._path),
+                "policy": "native-4bit",
+            }
         local = model == MODEL and bool(os.environ.get("TALKIES_NANO_MODEL"))
         policy = "large-4bit" if model == LARGE_4BIT else CANDIDATE
         if self._ready.get("fast"):
@@ -652,7 +694,7 @@ class NanoTranscriber:
         if not stats.calls:
             return None
         counted = stats.as_dict()
-        if self._ready.get("fast") or self.config.model == LARGE_4BIT:
+        if self._ready.get("fast") or self.config.model in (LARGE_4BIT, NATIVE):
             counted["candidate"] = self.runtime_identity()["policy"]
         return counted
 
@@ -692,11 +734,30 @@ class NanoTranscriber:
         self._path = model_path(offline=True, model=model)
         try:
             _verify_weights(self._path, model)
-        except RuntimeError as exc:
+            if model == NATIVE:
+                from . import nano_native
+
+                command = [
+                    sys.executable,
+                    "-I",
+                    str(Path(__file__).with_name("nano_native_worker.py")),
+                    "--model",
+                    str(self._path / NATIVE_FILE),
+                    "--library",
+                    str(nano_native.library_path()),
+                ]
+            else:
+                command = [
+                    str(runtime_python()),
+                    "-I",
+                    str(worker_script()),
+                    "--model",
+                    str(self._path),
+                ]
+                if local_fast(self._path, model):
+                    command.append("--fast")
+        except (OSError, RuntimeError) as exc:
             raise TranscriptionError(str(exc)) from exc
-        command = [str(runtime_python()), "-I", str(worker_script()), "--model", str(self._path)]
-        if local_fast(self._path, model):
-            command.append("--fast")
         environment = {
             **os.environ,
             "HF_HUB_OFFLINE": "1",
@@ -828,7 +889,10 @@ class NanoTranscriber:
 
         from . import parakeet
 
-        engine = parakeet.ParakeetTranscriber(replace(self.config, model=parakeet.DEFAULT))
+        config = replace(self.config, model=parakeet.DEFAULT)
+        if self.config.model == NATIVE:
+            config.offline = True  # A loop must never trigger another model download.
+        engine = parakeet.ParakeetTranscriber(config)
         started = time.perf_counter()
         engine.load()
         self._count(v3_load_ms=(time.perf_counter() - started) * 1000)
@@ -841,6 +905,14 @@ class NanoTranscriber:
         words, each through the policy (loop check, v3 for a loop, formatter)."""
 
         from . import nano_policy
+
+        if self.config.model == NATIVE:
+            import numpy as np
+
+            # Native Nano can invent a full sentence on digital silence. Preserve quiet speech.
+            if not np.any(samples):
+                self._count(calls=1, audio_seconds=len(samples) / SAMPLE_RATE)
+                return []
 
         self.load()
         cuts = pieces(samples)
@@ -867,10 +939,18 @@ class NanoTranscriber:
                             fallback = self._fallback_engine()
                         text = " ".join(t for _s, _e, t in fallback.transcribe_samples(part))
                         text = text.strip()
-                    except Exception:  # noqa: BLE001 - Nano's text stays, as in Run 11
+                    except Exception as exc:  # MLX keeps the original text per Run 11.
                         self._count(fallback_failures=1)
+                        if self.config.model == NATIVE:
+                            from .transcriber import TranscriptionError
+
+                            raise TranscriptionError(
+                                "Native Nano repeated words and Parakeet could not recover them. "
+                                "Try another model."
+                            ) from exc
                         LOG.exception("Parakeet v3 couldn’t transcribe the piece Nano looped on")
-                    self._count(fallbacks=1, fallback_ms=(time.perf_counter() - started) * 1000)
+                    finally:
+                        self._count(fallbacks=1, fallback_ms=(time.perf_counter() - started) * 1000)
                 text, changes = nano_policy.format_text(text)
                 self._count(formatter=len(changes), rules=[change["rule"] for change in changes])
                 if text:

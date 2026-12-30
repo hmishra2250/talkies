@@ -34,7 +34,7 @@ def _weights(tmp_path, monkeypatch, model):
 
 
 def test_conversions_are_distinct_pinned_choices():
-    assert nano.MODELS == (nano.MODEL, nano.NANO_4BIT, nano.LARGE_4BIT)
+    assert nano.MODELS == (nano.MODEL, nano.NANO_4BIT, nano.LARGE_4BIT, nano.NATIVE)
     assert all(nano.is_nano(model) for model in nano.MODELS)
     assert not nano.is_nano("cohere-other")
     assert not nano.is_nano(None)
