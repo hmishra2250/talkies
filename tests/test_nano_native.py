@@ -7,6 +7,7 @@ import hashlib
 import io
 import os
 import tarfile
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -111,6 +112,20 @@ def test_runtime_rejects_changed_dependency_after_successful_check(runtime, tmp_
     assert not native.runtime_installed()
     with pytest.raises(RuntimeError, match="missing or damaged"):
         native.library_path()
+
+
+def test_runtime_rechecks_a_library_rewritten_within_one_filesystem_tick(runtime, monkeypatch):
+    asset, *_ = runtime
+    folder = native.install_runtime()
+    # Model a filesystem that reports the same timestamps for two rapid writes.
+    fingerprint = native._fingerprint(folder, asset)
+    now = max(entry[5] for entry in fingerprint) + 100_000_000
+    monkeypatch.setattr(time, "time_ns", lambda: now)
+    monkeypatch.setattr(native, "_fingerprint", lambda *_: fingerprint)
+    assert native.runtime_installed()
+    library = folder / "libggml.dylib"
+    library.write_bytes(b"x" * library.stat().st_size)
+    assert not native.runtime_installed()
 
 
 def test_runtime_rejects_linked_root(runtime, tmp_path):

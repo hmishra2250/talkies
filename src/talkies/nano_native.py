@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 
 from . import outbound
 from .config import data_dir
+from .nano import timestamps_settled
 
 _VERSION = "0.6.0"
 _RELEASE = "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0"
@@ -348,7 +349,7 @@ def _directories(asset: _Asset) -> set[str]:
 
 
 def _fingerprint(folder: Path, asset: _Asset) -> tuple:
-    """Include ctime and inode so an in-place change cannot reuse a successful cached check."""
+    """Include ctime and inode to detect changes even when the original mtime is restored."""
     expected = set(asset.files) | _directories(asset)
     if not stat.S_ISDIR(folder.lstat().st_mode):
         raise ValueError("Native Nano runtime directory is linked or missing")
@@ -380,8 +381,7 @@ def _fingerprint(folder: Path, asset: _Asset) -> tuple:
     return tuple(sorted(entries))
 
 
-@lru_cache(maxsize=8)
-def _verified(folder: Path, files: tuple, fingerprint: tuple) -> bool:
+def _verify_files(folder: Path, files: tuple, fingerprint: tuple) -> bool:
     del fingerprint  # Part of the cache key: a file change requires a fresh hash check.
     for name, size, digest in files:
         path = folder / name
@@ -393,12 +393,18 @@ def _verified(folder: Path, files: tuple, fingerprint: tuple) -> bool:
     return True
 
 
+_verified = lru_cache(maxsize=8)(_verify_files)
+
+
 def _valid(folder: Path, asset: _Asset) -> bool:
     try:
-        return _verified(
+        fingerprint = _fingerprint(folder, asset)
+        settled = all(timestamps_settled(entry[4], entry[5]) for entry in fingerprint)
+        verify = _verified if settled else _verify_files
+        return verify(
             folder,
             tuple((name, *value) for name, value in asset.files.items()),
-            _fingerprint(folder, asset),
+            fingerprint,
         )
     except (OSError, ValueError):
         return False

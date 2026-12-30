@@ -436,13 +436,21 @@ def _fingerprint(path: Path) -> tuple[int, int, int, int]:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-@lru_cache(maxsize=8)
+def timestamps_settled(*timestamps: int) -> bool:
+    """Only reuse hashes outside the timestamp tick, including coarse filesystem clocks."""
+    cutoff = time.time_ns() - 2_000_000_000
+    return all(0 < timestamp < cutoff for timestamp in timestamps)
+
+
 def _verified_weight(path: str, fingerprint: tuple[int, int, int, int], expected: str) -> bool:
     digest = hashlib.sha256()
     with Path(path).open("rb") as source:
         for part in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(part)
     return digest.hexdigest() == expected and _fingerprint(Path(path)) == fingerprint
+
+
+_cached_verified_weight = lru_cache(maxsize=8)(_verified_weight)
 
 
 def _verify_weights(folder: Path, model: str) -> None:
@@ -454,7 +462,10 @@ def _verify_weights(folder: Path, model: str) -> None:
     size, expected = _WEIGHT_FILES[model]
     try:
         fingerprint = _fingerprint(path)
-        if fingerprint[1] == size and _verified_weight(str(path), fingerprint, expected):
+        verify = (
+            _cached_verified_weight if timestamps_settled(*fingerprint[-2:]) else _verified_weight
+        )
+        if fingerprint[1] == size and verify(str(path), fingerprint, expected):
             _REJECTED_WEIGHTS.pop(str(path), None)
             return
         _REJECTED_WEIGHTS[str(path)] = fingerprint
