@@ -11,8 +11,10 @@ is matched to what was said by its words, in our own code. A match that is wrong
   "nine of the twelve", nor "Leo: send it" by Priya's "I'll send it": who spoke counts as a name.
 - A line that puts two moments together may rest on two passages, never on more.
 
-What fits less well, but still well enough to be worth hearing, is ``sure = False``, which the
-window calls "Probably here". Anything less has no passage at all.
+Missing qualifications, opposite predicates and later explicit revisions withhold ``sure``.
+These deterministic checks establish passage relevance, not semantic verification. The window
+labels uncertain matches "Related passage" and inherited references "Source for original wording".
+Anything less than a useful lexical match has no passage at all.
 """
 
 from __future__ import annotations
@@ -107,7 +109,8 @@ _GENERIC = frozenset(
     )
 )
 _AGAINST = re.compile(
-    r"\b(?:no|not|never|none|nothing|nobody|without|stop\w*|cannot|cancel\w*|drop\w*|neither"
+    r"\b(?:no(?! (?:fewer|more) than)|not|never|none|nothing|nobody|without|stop\w*|cannot"
+    r"|cancel\w*|drop\w*|neither"
     r"|remov\w+)\b|n't\b",
     re.IGNORECASE,
 )
@@ -165,6 +168,40 @@ _COMMITS = re.compile(
 _ASKED = re.compile(r"\b(?:can|could|will|would) you\b|, you \w+|\bplease\b", re.IGNORECASE)
 
 
+# Missing a qualifier can change a statement even when its distinctive nouns match.
+_QUALIFICATIONS = {
+    name: re.compile(pattern, re.I)
+    for name, pattern in {
+        "condition": (
+            r"\b(?:if|unless|pending|provided|until|subject to|depends? on|only after|as long as)\b"
+        ),
+        "tentative": r"\b(?:might|may|could|possibly|perhaps|maybe|estimat\w*|assum\w*|not sure)\b",
+        "approximate": r"\b(?:about|roughly|approximately|around|circa)\b",
+        "lower": r"\b(?:at least|no fewer than|minimum(?: of)?)\b",
+        "upper": r"\b(?:at most|no more than|maximum(?: of)?)\b",
+        "below": r"\b(?:fewer than|less than|under)\b",
+        "above": r"\b(?:more than|greater than|over)\b",
+    }.items()
+}
+_OPPOSITES = (
+    ("resolved", "unresolved"),
+    ("healthy", "unhealthy"),
+    ("available", "unavailable"),
+    ("complete", "incomplete"),
+    ("approved", "unapproved"),
+    ("valid", "invalid"),
+)
+_REVISION = re.compile(r"\b(?:final|instead|revis\w*|chang\w*|now|replace\w*|supersed\w*)\b", re.I)
+_HISTORICAL = re.compile(
+    r"\b(?:original(?:ly)?|initial(?:ly)?|earlier|previous(?:ly)?|was agreed)\b", re.I
+)
+_CAUSE = re.compile(r"\b(?:caus\w*|because|due to|result(?:ed|s)? (?:in|from))\b", re.I)
+
+
+def _qualifications(text: str) -> frozenset[str]:
+    return frozenset(name for name, pattern in _QUALIFICATIONS.items() if pattern.search(text))
+
+
 # What was said -----------------------------------------------------------------------------------
 
 
@@ -204,6 +241,7 @@ class Place:
 class Proof:
     places: tuple[Place, ...] = ()
     sure: bool = False
+    original: bool = False  # retained for the wording before a substantive user edit
 
 
 NONE = Proof()
@@ -572,6 +610,43 @@ def _key(word: str) -> str:
     return found[0].key if found else fold(word)
 
 
+def _bounds(text: str) -> dict[float, frozenset[str]]:
+    """Qualifiers belong to their number, not every quantity in the sentence."""
+
+    tokens = [part.casefold() for part in _TOKEN.findall(text)]
+    found = {}
+    at = 0
+    while at < len(tokens):
+        numbers, after = _number(tokens, at)
+        if numbers:
+            qualifiers = _qualifications(" ".join(tokens[max(0, at - 3) : at])) - {
+                "condition",
+                "tentative",
+            }
+            # "No more than" and "no fewer than" have inclusive boundaries.
+            if "upper" in qualifiers:
+                qualifiers -= {"above"}
+            if "lower" in qualifiers:
+                qualifiers -= {"below"}
+            for number in numbers:
+                found[number] = qualifiers
+        at = after
+    return found
+
+
+def _conditions(text: str) -> frozenset[str]:
+    clauses = re.findall(
+        r"\b(?:if|unless|pending|provided(?: that)?|until|subject to"
+        r"|depends? on|only after|as long as)"
+        r"\s+([^,;.!?]+)",
+        text,
+        re.I,
+    )
+    return frozenset(
+        word.key for clause in clauses for word in words(clause) if word.plain not in STOPWORDS
+    )
+
+
 def _named(text: str, people: frozenset[str]) -> dict[str, str]:
     """The names in a line, as compared: people of the meeting, and what is written with a capital
     where a sentence doesn't begin. Each with the word as written."""
@@ -610,6 +685,8 @@ class _Claim:
     times: list[float]
     denied: frozenset[str]  # what it says there is none of: "without fish"
     common: frozenset[str]  # those of its words that say little by themselves
+    text: str
+    kind: str
     parts: bool  # says two things: "the date stays, and Ines shows the screens"
 
     @property
@@ -745,6 +822,8 @@ class Transcript:
                 if key in terms and key not in common
             ),
             common,
+            text,
+            kind,
             bool(_PARTS.search(text)),
         )
 
@@ -939,6 +1018,74 @@ class Transcript:
             window.unsure = window.unsure or kind == ""
         window.missing = frozenset(against)
 
+    def _qualified(self, claim: _Claim, first: int, last: int, kind: str) -> bool:
+        """Keep related passages without validating omitted qualifiers or superseded decisions.
+
+        Only sentences sharing the claim's subject count. A later mention alone does not
+        revise an earlier decision, and an explicitly historical claim keeps its old source.
+        """
+
+        telling = claim.terms.keys() - claim.common
+        qualification = _qualifications(claim.text)
+        conditions, bounds = _conditions(claim.text), _bounds(claim.text)
+        claimed = _keys(claim.text)[0]
+        for at in range(first, len(self.said)):
+            later = at > last
+            if later and (kind not in {"decisions", "actions"} or _HISTORICAL.search(claim.text)):
+                break
+            for sentence in _SENTENCE_END.split(_plain(self.said[at].text)):
+                keys = _keys(sentence)[0]
+                overlap = telling & keys
+                if len(overlap) < 2 or (later and len(overlap) < 0.7 * len(telling)):
+                    continue
+                facts = _facts(sentence)
+                if (
+                    at > first
+                    and _REVISION.search(sentence)
+                    and (
+                        (
+                            claim.facts.numbers
+                            and facts.numbers
+                            and not claim.facts.numbers <= facts.numbers
+                        )
+                        or (
+                            claim.facts.dates
+                            and facts.dates
+                            and not claim.facts.dates <= facts.dates
+                        )
+                    )
+                ):
+                    return True
+                if later:
+                    if _AGAINST.search(sentence) and not claim.against:
+                        return True
+                    continue
+                if (_qualifications(sentence) - qualification) & {"condition", "tentative"}:
+                    return True
+                if not _conditions(sentence) <= conditions:
+                    return True
+                if any(
+                    qualifiers != bounds.get(number, frozenset())
+                    for number, qualifiers in _bounds(sentence).items()
+                    if number in bounds
+                ):
+                    return True
+                for positive, negative in _OPPOSITES:
+                    if (_key(positive) in keys and _key(negative) in claimed) or (
+                        _key(negative) in keys and _key(positive) in claimed
+                    ):
+                        return True
+                if (
+                    _CAUSE.search(claim.text)
+                    and _CAUSE.search(sentence)
+                    and (
+                        _AGAINST.search(sentence)
+                        or re.search(r"\b(?:unclear|unproven)\b", sentence, re.I)
+                    )
+                ):
+                    return True
+        return False
+
     def _denied(self, key: str, first: int, last: int) -> bool:
         """Whether something the line does without is turned down there: "no fish", "the fish
         goes", and not "keep the lamb"."""
@@ -1024,9 +1171,21 @@ class Transcript:
 
         said = [_plain(self.said[at].text) for at in range(first, last + 1)]
         text = " ".join(said)
-        if _PUT_FORWARD.search(text) and not _SETTLED.search(text):
-            return True
         telling = {key for key in claim.terms if key not in claim.common}
+        proposed = " ".join(
+            sentence
+            for piece in said
+            for sentence in _SENTENCE_END.split(piece)
+            if _keys(sentence)[0] & telling
+            or bool(_facts(sentence).numbers & claim.facts.numbers)
+            or bool(_facts(sentence).dates & claim.facts.dates)
+        )
+        if (
+            _PUT_FORWARD.search(proposed)
+            and not _SETTLED.search(text)
+            and "tentative" not in _qualifications(claim.text)
+        ):
+            return True
         asked: set[str] = set()
         stated: set[str] = set()
         answered = False
@@ -1287,6 +1446,7 @@ class Transcript:
             one.fit < SURE - 0.1
             and len(chosen) == 1
             or one.unsure
+            or self._qualified(claim, one.first, one.answer, claim.kind)
             or one.beside
             or not one.promised
             for one in chosen
@@ -1486,9 +1646,8 @@ def first_words(metadata: dict[str, Any]) -> dict[str, str]:
 
 
 def rests_on(said: Transcript, text: str, first: str | None, *, kind: str = "") -> Proof:
-    """The passage of a line that said ``first`` before the user put it better: where that was
-    said. Where another number, day, name or a "not" is in it now, the place of the new words,
-    or else the old one as a place to look."""
+    """Recheck substantively edited words before retaining a confident source. An old passage
+    kept for inspection is explicitly marked as the source for the original wording."""
 
     if not first:
         return said.prove(text, kind=kind)
@@ -1496,13 +1655,16 @@ def rests_on(said: Transcript, text: str, first: str | None, *, kind: str = "") 
     if kept.places and _claims(first) == _claims(text):
         return kept
     found = said.prove(text, kind=kind)
-    return found if found.places else replace(kept, sure=False)
+    if found.sure or not kept.places:
+        return found
+    return replace(kept, sure=False, original=True)
 
 
 def _claims(text: str) -> tuple[Any, ...]:
     facts, owner = _facts(text), _OWNER.match(text)
     denied = bool(_AGAINST.search(text))
-    return facts.numbers, facts.dates, owner.group(1).casefold() if owner else "", denied
+    meaning = frozenset(word.key for word in words(text) if word.plain not in STOPWORDS)
+    return facts.numbers, facts.dates, owner.group(1).casefold() if owner else "", denied, meaning
 
 
 def of_meeting(row: dict[str, Any]) -> list[Written]:
@@ -1556,6 +1718,7 @@ def for_window(row: dict[str, Any]) -> dict[str, Any]:
                 **({"item": one.item} if one.item else {}),
                 **({"yours": True} if one.yours else {}),
                 "sure": one.proof.sure,
+                **({"original": True} if one.proof.original else {}),
                 "places": [_shown(place, timed) for place in one.proof.places],
             }
             for one in of_meeting(row)
