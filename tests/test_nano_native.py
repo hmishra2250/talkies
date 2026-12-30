@@ -276,3 +276,113 @@ def test_interrupted_download_preserves_previous_runtime(runtime, monkeypatch):
         native.install_runtime()
     assert (folder / "old").read_bytes() == b"preserved"
     assert not folder.with_name(folder.name + ".partial").exists()
+
+
+def test_bundle_uses_post_sign_hashes_and_never_user_runtime(runtime, monkeypatch, tmp_path):
+    asset, _, _, events = runtime
+    source = native.install_runtime()
+    app = tmp_path / "Talkies.app"
+    app.joinpath("Contents/Resources").mkdir(parents=True)
+    folder = native.stage_bundle_runtime(app, source=source, cache=tmp_path / "build-cache")
+    assert folder != source and len(events) == 1
+    assert folder.stat().st_mode & 0o777 == 0o755
+    assert (folder / asset.library).stat().st_mode & 0o777 == 0o644
+    # Signing appends/replaces native code signature bytes.
+    library = folder / asset.library
+    library.write_bytes(library.read_bytes() + b"package signing identity")
+    assert not native._valid(folder, asset)
+    native.seal_bundle_runtime(app)
+    monkeypatch.setattr(native, "_bundle", lambda: app)
+    monkeypatch.setattr(native.outbound, "urlopen", lambda *_a, **_kw: pytest.fail("network"))
+    assert native.runtime_installed()
+    assert native.runtime_dir() == folder
+    assert native.runtime_bytes() == 0
+    assert native.library_path() == library
+    assert native.install_runtime() == folder
+    assert native._valid(source, asset)  # The user's runtime is untouched.
+    library.write_bytes(b"x" * library.stat().st_size)
+    assert not native.runtime_installed()
+    with pytest.raises(RuntimeError, match="Reinstall Talkies"):
+        native.install_runtime()
+    assert native._valid(source, asset)  # A valid external copy cannot hide bundle damage.
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing", "linked", "wrong-files", "wrong-version", "non-object"]
+)
+def test_bundle_rejects_missing_or_invalid_hash_manifest(runtime, monkeypatch, tmp_path, damage):
+    import json
+
+    source = native.install_runtime()
+    app = tmp_path / "Talkies.app"
+    app.joinpath("Contents/Resources").mkdir(parents=True)
+    folder = native.stage_bundle_runtime(app, source=source, cache=tmp_path / "cache")
+    native.seal_bundle_runtime(app)
+    manifest = folder.with_name(folder.name + ".json")
+    record = json.loads(manifest.read_text())
+    if damage == "missing":
+        manifest.unlink()
+    elif damage == "linked":
+        outside = tmp_path / "external-manifest"
+        manifest.rename(outside)
+        manifest.symlink_to(outside)
+    elif damage == "wrong-files":
+        record["files"]["untrusted.dylib"] = record["files"]["libggml.dylib"]
+        manifest.write_text(json.dumps(record))
+    elif damage == "wrong-version":
+        record["version"] = "unrecognized"
+        manifest.write_text(json.dumps(record))
+    else:
+        manifest.write_text("[]")
+    monkeypatch.setattr(native, "_bundle", lambda: app)
+    assert not native.runtime_installed()
+    with pytest.raises(RuntimeError, match="Reinstall Talkies"):
+        native.library_path()
+
+
+def test_offline_package_cannot_download_uncached_native_code(runtime, monkeypatch, tmp_path):
+    monkeypatch.setattr(native.outbound, "urlopen", lambda *_a, **_kw: pytest.fail("network"))
+    with pytest.raises(RuntimeError, match="--online"):
+        native.stage_bundle_runtime(
+            tmp_path / "Talkies.app", source=tmp_path / "absent", cache=tmp_path / "cache"
+        )
+    assert not (tmp_path / "cache").exists()
+
+
+def test_online_package_stages_only_pinned_files_in_build_folder(runtime, tmp_path):
+    app = tmp_path / "Talkies.app"
+    app.joinpath("Contents/Resources").mkdir(parents=True)
+    build = tmp_path / "build-cache"
+    folder = native.stage_bundle_runtime(
+        app, source=tmp_path / "absent", cache=build, offline=False
+    )
+    assert native._valid(folder, runtime[0]) and native._valid(build, runtime[0])
+    assert not native._download_dir().exists()
+
+
+def test_sealing_bundle_keeps_original_licence_and_contract_pins(runtime, tmp_path):
+    source = native.install_runtime()
+    app = tmp_path / "Talkies.app"
+    app.joinpath("Contents/Resources").mkdir(parents=True)
+    folder = native.stage_bundle_runtime(app, source=source, cache=tmp_path / "cache")
+    (folder / "licenses/LICENSE").write_bytes(b"changed licence")
+    with pytest.raises(RuntimeError, match="metadata changed"):
+        native.seal_bundle_runtime(app)
+
+
+def test_packaged_interpreter_discovers_bundle_and_refuses_external_fallback(
+    runtime, monkeypatch, tmp_path
+):
+    source = native.install_runtime()
+    app = tmp_path / "Talkies.app"
+    python = app / "Contents/Resources/python/bin/python3.12"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"bundled interpreter")
+    monkeypatch.setattr(native.sys, "executable", str(python))
+    assert native._bundle() == app
+    assert native.runtime_dir() == native._bundle_dir(app)
+    assert native.runtime_dir() != source
+    assert not native.runtime_installed()
+    with pytest.raises(RuntimeError, match="Reinstall Talkies"):
+        native.install_runtime()
+    assert native._valid(source, runtime[0])

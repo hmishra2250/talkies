@@ -7,12 +7,13 @@ checking availability works offline and detects a changed dependent library too.
 from __future__ import annotations
 
 import hashlib
+import json
 import platform
 import shutil
 import stat
 import sys
 import tarfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
@@ -310,12 +311,29 @@ def _asset() -> _Asset:
     return _ASSETS[_key()]
 
 
-def runtime_dir() -> Path:
+def _bundle() -> Path | None:
+    from .macos_bundle import running_bundle
+
+    return running_bundle() if sys.platform == "darwin" else None
+
+
+def _bundle_dir(app: Path) -> Path:
+    return app / "Contents/Resources" / f"transcribe-cpp-{_VERSION}-macos-arm64-metal"
+
+
+def _download_dir() -> Path:
     return data_dir() / "runtimes" / f"transcribe-cpp-{_VERSION}-{_key() or 'unsupported'}"
+
+
+def runtime_dir() -> Path:
+    app = _bundle()
+    return _bundle_dir(app) if app is not None else _download_dir()
 
 
 def runtime_bytes() -> int:
     """Installed bytes, excluding the archive discarded after installation."""
+    if _bundle() is not None:
+        return 0  # The package carries its signed native code. Only model weights download.
     asset = _ASSETS.get(_key())
     return sum(size for size, _ in asset.files.values()) if asset else 0
 
@@ -363,10 +381,9 @@ def _fingerprint(folder: Path, asset: _Asset) -> tuple:
 
 
 @lru_cache(maxsize=8)
-def _verified(folder: Path, key: str, fingerprint: tuple) -> bool:
+def _verified(folder: Path, files: tuple, fingerprint: tuple) -> bool:
     del fingerprint  # Part of the cache key: a file change requires a fresh hash check.
-    asset = _ASSETS[key]
-    for name, (size, digest) in asset.files.items():
+    for name, size, digest in files:
         path = folder / name
         if path.stat().st_size != size:
             return False
@@ -378,26 +395,67 @@ def _verified(folder: Path, key: str, fingerprint: tuple) -> bool:
 
 def _valid(folder: Path, asset: _Asset) -> bool:
     try:
-        return _verified(folder, asset.key, _fingerprint(folder, asset))
+        return _verified(
+            folder,
+            tuple((name, *value) for name, value in asset.files.items()),
+            _fingerprint(folder, asset),
+        )
     except (OSError, ValueError):
         return False
+
+
+def _runtime_asset() -> _Asset:
+    asset = _asset()
+    app = _bundle()
+    if app is None:
+        return asset
+    manifest = _bundle_dir(app).with_name(_bundle_dir(app).name + ".json")
+    info = manifest.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 32_768:
+        raise ValueError("Invalid bundled native runtime manifest")
+    record = json.loads(manifest.read_text("utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("version") != _VERSION
+        or record.get("key") != asset.key
+    ):
+        raise ValueError("Incompatible bundled native runtime")
+    files = record["files"]
+    if not isinstance(files, dict) or files.keys() != asset.files.keys():
+        raise ValueError("Incomplete bundled native runtime manifest")
+    checked = {}
+    for name, value in files.items():
+        size, digest = value
+        if (
+            type(size) is not int
+            or not 0 < size < 128_000_000
+            or not isinstance(digest, str)
+            or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)
+        ):
+            raise ValueError("Invalid bundled native runtime digest")
+        if not name.endswith(".dylib") and (size, digest) != asset.files[name]:
+            raise ValueError("Bundled native runtime metadata changed")
+        checked[name] = (size, digest)
+    return replace(asset, files=checked)
 
 
 def runtime_installed() -> bool:
     if unsupported():
         return False
-    return _valid(runtime_dir(), _asset())
+    try:
+        return _valid(runtime_dir(), _runtime_asset())
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def library_path() -> Path:
     """Verified native library and its dependencies; never downloads or loads native code."""
-    asset = _asset()
     folder = runtime_dir()
-    if not _valid(folder, asset):
-        raise RuntimeError(
-            "Native Nano runtime is missing or damaged. Download the model again in Settings."
-        )
-    return (folder / asset.library).absolute()
+    if not runtime_installed():
+        action = "Reinstall Talkies." if _bundle() is not None else "Download the model again."
+        raise RuntimeError(f"Native Nano runtime is missing or damaged. {action}")
+    return (folder / _asset().library).absolute()
 
 
 def _extract(archive: Path, staging: Path, asset: _Asset) -> None:
@@ -440,11 +498,17 @@ def _discard(folder: Path) -> None:
 
 def install_runtime(*, terminal: bool = False) -> Path:
     """Explicit, policy-controlled download; interrupted or invalid installs never replace data."""
+    del terminal  # Small native archives need no separate installer process.
+    if _bundle() is not None:
+        library_path()  # Damaged packages must be reinstalled, never repaired with external code.
+        return runtime_dir()
+    return _install_runtime(_download_dir())
+
+
+def _install_runtime(folder: Path) -> Path:
     from . import qwen
 
-    del terminal  # Small native archives need no separate installer process.
     asset = _asset()
-    folder = runtime_dir()
     folder.parent.mkdir(parents=True, exist_ok=True)
     staging = folder.with_name(folder.name + ".partial")
     previous = folder.with_name(folder.name + ".previous")
@@ -492,3 +556,44 @@ def install_runtime(*, terminal: bool = False) -> Path:
             _discard(staging)
             raise
     return folder
+
+
+def stage_bundle_runtime(app: Path, *, source: Path, cache: Path, offline: bool = True) -> Path:
+    """Build only: verify upstream files before copying them into the unsigned app."""
+    asset = _asset()
+    if asset.key != "macos-arm64-metal":
+        raise RuntimeError("Package native Nano on Apple silicon")
+    if not _valid(source, asset):
+        if offline:
+            raise RuntimeError(
+                "Pinned native Nano runtime is not cached. Build once with --online."
+            )
+        source = _install_runtime(cache)
+    destination = _bundle_dir(app)
+    shutil.copytree(source, destination)
+    # App resources must remain readable when an administrator installs them for all users.
+    for path in [destination, *destination.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    if not _valid(destination, asset):
+        raise RuntimeError("Staged native runtime failed verification")
+    return destination
+
+
+def seal_bundle_runtime(app: Path) -> None:
+    """Build only: record re-signed binaries before the outer app seal protects this manifest."""
+    asset = _asset()
+    folder = _bundle_dir(app)
+    _fingerprint(folder, asset)  # Require the exact upstream paths and regular, unlinked files.
+    files = {}
+    for name, expected in asset.files.items():
+        path = folder / name
+        with path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        value = (path.stat().st_size, digest)
+        if not name.endswith(".dylib") and value != expected:
+            raise RuntimeError("Native runtime metadata changed before signing")
+        files[name] = value
+    manifest = folder.with_name(folder.name + ".json")
+    with manifest.open("x", encoding="utf-8") as target:
+        json.dump({"version": _VERSION, "key": asset.key, "files": files}, target)
+        target.write("\n")

@@ -246,3 +246,17 @@ def test_the_assembled_launcher_runs_the_python_inside_the_app(tmp_path) -> None
     assert lines[3] == "1"
     assert lines[4] == "unset"
     assert lines[5] == str(real)
+
+
+def test_native_nano_runtime_is_signed_before_manifest_and_outer_seal() -> None:
+    script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
+    stage = script.index("stage_bundle_runtime(Path")
+    libraries = script.index('xargs -0 -n 64 -P 8 "${SIGN[@]}"')
+    manifest = script.index("seal_bundle_runtime(Path")
+    outer = script.index('"${SIGN[@]}" --identifier dev.talkies.app')
+    verify = script.index("codesign --verify --strict --deep")
+    load = script.index("library = ctypes.CDLL(str(library_path()))")
+    assert stage < libraries < manifest < outer < verify < load
+    assert 'XDG_CONFIG_HOME="$BUILD/native-config"' in script
+    assert 'XDG_DATA_HOME="$BUILD/native-data"' in script
+    assert 'offline=sys.argv[4] != "true"' in script
