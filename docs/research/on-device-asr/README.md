@@ -1,5 +1,7 @@
 # Choosing Talkies’ on-device speech recognizer
 
+**30 December 2026.** The [native Nano integration report](native-nano.md) compares the Talkies worker with MLX, standalone GGUF, Parakeet v3 and Telegram TinyASR. Native Nano is an optional English dictation choice.
+
 **13 December 2026. Keep Parakeet v3 as the default.** The [Mac input-level follow-up](search/OFFSET-RESULTS.md) tests the log offset on 120 unused utterances. The [quiet-dictation search](search/RESULTS.md) covers audio processing, vocabulary, decoder settings and six public Nano fine-tuning runs.
 
 The next step is a [single blind listening study](search/LISTEN.md) of the three systems on the same everyday recordings. Keep gain and the experimental offset off. The 120 public clips were new, though 103 came from chapters represented in previous work.

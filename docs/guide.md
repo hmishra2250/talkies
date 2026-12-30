@@ -1866,12 +1866,19 @@ the window's title and the text it shows, in the background, for that dictation 
   helper starts); on Wayland, where Talkies can't tell which window that is, the active one. There is no OCR on Linux:
   there is no built-in text recognition, and a screenshot on Wayland asks you each time.
 
-## English dictation on Apple silicon
+## English dictation on Mac and Linux
 
-Choose **English** in setup or Settings to try [Cohere Nano or Large 4-bit](nano-local-fast.md).
-Nano favors short dictations and Large favors technical accuracy. Both are experimental and
-run on this Mac after the download. Select **Automatic** to go back. Meetings and voice notes
-use a separate model, normally Parakeet v3.
+Choose **English** in setup or the speech panel to try an
+[experimental Cohere model](nano-local-fast.md). **Cohere Nano · native 4-bit**
+uses a 335 MB model on Apple silicon or Linux CPU. On Apple silicon the MLX
+versions offer an extra vocabulary check with Nano or a larger model with Large.
+Choose **Automatic** to switch back. Meetings and voice notes use a separate model,
+normally Parakeet v3.
+
+Under **Advanced**, **Frees the speech model’s memory after → Adaptive** keeps
+the model warm for 30 idle minutes, or 5 if system memory is low. A recording in
+progress keeps the model loaded. The next dictation may take a few seconds longer
+after memory is freed. The default stays at a fixed 30 minutes.
 
 ## Hindi and Hinglish
 
@@ -2507,7 +2514,7 @@ time. The record never holds the words themselves.
 | A file you share: a [collection](collections.md) or a list of [shared words](shared-words.md) | You made or refreshed the page, or a word on the list changed. Talkies writes the file in your folder; whatever syncs that folder carries it off |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
 | Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
-| Downloads and links, under their own heading | Models from Hugging Face, a model Ollama fetches for your notes, what Qwen3-ASR or the Cohere models need from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
+| Downloads and links, under their own heading | Models from Hugging Face, a model Ollama fetches for your notes, the Qwen3-ASR and MLX runtimes from PyPI, the native Nano runtime from GitHub on Linux and Mac source installs, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
 downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude
@@ -3034,7 +3041,7 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
 | `transcription.vad_filter` | `true` | Whisper skips stretches without speech. Its voice detector misses some quiet and whispered speech; a fix waits on a guard against Whisper making up words in loud noise |
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
-| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory on Linux, 2 GB on a Mac), then gives its memory back while Talkies goes on listening for the talk key; the next dictation records at once and waits for the model to load. `0` keeps it always. `60`, the default of earlier versions, is read as `1800` |
+| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory on Linux, 2 GB on a Mac), then gives its memory back while Talkies goes on listening for the talk key; the next dictation records at once and waits for the model to load. `0` keeps it always. `-1` selects Adaptive, which releases after 5 idle minutes under memory pressure and 30 otherwise. `60`, the default of earlier versions, is read as `1800` |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
 | `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program on Linux, Talkies' microphone helper on a Mac), `"ffmpeg"` or `"pyav"` |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |

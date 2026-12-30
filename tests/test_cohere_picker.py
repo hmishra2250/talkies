@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 from test_pickers import _service, _set
 
@@ -70,7 +72,8 @@ def test_unsupported_computers_and_languages(mac, monkeypatch):
         assert {c["value"] for c in choices if not c["speaks"]} >= set(FOUR_BIT)
     monkeypatch.setattr(nano, "unsupported", lambda: "Linux")
     assert not any(
-        nano.is_nano(c["value"]) for c in speech_model.model_choices(TranscriptionConfig())
+        c["value"] in (*FOUR_BIT, nano.MODEL)
+        for c in speech_model.model_choices(TranscriptionConfig())
     )
 
 
@@ -80,10 +83,13 @@ def test_only_the_requested_snapshot_is_fetched_and_verified(
 ):
     calls = []
     installed = set()
+    data = name.encode()
+    monkeypatch.setitem(nano._WEIGHT_FILES, name, (len(data), hashlib.sha256(data).hexdigest()))
 
     def model_path(*, offline=True, model=nano.MODEL):
         calls.append((offline, model))
         if not offline:
+            (tmp_path / "model.safetensors").write_bytes(data)
             installed.add(model)
         return tmp_path
 

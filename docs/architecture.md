@@ -60,7 +60,14 @@ while its request goes out: up to 20 seconds on a network that has gone away. No
 or a paste waits for may take it. A recording's row is written under `_saving_lock` instead
 (`_put_in_history()`), which "private" takes too, inside the other, and no send ever holds.
 
-Model loading uses faster-whisper in offline mode after download. After
+Speech recognition runs offline after download. Native Nano uses an isolated Python
+worker with a verified transcribe.cpp library. Its model and runtime have separate
+integrity checks. The adaptive idle policy (`-1`) checks system memory at most once
+every five seconds while idle. macOS warning or critical pressure and Linux
+`MemAvailable` at or below 10% of `MemTotal` shorten the timeout to five minutes.
+Missing pressure readings use 30 minutes. Fixed durations and Never skip the probe.
+
+After
 `transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
 (`release_idle_model()`): a new, unloaded transcriber takes its place under both locks, and the old
 one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never replaces

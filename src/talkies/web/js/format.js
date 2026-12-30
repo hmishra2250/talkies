@@ -106,6 +106,7 @@ function fmtSeconds(seconds) {
 function modelName(model) {
   const value = String(model || "");
   if (/^qwen3-asr/i.test(value)) return "Qwen3-ASR";
+  if (/^cohere-transcribe-2\.0-nano-gguf$/i.test(value)) return "Cohere Nano · native 4-bit";
   if (/^cohere-transcribe-2\.0-nano-4bit$/i.test(value)) return "Cohere Nano 4-bit";
   if (/^cohere-transcribe-2\.0-4bit$/i.test(value)) return "Cohere Large 4-bit";
   if (/^cohere-transcribe-2\.0-nano$/i.test(value)) return "Cohere Nano";

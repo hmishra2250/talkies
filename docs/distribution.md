@@ -143,8 +143,13 @@ runs:
 - Talkies' own programs, in `Contents/Helpers`: one for each Swift file in `src/talkies/native`.
   That folder is the only list of them, and a build with one missing, unsigned or unable to start
   fails (`scripts/build-mac-helpers.py --check`).
+- The [native Nano runtime](nano-local-fast.md) and its licences in
+  `Contents/Resources/transcribe-cpp-0.6.0-macos-arm64-metal`. The builder verifies
+  the upstream files, signs the libraries with Talkies and records their resulting
+  hashes inside the signed app. It checks that the signed interpreter can load the
+  library. The packaged worker accepts only this copy. The model downloads separately.
 
-The disk image is about 81 MB and the app about 377 MB once copied, half of it MLX's GPU
+An ad hoc build measured 86 MiB for the disk image and 399 MiB for the app, about half MLX's GPU
 kernels for Parakeet. The script leaves out what Talkies never runs (the dependencies' test
 suites, headers and command-line tools, and a second copy of ONNX Runtime), strips local
 symbols from the binaries before signing them, and imports every module Talkies runs from the
@@ -160,7 +165,11 @@ A Mac needs nothing else installed except the speech model, which is not bundled
 An ffmpeg executable is optional: without one, Talkies records in-process with PyAV's own LGPL
 FFmpeg libraries (see [ffmpeg](#ffmpeg)).
 
-The script downloads nothing. It uses uv's managed CPython and uv's package cache, pinned by
+The script builds offline by default. It uses a verified native runtime from a
+local source installation or downloads the pinned release from GitHub into the
+build folder with `--online`. It stages a private copy of uv's managed CPython,
+resolving directory aliases and rejecting links that point outside the copy before
+trimming. It uses uv's package cache, pinned by
 `uv.lock`. It installs the wheels built for the oldest macOS it supports (`--min-macos`,
 default 14.2, which meetings' system audio needs). If a wheel for that macOS isn't cached, the
 script stops and names it. Rerun with `--online` to let uv fetch it. Or pass

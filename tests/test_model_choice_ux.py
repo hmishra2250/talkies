@@ -219,6 +219,155 @@ speech.models.push(
 );
 """
 
+NATIVE_NANO = """
+speech.models.push({ value: "cohere-transcribe-2.0-nano-gguf",
+  label: "Cohere Nano · native 4-bit",
+  description: "Experimental English dictation only. Local Metal/CPU runtime. "
+    + "No vocabulary hints or word timing. Meetings and voice notes use Parakeet v3.",
+  experimental: true, speaks: true, downloaded: false,
+  size: 337728224, weights_size: 334728224, runtime_size: 3000000 });
+"""
+
+
+@pytest.mark.parametrize("runtime_size", [3000000, 23000000])
+def test_native_nano_explains_its_separate_download_before_saving(
+    tmp_path: Path, runtime_size: int
+):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + NATIVE_NANO
+        + f"speech.models.at(-1).runtime_size = {runtime_size};"
+        + """
+go("settings");
+await H.advance(0);
+pick("speech-model", "cohere-transcribe-2.0-nano-gguf");
+const preview = page();
+const before = { changes: H.sent("/api/options").length,
+  downloads: H.sent("/api/model/download").length, chosen: speech.model };
+await click({ action: "speech-cancel" });
+const cancelled = { chosen: speech.model,
+  confirming: page().includes('data-action="speech-confirm"') };
+pick("speech-model", "cohere-transcribe-2.0-nano-gguf");
+await click({ action: "speech-confirm" });
+return { preview, before, cancelled,
+  changes: H.sent("/api/options").map(r => r.body),
+  downloads: H.sent("/api/model/download").length };
+""",
+    )
+    assert (
+        f"335 MB model files + about {runtime_size // 1000000} MB for the native runtime"
+        in result["preview"]
+    )
+    assert "Local Metal/CPU runtime" in result["preview"]
+    assert "Experimental English dictation" in result["preview"]
+    assert "Meetings and voice notes use Parakeet v3" in result["preview"]
+    assert "No vocabulary hints or word timing" in result["preview"]
+    assert "shared Cohere runtime" not in result["preview"]
+    assert result["before"] == {"changes": 0, "downloads": 0, "chosen": "auto"}
+    assert result["cancelled"] == {"chosen": "auto", "confirming": False}
+    assert result["changes"] == [{"key": "model", "value": "cohere-transcribe-2.0-nano-gguf"}]
+    assert result["downloads"] == 1
+
+
+def test_downloaded_native_nano_keeps_its_limits_and_active_fallback_visible(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + NATIVE_NANO
+        + """
+speech.model = "cohere-transcribe-2.0-nano-gguf";
+speech.models.at(-1).downloaded = true;
+H.routes["/api/health"] = () => ({ ok: true, service: {
+  state: "idle", model: "parakeet-tdt-0.6b-v3", model_ready: true, model_loaded: true } });
+await loadHealth();
+go("settings");
+await H.advance(0);
+return { scope: page().includes("Experimental English dictation"),
+  limits: page().includes("No vocabulary hints or word timing"),
+  active: page().includes("Currently using Parakeet v3"),
+  download: page().includes("for the native runtime"),
+  confirmation: page().includes('data-action="speech-confirm"') };
+""",
+    )
+    assert result == {
+        "scope": True,
+        "limits": True,
+        "active": True,
+        "download": False,
+        "confirmation": False,
+    }
+
+
+def test_native_nano_is_an_optional_list_choice_without_a_suggestion(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + NATIVE_NANO
+        + """
+go("settings");
+await H.advance(0);
+const listed = options("speech-model").find(option => option[0].endsWith("-gguf"));
+const suggested = speechModelSuggestions(speech) + speechModelSuggestions(speech, true);
+speech.language = "de";
+speech.models.at(-1).speaks = false;
+await loadSpeech();
+return { listed, suggested,
+  unsupported: options("speech-model").find(option => option[0].endsWith("-gguf")),
+  changes: H.sent("/api/options").length, downloads: H.sent("/api/model/download").length };
+""",
+    )
+    assert result == {
+        "listed": [
+            "cohere-transcribe-2.0-nano-gguf",
+            "Cohere Nano · native 4-bit (not downloaded, 338 MB)",
+            False,
+            False,
+        ],
+        "suggested": "",
+        "unsupported": [
+            "cohere-transcribe-2.0-nano-gguf",
+            "Cohere Nano · native 4-bit (not for German)",
+            False,
+            True,
+        ],
+        "changes": 0,
+        "downloads": 0,
+    }
+
+
+@pytest.mark.parametrize("state", ["downloading", "loading", "failed"])
+def test_native_nano_progress_and_retry_use_its_readable_name(tmp_path: Path, state: str):
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + NATIVE_NANO
+        + f'const state = "{state}";'
+        + """
+speech.model = "cohere-transcribe-2.0-nano-gguf";
+H.routes["/api/health"] = () => ({ ok: true, service: { state: "idle", model_ready: false,
+  model_needed: speech.model, model_download_for: "dictation",
+  model_download: { state, model: speech.model, error: "Runtime download interrupted",
+    done: 1000000, total: 3000000, percent: 33 } } });
+await loadHealth();
+go("settings");
+await H.advance(0);
+const before = page();
+if (state === "failed") await click({ action: "model-download" });
+const verb = { failed: "Couldn’t download", loading: "Loading", downloading: "Downloading" }[state];
+return { readable: before.includes(`${verb} Cohere Nano · native 4-bit`),
+  error: before.includes("Runtime download interrupted"),
+  retry: before.includes('data-action="model-download">Try again<'),
+  downloads: H.sent("/api/model/download").length };
+""",
+    )
+    assert result == {
+        "readable": True,
+        "error": state == "failed",
+        "retry": state == "failed",
+        "downloads": int(state == "failed"),
+    }
+
 
 @pytest.mark.parametrize("where", ["settings", "setup"])
 @pytest.mark.parametrize(

@@ -67,7 +67,7 @@ def runnable(config: TranscriptionConfig) -> list[str]:
         for name in candidates(config)
         if (not parakeet.is_parakeet(name) or parakeet.runtime_installed())
         and not (qwen.is_qwen(name) and qwen.unsupported())  # its PyTorch can't run here
-        and not (nano.is_nano(name) and nano.unsupported())  # nor MLX
+        and not (nano.is_nano(name) and nano.runtime_for(name).unsupported())
     ]
     return names or [whisper_stand_in(config)]
 
@@ -123,7 +123,7 @@ def source(name: str) -> tuple[str, list[str] | None]:
     if qwen.is_qwen(name):
         return qwen.REPO, qwen.FILES
     if nano.is_nano(name):
-        return nano.repo(name), nano.FILES
+        return nano.repo(name), nano.files_for(name)
     from faster_whisper.utils import _MODELS
 
     return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
@@ -147,7 +147,7 @@ def runtime_of(name: str) -> Any:
     if qwen.is_qwen(name):
         return qwen
     if nano.is_nano(name):
-        return nano
+        return nano.runtime_for(name)
     return None
 
 
@@ -215,7 +215,10 @@ def plan(name: str) -> tuple[int | None, str | None]:
         LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
         return approximate_size(name), None
     if not pending:
-        return runtime, ("MLX" if module is nano else "PyTorch") if runtime else None
+        runtime_label = (
+            "MLX" if module is nano else "Native runtime" if nano.is_nano(name) else "PyTorch"
+        )
+        return runtime, runtime_label if runtime else None
     biggest = max(pending, key=lambda item: item.file_size)
     return sum(int(item.file_size) for item in pending) + runtime, biggest.filename
 
@@ -298,7 +301,7 @@ def fetch(
         if qwen.is_qwen(name) or nano.is_nano(name):
             if runtime:
                 module.install_runtime(terminal=terminal)
-            if module is nano:
+            if nano.is_nano(name):
                 return nano.model_path(offline=False, model=name)
             return qwen.model_path(offline=False)
         from faster_whisper import utils as whisper_utils
@@ -481,6 +484,12 @@ CHOICES: tuple[tuple[str, str, str], ...] = (
         "Prioritizes accuracy on technical speech. Uses more memory than Nano.",
     ),
     (
+        nano.NATIVE,
+        nano.label(nano.NATIVE),
+        "Experimental English dictation only. Local Metal/CPU runtime. "
+        "No vocabulary hints or word timing. Meetings and voice notes use Parakeet v3.",
+    ),
+    (
         nano.MODEL,
         f"{nano.LABEL} (experimental)",
         "Experimental. English dictation only: meetings and voice notes use Parakeet v3",
@@ -631,11 +640,11 @@ def qwen_offered(config: TranscriptionConfig) -> bool:
 
 
 def nano_offered(config: TranscriptionConfig, model: str) -> bool:
-    """Offer both 4-bit downloads on supported Macs. Keep legacy Nano for existing users."""
+    """Offer experimental downloads where their runtimes run; keep cached legacy Nano."""
 
     if config.model == model:
         return True
-    return nano.unsupported() is None and (model != nano.MODEL or on_disk(model))
+    return nano.runtime_for(model).unsupported() is None and (model != nano.MODEL or on_disk(model))
 
 
 def suggested(config: TranscriptionConfig) -> str | None:
@@ -695,8 +704,9 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             choice["note"] = "experimental"
             choice["experimental"] = True
             choice["weights_size"] = nano.weights_bytes(value)
-            choice["runtime_size"] = 0 if nano.runtime_installed() else nano.runtime_bytes()
-            if choice["runtime_size"] and qwen.find_uv() is None:
+            runtime = nano.runtime_for(value)
+            choice["runtime_size"] = 0 if runtime.runtime_installed() else runtime.runtime_bytes()
+            if choice["runtime_size"] and runtime is nano and qwen.find_uv() is None:
                 choice["runtime_note"] = "Install uv from docs.astral.sh/uv before downloading"
         if value == suggestion:
             choice["suggested"] = True
@@ -762,7 +772,7 @@ def cached_copy(name: str) -> int | None:
         elif qwen.is_qwen(name):
             files = qwen.FILES
         elif nano.is_nano(name):
-            files = nano.FILES
+            files = nano.files_for(name)
         else:
             files = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json"]
         total = 0
@@ -776,11 +786,12 @@ def cached_copy(name: str) -> int | None:
             if not size:
                 return None
             total += size
-        config = folder / "config.json"
-        if config.stat().st_size > 2_000_000:
-            return None
-        if not isinstance(json.loads(config.read_text(encoding="utf-8")), dict):
-            return None
+        if name != nano.NATIVE:
+            config = folder / "config.json"
+            if config.stat().st_size > 2_000_000:
+                return None
+            if not isinstance(json.loads(config.read_text(encoding="utf-8")), dict):
+                return None
         return total
     except (OSError, ValueError, KeyError, ImportError, RuntimeError):
         return None
@@ -807,10 +818,10 @@ def disk_name(model: str) -> str:
 
 
 def runs_here(model: str) -> bool:
-    """A model by name can run on this computer: Parakeet needs its runtime, Nano MLX."""
+    """Whether the model supports this computer and its available runtimes."""
 
     if nano.is_nano(model):
-        return nano.unsupported() is None
+        return nano.runtime_for(model).unsupported() is None
     return not parakeet.is_parakeet(model) or parakeet.runtime_installed()
 
 

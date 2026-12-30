@@ -354,3 +354,39 @@ def test_an_older_ubuntu_is_turned_away_before_sudo(tmp_path, offered) -> None:
     old = offered.startswith("1.1")
     assert ("Nothing was installed" in done.stderr) == old
     assert (tmp_path / "asked").exists() != old
+
+
+def test_packaging_stages_a_private_python_tree_even_through_a_uv_alias(tmp_path):
+    source = tmp_path / "python-3.12.16"
+    source.mkdir()
+    (source / "lib").mkdir()
+    (source / "lib" / "original").write_text("keep")
+    (source / "current").symlink_to("lib", target_is_directory=True)
+    alias = tmp_path / "python-3.12"
+    alias.symlink_to(source, target_is_directory=True)
+    staged = tmp_path / "staged"
+    command = [sys.executable, "-I", str(SCRIPTS / "stage-python.py"), str(alias), str(staged)]
+    subprocess.run(command, check=True)
+    assert not staged.is_symlink() and (staged / "current").is_symlink()
+    (staged / "current" / "original").unlink()
+    assert (source / "lib" / "original").read_text() == "keep"
+    for name in ("package-macos.sh", "package-linux.sh"):
+        assert "stage-python.py" in (SCRIPTS / name).read_text()
+
+
+def test_packaging_refuses_external_python_links_before_trimming(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "lib").symlink_to(tmp_path, target_is_directory=True)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(SCRIPTS / "stage-python.py"),
+            str(source),
+            str(tmp_path / "out"),
+        ],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 1 and "outside" in result.stderr

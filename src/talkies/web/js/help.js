@@ -156,6 +156,7 @@ const QUESTIONS = [
 function freedAfter() {
   const seconds = S.settings?.options?.model_idle_timeout_seconds;
   if (seconds === 0) return "";
+  if (seconds === -1) return " or after 5–30 minutes without one, depending on available memory";
   const minutes = Math.max(1, Math.round(seconds / 60));
   return seconds ? ` or after ${fmt(minutes)} ${plural(minutes, "minute")} without one` : " or after a long pause";
 }

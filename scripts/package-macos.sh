@@ -12,7 +12,9 @@
 #
 # Nothing is downloaded unless --online: the Python is uv's managed CPython 3.12
 # (python-build-standalone, which is relocatable) and the packages come from uv's cache, pinned by
-# uv.lock, in the builds for the oldest macOS the app supports (--min-macos, default 14.2).
+# uv.lock. The pinned native Nano runtime is copied from a verified local install or fetched
+# with --online into the build folder. Wheels target the oldest supported macOS
+# (--min-macos, default 14.2).
 # --notarize uses a notarytool keychain profile the owner stored with
 # `xcrun notarytool store-credentials`.
 # The speech model is not bundled: on first run the window downloads the default, Parakeet v3
@@ -29,6 +31,7 @@ PYTHON_HOME=""
 # Meetings' system audio tap needs macOS 14.2; the window needs 14.0.
 MIN_MACOS="14.2"
 OFFLINE=(--offline)
+NATIVE_ONLINE=false
 KEYCHAIN=""
 
 usage() {
@@ -40,7 +43,7 @@ usage() {
   printf '  --ffmpeg PATH        bundle this self-contained (static) ffmpeg\n'
   printf '  --python DIR         the relocatable CPython 3.12 to embed\n'
   printf '  --min-macos VERSION  oldest macOS to support (default 14.2): picks the wheels\n'
-  printf '  --online             let uv download wheels missing from its cache\n'
+  printf '  --online             let uv download wheels and the pinned native runtime when missing\n'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -51,7 +54,7 @@ while [[ $# -gt 0 ]]; do
     --ffmpeg) FFMPEG="${2:?--ffmpeg needs a path}"; shift 2 ;;
     --python) PYTHON_HOME="${2:?--python needs a directory}"; shift 2 ;;
     --min-macos) MIN_MACOS="${2:?--min-macos needs a version}"; shift 2 ;;
-    --online) OFFLINE=(); shift ;;
+    --online) OFFLINE=(); NATIVE_ONLINE=true; shift ;;
     -h | --help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -80,10 +83,10 @@ if [[ -z "$PYTHON_HOME" ]]; then
   [[ -n "$found" ]] || die "no uv-managed CPython 3.12 here; pass --python DIR (downloads are off)"
   PYTHON_HOME="$(cd "$(dirname "$found")/.." && pwd -P)"
 fi
-PY_VERSION="$("$PYTHON_HOME/bin/python3" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+PY_VERSION="$("$PYTHON_HOME/bin/python3" -I -B -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 [[ "$PY_VERSION" == 3.12 ]] || die "$PYTHON_HOME is Python $PY_VERSION; Talkies' wheels pin 3.12"
 
-VERSION="$("$PYTHON_HOME/bin/python3" -I -c '
+VERSION="$("$PYTHON_HOME/bin/python3" -I -B -c '
 import tomllib
 print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
 BUILD="$REPO_ROOT/build/package-macos"
@@ -106,7 +109,7 @@ uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements.
   --quiet -o "$BUILD/requirements.txt"
 
 step "Python $PY_VERSION from $PYTHON_HOME"
-cp -a "$PYTHON_HOME" "$BUILD/python"
+"$PYTHON_HOME/bin/python3" -I -B scripts/stage-python.py "$PYTHON_HOME" "$BUILD/python"
 PY="$BUILD/python/bin/python$PY_VERSION"
 
 step "Packages for macOS $MIN_MACOS and later, from uv's cache"
@@ -149,9 +152,22 @@ assemble_bundled_app(
     build=sys.argv[5], build_number=sys.argv[6],
 )
 ' "$APP" "$PYBIN" "$VERSION" "$MIN_MACOS" "$BUILD_ID" "$BUILD_NUMBER"
+# Read an existing runtime only. Build downloads and their ledger stay in BUILD below.
+NATIVE_SOURCE="$("$PY" -I -B -c 'from talkies.nano_native import runtime_dir; print(runtime_dir())')"
 mv "$BUILD/python" "$APP/$PYREL"
 mv "$BUILD/THIRD-PARTY-LICENCES.txt" "$APP/Contents/Resources/"
 PY="$APP/$PYBIN"
+
+step "Pinned native Nano runtime and licences"
+XDG_CONFIG_HOME="$BUILD/native-config" XDG_STATE_HOME="$BUILD/native-state" \
+  XDG_DATA_HOME="$BUILD/native-data" XDG_CACHE_HOME="$BUILD/native-cache" \
+  "$PY" -I -B - "$APP" "$NATIVE_SOURCE" "$BUILD/native-runtime" "$NATIVE_ONLINE" <<'PYTHON'
+import sys
+from pathlib import Path
+from talkies.nano_native import stage_bundle_runtime
+stage_bundle_runtime(Path(sys.argv[1]), source=Path(sys.argv[2]), cache=Path(sys.argv[3]),
+                     offline=sys.argv[4] != "true")
+PYTHON
 
 step "Talkies' own programs (src/talkies/native), in Contents/Helpers"
 # Signed with the app, so Talkies never runs a copy in the data folder that the user's other
@@ -313,10 +329,27 @@ xargs -0 -n 1 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" <"$BUILD/executables" 
   grep -v ': replacing existing signature$' || true
 "${SIGN[@]}" --identifier dev.talkies.window "$APP/Contents/Helpers/Talkies Window.app"
 "${SIGN[@]}" --identifier dev.talkies.notifications "$APP/Contents/Helpers/Talkies Notifications.app"
+# Re-signing changes dylib bytes. Protect their new hashes with the outer app's signature.
+"$PY" -I -B - "$APP" <<'PYTHON'
+import sys
+from pathlib import Path
+from talkies.nano_native import seal_bundle_runtime
+seal_bundle_runtime(Path(sys.argv[1]))
+PYTHON
 "${SIGN[@]}" --identifier dev.talkies.app --entitlements "$ENTITLEMENTS" "$APP"
 
 step "Verifying the signature"
 codesign --verify --strict --deep --verbose=2 "$APP"
+# Use the signed interpreter so hardened-runtime library validation is exercised too.
+"$PY" -I -B - <<'PYTHON'
+import ctypes
+from talkies.nano_native import library_path, runtime_installed
+assert runtime_installed(), "Signed native Nano runtime failed integrity verification"
+library = ctypes.CDLL(str(library_path()))
+library.transcribe_version.argtypes = []
+library.transcribe_version.restype = ctypes.c_char_p
+assert library.transcribe_version() == b"0.6.0", "Wrong native Nano ABI"
+PYTHON
 "$PY" -I -B scripts/build-mac-helpers.py --check "$APP" # before Apple's notary is waited for
 spctl -a -vv -t exec "$APP" 2>&1 || printf '(Gatekeeper rejects ad hoc signatures; expected unless notarized)\n'
 

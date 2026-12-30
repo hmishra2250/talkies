@@ -63,7 +63,7 @@ else
   }
 fi
 SOURCE_PREFIX="$(cd "$(dirname "$SOURCE_PYTHON")/.." && pwd -P)"
-PY_VERSION="$("$SOURCE_PYTHON" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+PY_VERSION="$("$SOURCE_PYTHON" -I -B -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 printf 'Bundling CPython %s from %s\n' "$("$SOURCE_PYTHON" -I -V | cut -d' ' -f2)" "$SOURCE_PREFIX"
 
 BUILD="$REPO/build/deb"
@@ -74,7 +74,7 @@ mkdir -p "$ROOT/DEBIAN" "$ROOT$PREFIX/bin" "$REPO/dist"
 umask 022
 
 STAGED="$ROOT$PREFIX/python"
-cp -a "$SOURCE_PREFIX" "$STAGED"
+"$SOURCE_PYTHON" -I -B scripts/stage-python.py "$SOURCE_PREFIX" "$STAGED"
 PY="$STAGED/bin/python$PY_VERSION"
 STDLIB="$STAGED/lib/python$PY_VERSION"
 # Not needed to run Talkies: pip (nothing installs into a package's files), IDLE, headers.

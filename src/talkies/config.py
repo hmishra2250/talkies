@@ -91,7 +91,7 @@ class TranscriptionConfig:
     offline: bool = True
     # Explicitly reused cached model. Its loader stays offline even if offline is false.
     local_model: str = ""
-    # Keep the model loaded this long after the last use; releasing it restarts the service.
+    # Idle seconds before freeing the speech model: 0 never, -1 adaptive (30 min, 5 under pressure).
     model_idle_timeout_seconds: int = 1800
     # CPU threads for transcription; 0 picks the fastest for this machine.
     cpu_threads: int = 0
@@ -467,7 +467,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
     "transform_timeout_seconds": ("behavior", float, 1, 60),
     "cloud_edit_timeout_seconds": ("behavior", float, 5, 300),
-    "model_idle_timeout_seconds": ("transcription", int, 0, 7 * 86400),
+    "model_idle_timeout_seconds": ("transcription", int, -1, 7 * 86400),
     "beam_size": ("transcription", int, 1, 10),
     "cpu_threads": ("transcription", int, 0, 64),
 }
@@ -650,7 +650,8 @@ initial_prompt = ""
 # the Download button on the window's Home page, or `talkies download-model`.
 offline = true
 # Release the model's memory (about 1 GB) after this many idle seconds; the next dictation then
-# waits for it to load again. Set to 0 to keep the model warm indefinitely.
+# waits for it to load again. Set to 0 to keep the model warm indefinitely, or -1 for Adaptive:
+# 30 minutes normally, or 5 minutes when system memory is low. Never releases a model in use.
 model_idle_timeout_seconds = 1800
 # Optional Mac Parakeet v3 experiment. Applies to every v3 use, including meetings.
 experimental_v3_log_offset = false

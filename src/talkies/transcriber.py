@@ -192,9 +192,10 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
     if strict and nano.is_nano(config.model):
         if not nano.speaks(config.language):
             raise ModelUnavailableError(f"{config.model} is used for English only")
-        if reason := nano.unsupported():
+        runtime = nano.runtime_for(config.model)
+        if reason := runtime.unsupported():
             raise ModelUnavailableError(f"{config.model} cannot run here: {reason}")
-        if not nano.runtime_installed():
+        if not runtime.runtime_installed():
             raise ModelUnavailableError(
                 f"{config.model} cannot run here: its runtime is not installed; run "
                 f"talkies download-model {config.model}"

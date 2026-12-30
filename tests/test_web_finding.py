@@ -189,13 +189,15 @@ def test_why_it_is_slow_says_when_the_model_is_loaded_again(tmp_path: Path) -> N
         PAGE
         + """
 const answer = QUESTIONS.find(([id]) => id === "slow")[3];
-return [1800, 60, 0].map((seconds) => {
+return [-1, 1800, 60, 0].map((seconds) => {
   S.settings.options.model_idle_timeout_seconds = seconds;
   return answer().match(/<p>(.*?) can wait/)[1];
 });
 """,
     )
     assert result == [
+        "The first dictation after a start or after 5–30 minutes without one, "
+        "depending on available memory",
         "The first dictation after a start or after 30 minutes without one",
         "The first dictation after a start or after 1 minute without one",
         "The first dictation after a start",

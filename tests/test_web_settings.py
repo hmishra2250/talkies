@@ -94,6 +94,40 @@ await loadConnections();
 """
 )
 
+
+@pytest.mark.parametrize("shell", ["?shell=native", "?shell=gnome", ""])
+def test_adaptive_idle_choice_can_be_selected_and_never_stays_explicit(tmp_path, shell):
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+const key = "model_idle_timeout_seconds";
+const row = () => optionRows(S.settings.options, [key]).join("");
+const original = row();
+const pick = async (value) => {
+  onChange({ target: { dataset: { input: "option", key, number: "true" },
+    value, closest: () => null } });
+  await H.advance(0);
+  return { html: row(), value: S.settings.options[key] };
+};
+const adaptive = await pick("-1");
+const never = await pick("0");
+return { original, adaptive, never, sent: H.sent("/api/options").map((r) => r.body) };
+""",
+        search=shell,
+    )
+    assert '<option value="1800" selected>30 minutes</option>' in result["original"]
+    assert '<option value="-1" selected>Adaptive</option>' in result["adaptive"]["html"]
+    assert "30 minutes, or 5 when memory is low" in result["adaptive"]["html"]
+    assert result["adaptive"]["value"] == -1
+    assert '<option value="0" selected>Never</option>' in result["never"]["html"]
+    assert result["never"]["value"] == 0
+    assert result["sent"] == [
+        {"key": "model_idle_timeout_seconds", "value": -1},
+        {"key": "model_idle_timeout_seconds", "value": 0},
+    ]
+
+
 # Every control Settings had when it was one long page (24 December 2026), by its data attributes.
 CONTROLS = set(
     """

@@ -127,6 +127,7 @@ def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
 ) -> None:
     _have(monkeypatch, V3, "small.en")
     monkeypatch.setattr(nano, "unsupported", lambda: None)
+    monkeypatch.setattr(nano.runtime_for(nano.NATIVE), "unsupported", lambda: None)
     choices = speech_model.model_choices(TranscriptionConfig())
     assert [choice["value"] for choice in choices] == [
         "auto",
@@ -134,6 +135,7 @@ def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
         V2,
         nano.NANO_4BIT,
         nano.LARGE_4BIT,
+        nano.NATIVE,
         "whisper:small.en",
         "whisper:small",
         "whisper:distil-large-v3",
@@ -160,6 +162,7 @@ def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
 def test_models_that_dont_know_the_language_say_so(monkeypatch) -> None:
     _have(monkeypatch, V3)
     monkeypatch.setattr(nano, "unsupported", lambda: None)
+    monkeypatch.setattr(nano.runtime_for(nano.NATIVE), "unsupported", lambda: None)
     choices = {
         choice["value"]: choice["speaks"]
         for choice in speech_model.model_choices(TranscriptionConfig(language="de"))
@@ -170,6 +173,7 @@ def test_models_that_dont_know_the_language_say_so(monkeypatch) -> None:
         V2: False,
         nano.NANO_4BIT: False,
         nano.LARGE_4BIT: False,
+        nano.NATIVE: False,
         "whisper:small.en": False,
         "whisper:small": True,
         "whisper:distil-large-v3": False,

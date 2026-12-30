@@ -34,7 +34,7 @@ def _weights(tmp_path, monkeypatch, model):
 
 
 def test_conversions_are_distinct_pinned_choices():
-    assert nano.MODELS == (nano.MODEL, nano.NANO_4BIT, nano.LARGE_4BIT)
+    assert nano.MODELS == (nano.MODEL, nano.NANO_4BIT, nano.LARGE_4BIT, nano.NATIVE)
     assert all(nano.is_nano(model) for model in nano.MODELS)
     assert not nano.is_nano("cohere-other")
     assert not nano.is_nano(None)
@@ -209,3 +209,45 @@ def test_integrity_cache_invalidates_after_same_length_mutation(tmp_path, monkey
     (folder / "model.safetensors").write_bytes(b"x" * len(original))
     with pytest.raises(RuntimeError, match="failed verification"):
         nano._verify_weights(folder, nano.NANO_4BIT)
+
+
+def test_weight_verification_rechecks_recent_unchanged_metadata(tmp_path, monkeypatch):
+    """A filesystem can give consecutive writes the same timestamps."""
+    model = nano.NANO_4BIT
+    folder = _weights(tmp_path, monkeypatch, model)
+    path = folder / "model.safetensors"
+    fingerprint = nano._fingerprint(path)
+    monkeypatch.setattr(nano.time, "time_ns", lambda: max(fingerprint[-2:]) + 100_000_000)
+    monkeypatch.setattr(nano, "_fingerprint", lambda _path: fingerprint)
+    nano._verify_weights(folder, model)
+
+    path.write_bytes(b"x" * fingerprint[1])
+    assert path.stat().st_ino == fingerprint[0]
+    assert path.stat().st_size == fingerprint[1]
+    with pytest.raises(RuntimeError, match="failed verification"):
+        nano._verify_weights(folder, model)
+
+
+def test_weight_verification_caches_settled_metadata(tmp_path, monkeypatch):
+    folder = _weights(tmp_path, monkeypatch, nano.NANO_4BIT)
+    path = folder / "model.safetensors"
+    fingerprint = nano._fingerprint(path)
+    now = max(fingerprint[-2:]) + 3_000_000_000
+    monkeypatch.setattr(nano.time, "time_ns", lambda: now)
+    original = nano.hashlib.sha256
+    calls = []
+
+    def sha256(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(nano.hashlib, "sha256", sha256)
+    nano._verify_weights(folder, nano.NANO_4BIT)
+    nano._verify_weights(folder, nano.NANO_4BIT)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("timestamp", [0, 1_000_000_000, 4_000_000_000, 5_000_000_000])
+def test_timestamp_cache_requires_settled_positive_past_times(monkeypatch, timestamp):
+    monkeypatch.setattr(nano.time, "time_ns", lambda: 4_000_000_000)
+    assert nano.timestamps_settled(timestamp, timestamp) is (timestamp == 1_000_000_000)

@@ -1816,7 +1816,7 @@ class TalkiesService:
         under way that uses it or is about to."""
 
         timeout = self.config.transcription.model_idle_timeout_seconds
-        if timeout <= 0 or not (self.transcriber.loaded or self._meeting_loaded()):
+        if timeout == 0 or not (self.transcriber.loaded or self._meeting_loaded()):
             return False
         if not self._model_idle():
             return False
@@ -1826,6 +1826,9 @@ class TalkiesService:
             return False  # a coding agent's question: its answer is about to need the model
         if self.download.running:
             return False  # its thread puts the new model in place itself
+        from .memory_pressure import idle_seconds
+
+        timeout = idle_seconds(timeout)
         current_time = now if now is not None else time.monotonic()
         return current_time - self._last_model_activity >= timeout
 

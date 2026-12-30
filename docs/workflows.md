@@ -50,7 +50,8 @@ until you put it in place: **Settings → Connections → Terminal command**.
 
 ## Speech experiment
 
-On Apple silicon, select English in setup or Settings to try
-[Cohere Nano or Large 4-bit](nano-local-fast.md) for dictation. The picker shows
-the model size and any shared runtime download before you confirm. Automatic selection,
-meeting transcription and Linux defaults stay unchanged.
+Choose English in setup or the speech panel to try
+[Cohere Nano · native 4-bit](nano-local-fast.md) on Apple silicon and Linux.
+Apple silicon also supports MLX Nano and Large. The picker shows the model size
+and any extra runtime space before you confirm. Automatic selection, meeting
+transcription and voice notes stay unchanged.
