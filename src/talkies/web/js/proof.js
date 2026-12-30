@@ -4,7 +4,7 @@
    with the place in the recording it rests on (proof.py). One press plays that place and opens a
    card with the words. A line nothing was found for says so in its card, once asked. */
 
-S.proofs = new Map(); // meeting or note id -> { basis, audio, lines: [{ line, raw, item, sure, places }] }
+S.proofs = new Map(); // meeting or note id -> { basis, audio, lines: [{ line, raw, item, sure, original, places }] }
 S.heard = null; // the line whose card is open: { id, n }, n its place among the lines
 S.lineAt = null; // the line of a write-up that Tab comes to, once one was used: { id, n }
 S.passage = null; // the passage being played: { id, key, begun }
@@ -100,24 +100,29 @@ function proofIcon(found, place, key) {
   return canPlay(found, place) ? svg(isPlaying(key) ? "pause" : "play") : "";
 }
 
+const proofQualification = (line) => line.original ? "Source for original wording" : line.sure ? "" : "Related passage";
+
 function proofButton(id, n, { who = false, stop = true, words = "", about = "" } = {}) {
   const found = S.proofs.get(id);
-  const [place] = found.lines[n].places;
+  const one = found.lines[n];
+  const [place] = one.places;
   const key = passageKey(id, n, 0);
   const time = place && place.start !== null ? fmtDur(Math.floor(saidAt(place))) : "";
   const speaker = who && place ? place.speaker.replace(/^(?!Speaker \d)(\S+) .*$/, "$1") : ""; // the first name
   // A decision or a promise nobody can be heard making is told apart before it is passed on.
-  const unheard = !place && Boolean(found.lines[n].item) && !found.lines[n].yours;
-  const label = [time, speaker].filter(Boolean).join(" ") || (unheard ? "No source" : found.lines[n].yours ? "Yours" : "Source");
+  const unheard = !place && Boolean(one.item) && !one.yours;
+  const qualification = place ? proofQualification(one) : "";
+  const location = [time, speaker].filter(Boolean).join(" ");
+  const label = [qualification, location].filter(Boolean).join(" · ") || (unheard ? "No source" : one.yours ? "Yours" : "Source");
   const name = `proof-${id}-${n}`;
   const named = words ? ` aria-labelledby="${words} ${name}"` : "";
-  return `<button type="button" class="pf-b${place ? "" : unheard ? " none" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span>${about ? `<span class="sr-only">, ${esc(about)}</span>` : ""}</button>`;
+  return `<button type="button" class="pf-b${qualification ? " review" : ""}${place ? "" : unheard ? " none" : " bare"}" title="${esc(label)}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span>${about ? `<span class="sr-only">, ${esc(about)}</span>` : ""}</button>`;
 }
 
 function proofCard(id, n) {
   if (!isHeard(id, n)) return "";
   const found = S.proofs.get(id);
-  const { places, sure, yours } = found.lines[n];
+  const { places, yours } = found.lines[n];
   const close = `<button type="button" class="pf-x" data-action="proof-close" data-focus="proof-close" title="Close (Esc)" aria-label="Close">${svg("x")}</button>`;
   if (!places.length) {
     return `<div class="proof" data-proof="${id}" data-n="${n}"><p class="pf-h"><b>${yours ? "You wrote this line" : "No source found"}</b>${close}</p><p class="pf-q dim">Nothing in the transcript is close enough to this line.</p></div>`;
@@ -134,7 +139,8 @@ function proofCard(id, n) {
     const open = `<button type="button" class="link" data-action="proof-open" data-id="${id}" data-n="${n}" data-p="${p}" data-focus="proof-open-${p}">Open in transcript</button>${p ? "" : caps(["O"], true)}`;
     return `<div class="pf-p">${turns}<p class="pf-f">${open}</p></div>`;
   });
-  const maybe = sure ? "" : '<p class="pf-l">Probably here</p>';
+  const qualification = proofQualification(found.lines[n]);
+  const maybe = qualification ? `<p class="pf-l">${qualification}</p>` : "";
   return `<div class="proof" data-proof="${id}" data-n="${n}">${maybe}${said.join("")}</div>`;
 }
 
