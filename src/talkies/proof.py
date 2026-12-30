@@ -196,6 +196,7 @@ _HISTORICAL = re.compile(
     r"\b(?:original(?:ly)?|initial(?:ly)?|earlier|previous(?:ly)?|was agreed)\b", re.I
 )
 _CAUSE = re.compile(r"\b(?:caus\w*|because|due to|result(?:ed|s)? (?:in|from))\b", re.I)
+_OBLIGATION = re.compile(r"\b(?:must|have to|has to|required to|mandatory)\b", re.I)
 
 
 def _qualifications(text: str) -> frozenset[str]:
@@ -634,16 +635,16 @@ def _bounds(text: str) -> dict[float, frozenset[str]]:
     return found
 
 
-def _conditions(text: str) -> frozenset[str]:
+def _conditions(text: str) -> frozenset[tuple[str, tuple[str, ...]]]:
     clauses = re.findall(
-        r"\b(?:if|unless|pending|provided(?: that)?|until|subject to"
-        r"|depends? on|only after|as long as)"
-        r"\s+([^,;.!?]+)",
+        r"\b(if and only if|only if|if|unless|pending|provided(?: that)?|until|subject to"
+        r"|depends? on|only after|as long as)\s+([^,;.!?]+)",
         text,
         re.I,
     )
     return frozenset(
-        word.key for clause in clauses for word in words(clause) if word.plain not in STOPWORDS
+        (" ".join(operator.casefold().split()), tuple(word.key for word in words(clause)))
+        for operator, clause in clauses
     )
 
 
@@ -1028,6 +1029,7 @@ class Transcript:
         telling = claim.terms.keys() - claim.common
         qualification = _qualifications(claim.text)
         conditions, bounds = _conditions(claim.text), _bounds(claim.text)
+        claim_order = _claims(claim.text)
         claimed = _keys(claim.text)[0]
         for at in range(first, len(self.said)):
             later = at > last
@@ -1061,6 +1063,11 @@ class Transcript:
                         return True
                     continue
                 if (_qualifications(sentence) - qualification) & {"condition", "tentative"}:
+                    return True
+                source_order = _claims(sentence)
+                if source_order != claim_order and sorted(source_order) == sorted(claim_order):
+                    return True
+                if _OBLIGATION.search(claim.text) and not _OBLIGATION.search(sentence):
                     return True
                 if not _conditions(sentence) <= conditions:
                     return True
@@ -1660,11 +1667,14 @@ def rests_on(said: Transcript, text: str, first: str | None, *, kind: str = "") 
     return replace(kept, sure=False, original=True)
 
 
-def _claims(text: str) -> tuple[Any, ...]:
-    facts, owner = _facts(text), _OWNER.match(text)
-    denied = bool(_AGAINST.search(text))
-    meaning = frozenset(word.key for word in words(text) if word.plain not in STOPWORDS)
-    return facts.numbers, facts.dates, owner.group(1).casefold() if owner else "", denied, meaning
+def _claims(text: str) -> tuple[str, ...]:
+    """Only unchanged token order can reuse a source without another match.
+
+    Function words carry conditions and obligations. Sets of content words would treat a
+    swapped subject and object, or "if" and "unless", as the same assertion.
+    """
+
+    return tuple(_TOKEN.findall(_plain(text).casefold()))
 
 
 def of_meeting(row: dict[str, Any]) -> list[Written]:

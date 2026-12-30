@@ -64,6 +64,10 @@ def test_a_related_passage_does_not_validate_a_stronger_claim(source: str, claim
         "At least 18 amber accounts renewed their licenses",
         "Fewer than 18 amber accounts renewed their licenses",
         "The amber service is healthy and the incident is resolved",
+        "The amber launch is approved unless legal signs off",
+        "The amber launch is approved only if legal signs off",
+        "The amber launch is approved if legal does not object",
+        "The frontend team must audit the backend team",
     ],
 )
 def test_preserving_a_qualification_keeps_a_useful_confident_link(source: str) -> None:
@@ -161,3 +165,69 @@ def test_the_window_labels_an_inherited_passage() -> None:
     (line,) = proof.for_window(row)["lines"]
     assert line["original"] is True
     assert not line["sure"] and line["places"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "The frontend team depends on the backend team.",
+            "The backend team depends on the frontend team.",
+        ),
+        (
+            "The frontend team will review the backend team.",
+            "The backend team will review the frontend team.",
+        ),
+        ("The alpha service calls the beta service.", "The beta service calls the alpha service."),
+    ],
+)
+def test_swapping_subject_and_object_cannot_inherit_confidence(before: str, after: str) -> None:
+    said = transcript(before)
+    found = proof.rests_on(said, after, before)
+    assert found.places and found.original and not found.sure
+    assert not said.prove(after).sure
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "The launch is approved if legal signs off.",
+            "The launch is approved unless legal signs off.",
+        ),
+        (
+            "The launch is approved unless legal signs off.",
+            "The launch is approved if legal signs off.",
+        ),
+        (
+            "The launch is approved only if legal signs off.",
+            "The launch is approved if legal signs off.",
+        ),
+        (
+            "The launch is approved if legal does not object.",
+            "The launch is approved if legal does object.",
+        ),
+        (
+            "The launch is approved if the frontend team reviews the backend team.",
+            "The launch is approved if the backend team reviews the frontend team.",
+        ),
+        (
+            "The frontend team can audit the backend team.",
+            "The frontend team must audit the backend team.",
+        ),
+    ],
+)
+def test_changed_operators_and_function_words_recheck_the_edit(before: str, after: str) -> None:
+    said = transcript(before)
+    found = proof.rests_on(said, after, before)
+    assert found.places and not found.sure and found.original
+    assert not said.prove(after).sure
+
+
+def test_swapped_roles_can_earn_a_fresh_exact_source() -> None:
+    before = "The frontend team will review the backend team."
+    after = "The backend team will review the frontend team."
+    said = transcript(before, after)
+    found = proof.rests_on(said, after, before)
+    assert found.sure and not found.original
+    assert found.places[0].start == 80.0
