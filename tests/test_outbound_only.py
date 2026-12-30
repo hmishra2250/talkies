@@ -40,6 +40,7 @@ MAY_IMPORT = {
     "answerers.py": {
         "urllib.request": "builds the request; writeup._fetch_json sends it to 127.0.0.1",
     },
+    "assemblyai.py": {"http.client": "an exception’s name, requests use outbound.https"},
     "calendars.py": {
         "http.client": "an exception's name",
         "urllib.request": "builds the request; outbound.urlopen sends it",

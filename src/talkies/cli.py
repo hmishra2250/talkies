@@ -23,6 +23,7 @@ from . import (
     build,
     client,
     clips,
+    cloud_comparison,
     collections,
     gnome_window,
     one_service,
@@ -1557,6 +1558,7 @@ def build_parser() -> argparse.ArgumentParser:
         "qwen3-asr-0.6b, whisper:small.en, ...; experimental English dictation on Mac: "
         "cohere-transcribe-2.0-nano-4bit, cohere-transcribe-2.0-4bit",
     )
+    cloud_comparison.add_command(subparsers)
     benchmark = subparsers.add_parser(
         "benchmark", help="compare speech models on dictations you corrected"
     )
@@ -1883,6 +1885,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         # A desktop shortcut with no reader still goes on to dictate.
         parser.print_help()
         return 0
+    if args.command == "compare-cloud":
+        return cloud_comparison.run(args)
     if args.command == "clip":
         return clips.run(args, open_store=TranscriptStore)
     if args.command == "visual":
@@ -2049,6 +2053,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             vad_filter=config.vad_filter,
             initial_prompt=config.initial_prompt,
             offline=not args.online,
+            native_language_beta=config.native_language_beta,
         )
         try:
             report = run_benchmark(

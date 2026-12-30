@@ -82,6 +82,7 @@ ACTS = {
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
     *(
+        "compare-cloud",
         "clip",
         "visual",
         "reply",
