@@ -2010,8 +2010,10 @@ account alone, and one that is there already is replaced only after you say yes.
 it to download a missing model. More in [benchmark.md](benchmark.md).
 
 To score a separate English test WAV, use [`talkies compare-cloud`](compare-cloud.md).
-It runs locally unless you explicitly choose a billable upload to AssemblyAI EU.
-Never send anything blocks that upload. Your reference transcript stays on this computer.
+It runs locally unless you explicitly choose a provider. For a separate external recording
+without a reference or a local model, use [`talkies transcribe-cloud`](compare-cloud.md).
+Both commands require a full provider flag to send a file. **Never send anything** blocks
+uploads. The reference stays on your computer.
 
 To try another model for dictation, download it once and then change `transcription.model` (or
 pick it under Settings › Speech › Speech model):
@@ -3248,7 +3250,8 @@ talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
 talkies export-benchmark   # list the dictations you corrected, with their sound
 talkies benchmark       # compare speech models on them (see Compare models and benchmark your voice)
-talkies compare-cloud   # score an external test WAV locally, optionally against AssemblyAI EU
+talkies compare-cloud   # score a test WAV locally, optionally against one speech API
+talkies transcribe-cloud # explicitly send one external WAV to Cloudflare, Groq or AssemblyAI EU
 talkies shadow export   # the other cleanup's versions of your dictations, as a file
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut

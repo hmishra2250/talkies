@@ -79,6 +79,7 @@ MAY_IMPORT = {
         "urllib.request": "builds the request; writeup._fetch_json sends it to 127.0.0.1",
     },
     "speech_model.py": {"huggingface_hub": "inside outbound.download, and the cache's folder"},
+    "speech_api.py": {"http.client": "an exception's name, requests use outbound.https"},
     "transcriber.py": {"huggingface_hub": "looks in the cache"},
     "transforms.py": {"http.client": "an exception's name"},
     "uninstall.py": {"huggingface_hub": "the cache's folder"},

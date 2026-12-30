@@ -1,4 +1,4 @@
-"""A terminal-only, one-file English comparison. No History or daemon transcription route."""
+"""Explicit transcription or comparison of one external WAV. Never invoked by dictation."""
 
 from __future__ import annotations
 
@@ -13,11 +13,21 @@ import tempfile
 import wave
 from pathlib import Path
 
-from . import assemblyai, benchmark, outbound
+from . import assemblyai, benchmark, outbound, speech_api
 from .config import state_dir, user_dirs
 from .wall import ReadOnlyStore
 
-_KEY = "ASSEMBLYAI_API_KEY"
+_KEYS = {
+    "assemblyai": "ASSEMBLYAI_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_TOKEN",
+    "groq": "GROQ_API_KEY",
+}
+_ACCOUNT = "CLOUDFLARE_ACCOUNT_ID"
+_MODELS = {
+    "assemblyai": (assemblyai.ASYNC, assemblyai.SYNC),
+    "cloudflare": (speech_api.WHISPER, speech_api.TURBO),
+    "groq": (speech_api.GROQ,),
+}
 _MAX_SECONDS = 120
 
 
@@ -25,23 +35,56 @@ def add_command(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser(
         "compare-cloud",
         allow_abbrev=False,  # no abbreviation of the consent flag
-        help="score one external test WAV locally, optionally against AssemblyAI",
+        help="score one test WAV locally, optionally against one speech API",
         description="Compare one English test clip with its reference. By default nothing leaves. "
         "Use only audio you have permission to send. Cloud processing can incur fees and "
         "the provider may retain data. Never send anything blocks all uploads.",
     )
+    _audio_and_provider(parser, required=False)
+    parser.add_argument("--reference", type=Path, required=True, help="UTF-8 text, kept here")
+    parser.add_argument("--local-model", default="auto", help="installed Talkies speech model")
+    parser.add_argument("--show-text", action="store_true", help="include transcripts in the JSON")
+
+    send = commands.add_parser(
+        "transcribe-cloud",
+        allow_abbrev=False,
+        help="send one external WAV to a selected provider and print the transcript",
+        description="Use only audio you have permission to send. The provider can charge you "
+        "and may retain data. Never send anything blocks uploads. For local files use "
+        "talkies transcribe instead.",
+    )
+    _audio_and_provider(send, required=True)
+    send.add_argument(
+        "--format",
+        choices=("txt", "json", "vtt"),
+        default="txt",
+        help="output to stdout (VTT when provided by Cloudflare)",
+    )
+
+
+def _audio_and_provider(parser: argparse.ArgumentParser, *, required: bool) -> None:
     parser.add_argument(
         "audio", type=Path, help="external mono or stereo PCM16 WAV, up to 120 seconds"
     )
-    parser.add_argument("--reference", type=Path, required=True, help="UTF-8 text, kept here")
-    parser.add_argument("--local-model", default="auto", help="installed Talkies speech model")
-    parser.add_argument("--cloud-model", choices=assemblyai.MODELS, default=assemblyai.ASYNC)
     parser.add_argument(
-        "--send-to-assemblyai",
-        action="store_true",
-        help="send this one WAV to AssemblyAI EU using ASSEMBLYAI_API_KEY (billable)",
+        "--cloud-model",
+        choices=(*assemblyai.MODELS, *speech_api.MODELS),
+        help="optional model for the selected provider, never authorizes an upload",
     )
-    parser.add_argument("--show-text", action="store_true", help="include transcripts in the JSON")
+    consent = parser.add_mutually_exclusive_group(required=required)
+    for name, label in (
+        ("assemblyai", "AssemblyAI EU (English)"),
+        ("cloudflare", "Cloudflare Workers AI"),
+        ("groq", "Groq"),
+    ):
+        keys = _KEYS[name] + (" and " + _ACCOUNT if name == "cloudflare" else "")
+        consent.add_argument(
+            f"--send-to-{name}",
+            action="store_const",
+            dest="provider",
+            const=name,
+            help=f"send this one WAV to {label} with {keys} (may incur charges)",
+        )
 
 
 def _external(path: Path) -> None:
@@ -64,7 +107,7 @@ def _external(path: Path) -> None:
             continue
 
 
-def _clip(source: Path) -> tuple[bytes, float]:
+def _clip(source: Path) -> tuple[bytes, float, os.stat_result]:
     if source.is_symlink() or source.suffix.lower() != ".wav":
         raise ValueError("Choose a WAV file directly")
     path = source.resolve(strict=True)
@@ -89,7 +132,21 @@ def _clip(source: Path) -> tuple[bytes, float]:
     with wave.open(buf, "wb") as clean:
         clean.setparams((channels, 2, rate, 0, "NONE", ""))
         clean.writeframes(samples)
-    return buf.getvalue(), frames / rate
+    return buf.getvalue(), frames / rate, info
+
+
+def _recheck(source: Path, snapshot: os.stat_result) -> None:
+    # A long local comparison may outlive an edit, replacement or import into History.
+    _external(source.resolve(strict=True))
+    now = source.lstat()
+    if (
+        not os.path.samestat(snapshot, now)
+        or now.st_nlink != 1
+        or now.st_size != snapshot.st_size
+        or now.st_mtime_ns != snapshot.st_mtime_ns
+        or now.st_ctime_ns != snapshot.st_ctime_ns
+    ):
+        raise ValueError("The recording changed. Choose it again before sending")
 
 
 def _score(model: str, text: str, ref: str, show: bool) -> dict:
@@ -135,52 +192,118 @@ def _cleanup_warning(state: str, remote_id: str) -> None:
         )
 
 
+def _reference(path: Path) -> str:
+    if not path.is_file():
+        raise ValueError("Choose a regular reference text file")
+    with path.open("rb") as handle:
+        raw = handle.read(32001)
+    if len(raw) > 32000:
+        raise ValueError("Reference exceeds 32,000 bytes")
+    reference = raw.decode("utf-8-sig").strip()
+    if (
+        not reference
+        or not any(ch.isalnum() for ch in reference)
+        or len(reference.split()) > 2048
+        or benchmark.error_unit(reference) != "word"
+    ):
+        raise ValueError("Use a short English reference transcript")
+    return reference
+
+
+def _selection(args: argparse.Namespace, credentials: dict[str, str]) -> str:
+    if not args.provider:
+        return ""
+    choices = _MODELS[args.provider]
+    model = args.cloud_model or choices[0]
+    if model not in choices:
+        raise ValueError("The selected model belongs to a different provider")
+    if getattr(args, "format", None) == "vtt" and args.provider != "cloudflare":
+        raise ValueError("Only Cloudflare offers VTT in this command")
+    outbound.check(assemblyai.TRIP if args.provider == "assemblyai" else speech_api.trip(model))
+    for name in [_KEYS[args.provider]] + ([_ACCOUNT] if args.provider == "cloudflare" else []):
+        if not credentials.get(name, "").strip():
+            raise ValueError(f"Set {name} for this command")
+    return model
+
+
+def _send(
+    provider: str, model: str, credentials: dict[str, str], wav: bytes
+) -> assemblyai.Result | speech_api.Result:
+    key = credentials[_KEYS[provider]]
+    if provider == "assemblyai":
+        result = assemblyai.transcribe(wav, key=key, model=model)
+        _cleanup_warning(result.cleanup, result.remote_id)
+        return result
+    account = credentials[_ACCOUNT] if provider == "cloudflare" else ""
+    return speech_api.transcribe(wav, key=key, model=model, account_id=account)
+
+
+def _output(text: str) -> None:
+    # Never render terminal escapes or other control sequences from a remote service.
+    clean = "".join(c for c in text if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160))
+    print(clean.rstrip("\n"))
+
+
 def run(args: argparse.Namespace) -> int:
-    # Keep the provider key out of local engine processes and their descendants.
-    key = os.environ.pop(_KEY, None)
+    # Do not pass provider credentials to local recognition workers or their descendants.
+    credentials = {k: os.environ.pop(k) for k in (*_KEYS.values(), _ACCOUNT) if k in os.environ}
     try:
-        if args.send_to_assemblyai:
-            outbound.check(assemblyai.TRIP)
-            if not key:
-                raise ValueError(f"Set {_KEY} for this command to use AssemblyAI")
-        wav, seconds = _clip(args.audio)
-        if not args.reference.is_file():
-            raise ValueError("Choose a regular reference text file")
-        with args.reference.open("rb") as handle:
-            raw = handle.read(32001)
-            if len(raw) > 32000:
-                raise ValueError("Reference exceeds 32,000 bytes")
-            reference = raw.decode("utf-8-sig").strip()
-        if (
-            not reference
-            or not any(ch.isalnum() for ch in reference)
-            or len(reference.split()) > 2048
-            or benchmark.error_unit(reference) != "word"
-        ):
-            raise ValueError("Use a short English reference transcript")
-        report = {
-            "audio_seconds": seconds,
-            "local": _local(wav, args.local_model, reference, args.show_text),
-            "cloud": None,
+        model = _selection(args, credentials)
+        wav, seconds, snapshot = _clip(args.audio)
+        compare = args.command == "compare-cloud"
+        report: dict[str, object] = {"audio_seconds": seconds}
+        if compare:
+            reference = _reference(args.reference)
+            report["local"] = _local(wav, args.local_model, reference, args.show_text)
+            report["cloud"] = None
+            if not model:
+                print(json.dumps(report, indent=2))
+                return 0
+        elif not model:
+            raise ValueError("Choose one provider to send this recording to")
+
+        _recheck(args.audio, snapshot)
+        result = _send(args.provider, model, credentials, wav)
+        info: dict[str, object] = {
+            "provider": args.provider,
+            "model": result.model,
+            "request_and_cleanup_seconds": round(result.seconds, 4),
         }
         status = 0
-        if args.send_to_assemblyai and key:
-            _external(args.audio.resolve(strict=True))  # it could have been imported meanwhile
-            result = assemblyai.transcribe(wav, key=key, model=args.cloud_model)
-            _cleanup_warning(result.cleanup, result.remote_id)
+        if isinstance(result, assemblyai.Result):
+            info.update(cleanup=result.cleanup, region="EU")
             if result.cleanup == "delete_failed":
                 status = 1
+        if compare:
             report["cloud"] = {
+                **info,
                 **_score(result.model, result.text, reference, args.show_text),
-                "cleanup": result.cleanup,
-                "region": "EU",
-                "request_and_cleanup_seconds": round(result.seconds, 4),
             }
-        print(json.dumps(report, indent=2))
+            print(json.dumps(report, indent=2))
+        elif args.format == "json":
+            print(json.dumps({**report, **info, "text": result.text}, indent=2))
+        elif args.format == "vtt":
+            if isinstance(result, assemblyai.Result) or not result.vtt:
+                raise ValueError("Cloudflare returned no subtitles for this recording")
+            vtt = result.vtt.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+            if not vtt.startswith(("WEBVTT\n", "WEBVTT ", "WEBVTT\t")):
+                raise ValueError("Cloudflare returned an invalid VTT header")
+            _output(vtt)
+        else:
+            _output(result.text)
         return status
     except assemblyai.Error as exc:
         _cleanup_warning(exc.cleanup, exc.remote_id)
         problem = str(exc)
+    except speech_api.Error as exc:
+        hints = {
+            "invalid_account_id": "Use the 32-character Cloudflare account ID, not a zone ID.",
+            "invalid_key": "Check the API key for spaces or line breaks.",
+            "http_401": "Check your API credentials.",
+            "http_403": "Check that the key has permission to run this model.",
+            "http_429": "Check your provider’s quota and rate limits.",
+        }
+        problem = f"{exc} {hints.get(exc.code, '')}".rstrip()
     except outbound.Blocked as exc:
         problem = str(exc)
     except (sqlite3.Error, OSError, EOFError, wave.Error, UnicodeError):
@@ -188,7 +311,6 @@ def run(args: argparse.Namespace) -> int:
     except (ValueError, RuntimeError) as exc:
         problem = str(exc)
     finally:
-        if key is not None:
-            os.environ[_KEY] = key
+        os.environ.update(credentials)
     print(f"talkies: {problem}", file=sys.stderr)
     return 1

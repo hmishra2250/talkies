@@ -1,4 +1,4 @@
-"""Explicit, billed EU AssemblyAI comparison of one WAV. Never used by local transcription.
+"""Explicit, billed EU AssemblyAI transcription of one WAV. Never used by local transcription.
 
 Wire formats verified against AssemblyAI's Sync STT and v2 transcript references on
 2026-12-31. Sync has no delete endpoint. Async deletion also removes its uploaded audio,
@@ -32,7 +32,7 @@ POLL_TIMEOUT = 300.0
 POLL_INTERVAL = 2.0
 _ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 TRIP = outbound.Trip(
-    outbound.SENT, "AssemblyAI", why="compare_cloud", what="one benchmark recording"
+    outbound.SENT, "AssemblyAI", why="compare_cloud", what="one external recording"
 )
 
 
@@ -52,7 +52,7 @@ class Error(RuntimeError):
         self.code = code
         self.cleanup = cleanup
         self.remote_id = remote_id
-        super().__init__(f"AssemblyAI comparison failed ({code}). Cloud cleanup: {cleanup}.")
+        super().__init__(f"AssemblyAI transcription failed ({code}). Cloud cleanup: {cleanup}.")
 
 
 def _wav_seconds(wav: bytes) -> float:
@@ -276,7 +276,7 @@ def _async(going: outbound.Going, wav: bytes, key: str) -> tuple[str, str, str]:
 
 
 def transcribe(wav: bytes, *, key: str, model: str) -> Result:
-    """Compare one explicitly chosen English WAV using a caller-supplied, unpersisted key.
+    """Transcribe one explicitly chosen English WAV using a caller-supplied, unpersisted key.
 
     ``seconds`` includes transfer, polling and deletion. ``model`` identifies the requested
     Sync route or the validated async model used. ``not_applicable`` for Sync makes no

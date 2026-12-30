@@ -542,7 +542,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Connections › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 | | **Email** in Share opens a new message in your mail program with the notes in it. Talkies doesn't send it: you do. Never for a private one |
 | | **Join** on a meeting's reminder opens its call link in your browser or its app |
-| | **[Compare one test WAV](docs/compare-cloud.md)** in Terminal sends an external recording to AssemblyAI EU only with `--send-to-assemblyai` and your own API key. The reference stays here. This can cost money and the provider may retain data |
+| | **[Optional speech APIs](docs/compare-cloud.md)** in Terminal can transcribe or compare one external WAV. You choose Cloudflare, Groq or AssemblyAI EU for each file and provide your own credentials. The reference stays here. You may be charged and the provider may retain data |
 | | **Updates** (Settings › General › Updates, or `talkies update`): asks GitHub which releases there are, when you press it, or once a day if you turn that on (off by default). Nothing about you is sent; GitHub sees your internet address, as any website does |
 
 - **See what left.** Settings › Privacy lists every time your words were sent, handed to another
@@ -709,7 +709,7 @@ Known limits:
 Not unless you send it. Transcription is local. The exceptions are the ones you choose, listed in
 [Privacy](#privacy): handing a meeting to Claude or ChatGPT, choosing Claude Code or Codex for
 meeting notes, for editing text or for another cleanup alongside, sending notes to Slack, Notion or a
-webhook, MCP and an optional [cloud comparison](docs/compare-cloud.md) of an external test WAV.
+webhook, MCP and [optional speech APIs](docs/compare-cloud.md) for an external WAV.
 Settings › Privacy shows each time it happened, and has one switch to stop all
 of it.
 
