@@ -92,7 +92,8 @@ function privacyRows(switches) {
 const YOURS = ["sent", "handed", "read"];
 const SHARED_FILES = ["collection", "shared_words"]; // written in a folder of yours, for others to read
 const WHY = {
-  compare_cloud: "To compare one test recording with AssemblyAI",
+  compare_cloud: "To transcribe one external recording with AssemblyAI",
+  speech_api: "To transcribe one external recording",
   write_up: "To write up notes",
   ask: "To answer a question about your meetings",
   chat: "To answer in a meeting’s chat",

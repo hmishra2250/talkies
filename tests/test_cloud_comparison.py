@@ -64,6 +64,32 @@ def compare(tmp_path, monkeypatch):
 SEND = "--send-to-assemblyai"
 
 
+@pytest.mark.parametrize("change", ["replace", "hardlink", "edit"])
+def test_file_changed_during_recognition_requires_a_new_choice(
+    compare, monkeypatch, speech_remote, change, capsys
+):
+    path, _, _, args = compare
+    recognize = cloud_comparison._local
+
+    def change_file(*a):
+        result = recognize(*a)
+        other = path.with_name("other.wav")
+        if change == "replace":
+            other.write_bytes(path.read_bytes())
+            other.replace(path)
+        elif change == "hardlink":
+            other.hardlink_to(path)
+        else:
+            with path.open("ab") as audio:
+                audio.write(b"edited")
+        return result
+
+    monkeypatch.setattr(cloud_comparison, "_local", change_file)
+    assert cli.main([*args, "--send-to-cloudflare"]) == 1
+    assert not speech_remote
+    assert "changed" in capsys.readouterr().err
+
+
 def test_local_only_even_with_key_and_named_cloud_model(compare, capsys):
     path, ref, calls, args = compare
     assert cli.main([*args, "--cloud-model", assemblyai.SYNC]) == 0
@@ -491,3 +517,32 @@ def test_remote_failure_restores_credentials_and_does_not_print_transcript(
     assert output.out == ""
     assert not any(value in output.err for value in KEYS.values())
     assert all(os.environ[key] == value for key, value in KEYS.items())
+
+
+def test_untrusted_text_cannot_emit_terminal_controls(compare, speech_remote, monkeypatch, capsys):
+    from talkies import speech_api
+
+    path = compare[0]
+    monkeypatch.setattr(
+        speech_api,
+        "transcribe",
+        lambda *a, **kw: speech_api.Result("hello\x1b[2J\x9bहिन्दी", GROQ, 1),
+    )
+    assert cli.main(["transcribe-cloud", str(path), "--send-to-groq"]) == 0
+    assert capsys.readouterr().out == "hello[2Jहिन्दी\n"
+
+
+def test_invalid_vtt_is_not_printed(compare, speech_remote, monkeypatch, capsys):
+    from talkies import speech_api
+
+    path = compare[0]
+    monkeypatch.setattr(
+        speech_api,
+        "transcribe",
+        lambda *a, **kw: speech_api.Result("private", WHISPER, 1, "no caption header"),
+    )
+    assert cli.main(["transcribe-cloud", str(path), "--send-to-cloudflare", "--format", "vtt"]) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "invalid VTT" in captured.err
+    assert "no caption header" not in captured.err

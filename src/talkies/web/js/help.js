@@ -112,6 +112,21 @@ const talkKeys = () => {
   return name.startsWith("the ") ? esc(name) : `<span class="keys">${caps((S.hotkey?.binding || S.service?.hold_key || "").split("+").filter(Boolean).map(keyLabel), true)}</span>`;
 };
 
+// Copy only a command prefix. The user chooses the file and supplies credentials in Terminal.
+function speechApiHelp() {
+  const links = `<div class="acts">${guideLink("compare-cloud.md", "Speech API guide")}${settingButton("never_send", "Never send anything")}</div>`;
+  if (S.settings?.switches?.never_send) {
+    return `<p>Never send anything is on. It blocks all speech API uploads. You can still transcribe files locally in History.</p>${links}`;
+  }
+  const commands = [["Cloudflare", "cloudflare"], ["Groq", "groq"], ["AssemblyAI EU", "assemblyai"]].map(([name, id]) => {
+    const command = `talkies transcribe-cloud --send-to-${id}`;
+    return `<div class="to-run"><code>${command}</code><button type="button" class="btn" data-action="setup-copy" data-text="${command}" data-focus="copy-${id}" aria-label="Copy ${name} command">Copy</button></div>`;
+  }).join("");
+  return `<p>Dictation stays local. For one external WAV up to two minutes long, set up your own credentials using the guide. The provider receives your audio and may bill you or retain it.</p>
+    <p>Copy a command into Terminal. Add a space, drag in your WAV and press Return to send it. Copying alone sends nothing.</p>
+    ${commands}<p>AssemblyAI uses its EU service with English selected. For a local comparison, run <code>talkies compare-cloud --help</code>.</p>${links}`;
+}
+
 /* id, the question, other words for it (what is typed into ⌘K), and its answer. */
 const QUESTIONS = [
   ["dictate", "How do I dictate?", ["how to dictate", "start talking", "how does it work", "how to use", "begin", "type with my voice", "speak"],
@@ -132,6 +147,8 @@ const QUESTIONS = [
     () => `<p>Open a nonprivate dictation or voice note. Under More, choose Save as snippet. Review the text, give it a phrase and save it. Next time say that phrase, or press ${keysHtml(mac() ? "⌘" : "Ctrl", "K")} and choose Copy a snippet.</p><p>Deleting the recording leaves the snippet in Dictionary until you delete it there.</p><div class="acts">${pageButton("dictionary", "Open the Dictionary")}</div>`],
   ["leaves", `What leaves ${where()}?`, ["privacy", "private", "who can hear", "is it safe", "company", "cloud", "internet", "upload", "data", "gdpr"],
     () => `<p>${privacyNote(S.settings || {})}</p><p>The activity log lists Talkies handoffs. It can’t track what other apps do with text you paste or files you sync.</p><div class="acts">${pageButton("left", "See the list")}${settingButton("never_send", "Never send anything")}</div>`],
+  ["speech-api", "Can I use my own speech API for one file?", ["cloud transcription", "Cloudflare", "Groq", "AssemblyAI", "transcribe-cloud", "compare-cloud", "API key"],
+    speechApiHelp],
   ["kept", "How long is what I say kept?", ["delete after a week", "delete", "retention", "keep", "stored", "erase", "how long", "forget"],
     () => `<p>${esc(keepSentence())} Discarding moves an item to Discarded. To remove it, delete it for good there. Copies in other apps, exports and published pages need to be removed separately.</p><div class="acts">${settingButton("dictation_text_retention_days", "Change it")}</div>`],
   ["tidy", "Can it write more tidily, or exactly what I said?", ["tidy", "clean", "exact", "word for word", "um", "too much", "changes my words", "grammar"],

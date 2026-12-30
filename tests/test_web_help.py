@@ -186,6 +186,33 @@ return out;
     }
 
 
+def test_speech_api_shortcuts_never_include_a_file_or_override_privacy(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+S.help.open = "speech-api";
+const show = (never_send) => {
+  S.settings = { ...S.settings, switches: { never_send } };
+  return helpQuestions();
+};
+return [show(false), show(true)];
+""",
+    )
+    commands = re.findall(r'data-text="(talkies transcribe-cloud [^"]+)"', result[0])
+    providers = ["cloudflare", "groq", "assemblyai"]
+    assert commands == [f"talkies transcribe-cloud --send-to-{name}" for name in providers]
+    parser = cli.build_parser()
+    for command, provider in zip(commands, providers, strict=True):
+        tokens = shlex.split(command)[1:]
+        with pytest.raises(SystemExit):
+            parser.parse_args(tokens)
+        parsed = parser.parse_args([*tokens, "/folder/one clip.wav"])
+        assert parsed.provider == provider and parsed.audio == Path("/folder/one clip.wav")
+    assert "Never send anything" in result[1] and "--send-to-" not in result[1]
+
+
 LED_TO = {
     "captions",
     "clip",
@@ -239,6 +266,9 @@ return out;
 # What is typed, and what has to be found by it: a command, a page, a question or a setting (its
 # row). In the palette it is the first that Return would take; in Settings' search it is shown.
 FINDS = {
+    "cloudflare": "help speech-api",
+    "groq": "help speech-api",
+    "assemblyai": "help speech-api",
     "client dictionary": "word-lists",
     "project dictionary": "word-lists",
     "website": "help website",

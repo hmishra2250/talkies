@@ -83,6 +83,7 @@ ACTS = {
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
     *(
         "compare-cloud",
+        "transcribe-cloud",
         "clip",
         "visual",
         "reply",

@@ -1885,7 +1885,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         # A desktop shortcut with no reader still goes on to dictate.
         parser.print_help()
         return 0
-    if args.command == "compare-cloud":
+    if args.command in {"compare-cloud", "transcribe-cloud"}:
         return cloud_comparison.run(args)
     if args.command == "clip":
         return clips.run(args, open_store=TranscriptStore)
