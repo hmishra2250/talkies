@@ -150,7 +150,7 @@ const OPTIONS = {
   notes_model: ["Model for meeting notes", "Leave it empty for the server’s first model", "llama3.2"],
   notes_provider_model: ["Model for meeting notes", "Leave it empty for your plan’s usual one", "sonnet"],
   clipboard_restore_delay_ms: ["Puts it back after", "Longer, if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
-  model_idle_timeout_seconds: ["Frees the speech model’s memory after", "When you haven’t dictated for this long. The next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+  model_idle_timeout_seconds: ["Frees the speech model’s memory after", "After this long without using it. Adaptive waits 30 minutes, or 5 when memory is low. The next dictation waits for it to load", [[-1, "Adaptive"], [300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
   system_audio_app: ["Record audio from one app", "A meeting then has your microphone and the sound of this app alone, from the next one on", "us.zoom.xos", "Browsers and FaceTime aren’t in the list: their sound comes from a helper with an ID of its own. For a call there, choose all of the Mac’s sound."],
   recorder: ["Records with", "Automatic uses the ffmpeg program", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
   sample_rate: ["Sample rate", "The speech models hear 16 kHz. Other rates turn off live transcription", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
