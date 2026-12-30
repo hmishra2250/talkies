@@ -141,6 +141,7 @@ def test_native_download_progress_counts_its_staging_runtime(native, monkeypatch
 def test_cli_native_download_uses_model_availability_without_runtime_available_method(
     native, monkeypatch, tmp_path, capsys
 ):
+    monkeypatch.setattr(nano, "verified_copy", lambda *_args: True)
     monkeypatch.setattr(speech_model, "local_path", lambda _model: tmp_path)
     monkeypatch.setattr(speech_model, "fetch", lambda *_args, **_kwargs: tmp_path)
     assert cli._download_model(nano.NATIVE) == 0

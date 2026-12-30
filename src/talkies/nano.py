@@ -412,12 +412,7 @@ def model_path(*, offline: bool = True, model: str = MODEL) -> Path:
                     local_files_only=True,
                 )
             )
-            weight = cached / _weight_name(model)
-            fingerprint = _fingerprint(weight)
-            force = (
-                fingerprint[1] != _WEIGHT_FILES[model][0]
-                or _REJECTED_WEIGHTS.get(str(weight)) == fingerprint
-            )
+            force = (cached / _weight_name(model)).is_file() and not verified_copy(cached, model)
         except (OSError, ValueError):
             pass  # No local snapshot yet. The explicit download below creates it.
     with outbound.download(f"the speech model {label(model)}", offline=offline):
@@ -466,6 +461,15 @@ def _verify_weights(folder: Path, model: str) -> None:
     except OSError as exc:
         raise RuntimeError(f"{label(model)} weights could not be verified: {exc}") from exc
     raise RuntimeError(f"{label(model)} weights failed verification; download the model again")
+
+
+def verified_copy(folder: Path, model: str) -> bool:
+    """Check a cached conversion on explicit download, even after restarting Talkies."""
+    try:
+        _verify_weights(folder, model)
+    except RuntimeError:
+        return False
+    return True
 
 
 def local_fast(folder: Path, model: str = MODEL) -> bool:

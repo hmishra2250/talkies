@@ -134,3 +134,20 @@ def test_loop_without_local_fallback_never_returns_invented_words(monkeypatch):
     with pytest.raises(TranscriptionError, match="repeated"):
         engine.transcribe_samples(np.ones(6 * 16000, np.float32))
     assert engine.take_stats()["fallback_failures"] == 1
+
+
+def test_cli_repairs_same_size_damage_even_in_a_fresh_process(cached, capsys, monkeypatch):
+    from talkies import cli, parakeet
+
+    folder, calls = cached
+    monkeypatch.setattr(parakeet, "available", lambda _: False)
+    path = folder / nano.NATIVE_FILE
+    path.write_bytes(b"x" * len(WEIGHTS))
+    assert cli._download_model(MODEL) == 0
+    assert path.read_bytes() == WEIGHTS
+    assert any(c.get("force_download") for c in calls)
+    capsys.readouterr()
+    calls.clear()
+    assert cli._download_model(MODEL) == 0
+    assert "Already available offline" in capsys.readouterr().out
+    assert all(c["local_files_only"] for c in calls)
