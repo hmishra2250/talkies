@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 from test_pickers import _service, _set
 
@@ -81,10 +83,13 @@ def test_only_the_requested_snapshot_is_fetched_and_verified(
 ):
     calls = []
     installed = set()
+    data = name.encode()
+    monkeypatch.setitem(nano._WEIGHT_FILES, name, (len(data), hashlib.sha256(data).hexdigest()))
 
     def model_path(*, offline=True, model=nano.MODEL):
         calls.append((offline, model))
         if not offline:
+            (tmp_path / "model.safetensors").write_bytes(data)
             installed.add(model)
         return tmp_path
 
