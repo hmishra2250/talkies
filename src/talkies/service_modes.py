@@ -138,11 +138,39 @@ class ServiceModes:
         *,
         previous: str = "",
         adding: bool = False,
+        add_kind: str = "",
+        remove_kind: str = "",
     ) -> dict[str, Any]:
         """Add, change, rename or (``fields`` None) remove a mode, and save it. A dictation under
         way keeps the mode it started with, as it was."""
 
         config = self._service.config
+        kind = add_kind or remove_kind
+        if kind:
+            # handle() holds the operation lock across this check and save. A suggestion and
+            # its Undo change only this category, preserving concurrent app and mode edits.
+            if (
+                kind not in modes.KINDS
+                or (add_kind and remove_kind)
+                or fields is None
+                or fields
+                or previous
+                or adding
+            ):
+                raise ValueError("Change one app category at a time")
+            current = self.find(name)
+            if add_kind:
+                owner = next((m for m in self.all().values() if kind in m.kinds), None)
+                if owner is not None:
+                    raise ValueError(
+                        f"{owner.name} is already used for {kind}. Reload Modes to see the rule."
+                    )
+                kinds = (*current.kinds, kind)
+            else:
+                if kind not in current.kinds:
+                    raise ValueError("This app rule has changed. Reload Modes to see it.")
+                kinds = tuple(value for value in current.kinds if value != kind)
+            fields = {"kinds": list(kinds)}
         tables, mode = modes.changed(config.modes, name, fields, previous=previous, adding=adding)
         old = " ".join((previous or name).split()).casefold()
         if mode is not None and fields and fields.get("key"):
@@ -267,6 +295,7 @@ class ServiceModes:
             "default": self.default.name,
             "next": self.picked,
             "kinds": list(modes.KINDS),
+            "kind_changes": True,
             "limits": {"name": modes.MAX_NAME_CHARS, **MODE_TEXTS},
             # The languages this speech model can be told, or why it isn't told one.
             "languages": told,

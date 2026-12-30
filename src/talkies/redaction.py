@@ -84,6 +84,10 @@ def _row(service: Any, number: int) -> dict[str, Any]:
 def _busy(service: Any, row: dict[str, Any]) -> None:
     number = int(row["id"])
     about = json.loads(str(row.get("metadata_json") or "{}"))
+    if service.takeout.running:
+        raise ValueError(
+            "Talkies is taking everything out. Finish or stop that export before removing text"
+        )
     if (
         number in service._retrying | service._writing_up | service._separating | service._deleting
         or about.get("voices_status") == "working"

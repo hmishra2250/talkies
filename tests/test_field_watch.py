@@ -348,12 +348,14 @@ def test_only_how_a_fix_was_left_is_offered_and_the_log_says_why_not(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
     instance, _watched, _notes = _learning_service(tmp_path, monkeypatch, None)
+    row = _dictate(instance)
     first = PASTED.replace("kriya", "Pryia")
-    instance._learn_from_edit(PASTED, first, 7, "Terminal")
-    instance._learn_from_edit(PASTED, PASTED.replace("kriya", "Priya"), 7, "Terminal")
+    instance._learn_from_edit(PASTED, first, row, "Terminal")
+    instance._learn_from_edit(PASTED, PASTED.replace("kriya", "Priya"), row, "Terminal")
     assert [item["written"] for item in instance._learned] == ["Priya"]
+    other = _dictate(instance)
     with caplog.at_level("INFO", logger="talkies"):
-        instance._learn_from_edit(PASTED, PASTED.replace("build", "bird"), 8, "Terminal")
+        instance._learn_from_edit(PASTED, PASTED.replace("build", "bird"), other, "Terminal")
     (line,) = [r.getMessage() for r in caplog.records if "Fixed in the app" in r.getMessage()]
     assert line == "Fixed in the app: 0 new suggestion(s); not offered: an everyday word (1)"
 

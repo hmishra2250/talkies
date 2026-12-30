@@ -1292,6 +1292,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode-cards > .open { grid-column: 1 / -1; }
 .mode-b { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 8px; font-size: 11px; line-height: 16px; background: var(--hover); color: var(--ink2); }
 .mode .fr .acts { margin: 0; flex-wrap: nowrap; }
+.mode.exact-code .fr .acts { flex-wrap: wrap; }
 .mode .fr select[data-input="mode-app"] { width: 180px; }
 .mode .field[data-key="name"] { margin-bottom: 4px; }
 .mode-t { margin: 0; padding: 0 16px 10px; font-size: 11.5px; line-height: 16px; color: var(--danger); }
@@ -2350,6 +2351,9 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 .proofs .pf .pf-b { position: absolute; right: 0; opacity: 0; }
 .proofs .pf:hover .pf-b, .proofs .pf-b:focus-visible, .proofs .pf-b[aria-expanded="true"] { opacity: 1; }
 .proofs .pf-in { flex: 1; min-width: 0; }
+/* Evidence needing review stays readable beside the line, including the wide transcript. */
+.proofs .pf .pf-b.review { position: static; margin-left: 6px; vertical-align: 1px; opacity: 1; max-width: 100%; height: auto; min-height: 24px; white-space: normal; text-align: left; }
+.pf-b.review span { min-width: 0; overflow-wrap: anywhere; }
 
 .proof { flex: 0 0 100%; margin: 8px 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); font-size: 13.5px; line-height: 20px; animation: proof-in var(--t-sel) var(--ease); }
 .proofs .proof { margin-right: -62px; }
@@ -2384,6 +2388,10 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 .mem-w.timed .app-n { padding-right: 116px; }
 .mem-w > .pf-b { position: absolute; right: 12px; bottom: 6px; max-width: 128px; }
 .mem-w > .pf-b span { overflow: hidden; text-overflow: ellipsis; }
+.mem-w:has(> .pf-b.review) { flex-wrap: wrap; }
+.mem-w:has(> .pf-b.review) .mem-b { flex-basis: 100%; }
+.mem-w:has(> .pf-b.review) .app-n { padding-right: 0; }
+.mem-w > .pf-b.review { position: static; margin: 0 12px 6px auto; max-width: calc(100% - 24px); height: auto; min-height: 24px; white-space: normal; text-align: left; }
 .mem > .proof { margin: 0 12px 12px; flex-basis: calc(100% - 24px); }
 .mem > .check ~ .proof { margin-left: 46px; flex-basis: calc(100% - 58px); }
 html[data-skin="gnome"] .mem > .check ~ .proof { margin-left: 42px; flex-basis: calc(100% - 54px); }

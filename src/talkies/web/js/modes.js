@@ -48,6 +48,7 @@ function modesPage() {
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
+    ${modeExactSuggestion(view)}
     ${modeDictionaryEditor(view)}
     <div class="grp mode"><div class="fr wide">
       <span><b>Try your words</b><span class="s" id="mode-try-note">Compare local cleanup across saved modes. Model rewrites are skipped, along with speech recognition, app and website styles, and project context.</span></span>
@@ -60,6 +61,27 @@ function modesPage() {
     <p class="note">${esc(view.order)} ${modeKeysNote()}</p>
     <p class="note">A mode can have cue words too: a short list to speak through. ${esc(view.with_a_transform)}</p>
     <p class="note">In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation${commandFirst()}.</p></details></div>`;
+}
+
+// A reversible choice for writing code, kept apart from the user's default and app rules.
+let exactCodeSaving = false;
+let exactCodeDismissed;
+const exactCodeOwner = (view) => view?.modes?.find((mode) => mode.kinds?.includes("code"));
+const canOfferExactCode = (view) => Boolean(view?.modes?.some((mode) => mode.name === "Exact") && !exactCodeOwner(view));
+
+function modeExactSuggestion(view) {
+  if (view.default !== "Everyday" || !canOfferExactCode(view) || (exactCodeDismissed ??= keptChoice("exact-code-dismissed", false))) return "";
+  return `<section class="grp mode exact-code" aria-labelledby="exact-code-title"><div class="fr">
+    <span><b id="exact-code-title">Writing code or commands?</b><span class="s">Exact keeps more of what you say and formats spoken code. Try it in terminals, code editors and coding agents. Your app-specific modes keep priority. You can undo this choice.</span></span>
+    <span class="acts"><button type="button" class="btn pri" data-action="mode-terminals"${exactCodeSaving ? " disabled" : ""}>${exactCodeSaving ? "Saving…" : "Use Exact for code"}</button><button type="button" class="link" data-action="mode-exact-dismiss"${exactCodeSaving ? " disabled" : ""}>Don’t suggest again</button></span>
+  </div></section>`;
+}
+
+function dismissExactCode() {
+  exactCodeDismissed = true;
+  keepChoice("exact-code-dismissed", true);
+  updatePage();
+  tellReader("Suggestion dismissed. Exact is still available in Modes.");
 }
 
 function modeKeysNote() {
@@ -153,9 +175,8 @@ function modePlaces(mode) {
 function modeWhere(mode) {
   const places = modePlaces(mode);
   const now = places.length ? `Used in ${listed(places)}` : mode.name === S.modes?.default ? "Used when no other mode is" : mode.key ? "Used when you hold its shortcut" : "Used when you pick it";
-  if (mode.name === "Exact" && !mode.kinds.includes("code")) {
-    // Not how it comes: in dictations to a terminal, what Everyday leaves out is mostly clutter.
-    return `<div class="fr"><span><span class="s">${esc(now)}</span></span><span class="acts">${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : ""}<button type="button" class="btn" data-action="mode-terminals">Use in terminals and code editors</button></span></div>`;
+  if (mode.name === "Exact" && canOfferExactCode(S.modes) && !modeExactSuggestion(S.modes)) {
+    return `<div class="fr"><span><span class="s">${esc(now)}</span></span><span class="acts">${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : ""}<button type="button" class="btn" data-action="mode-terminals"${exactCodeSaving ? " disabled" : ""}>${exactCodeSaving ? "Saving…" : "Use in terminals and code editors"}</button></span></div>`;
   }
   return `<div class="fr"><span><span class="s">${esc(now)}</span></span>${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : "<span></span>"}</div>`;
 }
@@ -371,8 +392,41 @@ async function moveModeApp(field, value, add) {
 }
 
 async function useExactInTerminals() {
-  const kinds = [...(findMode("Exact")?.kinds || []), "code"];
-  await changeMode({ name: "Exact", fields: { kinds } }, "Terminals, code editors and coding agents use Exact");
+  if (exactCodeSaving) return;
+  exactCodeSaving = true;
+  updatePage();
+  try {
+    // Another window may have set a rule since this suggestion was shown.
+    const view = await getJson("/api/modes");
+    if (!Array.isArray(view.modes)) throw new Error("Couldn’t check your modes. Try again.");
+    if (view.kind_changes !== true) throw new Error("Restart Talkies before changing the code rule.");
+    S.modes = view;
+    S.modePreview = null;
+    const owner = exactCodeOwner(view);
+    if (owner) {
+      showToast(owner.name === "Exact" ? "Exact is already used for code" : `${owner.name} is already used for code. Change its app rules in Modes.`);
+      return;
+    }
+    const exact = findMode("Exact");
+    if (!exact) throw new Error("Exact is unavailable. Try loading Modes again.");
+    const put = (action) => async () => {
+      S.modes = await sendJson("/api/modes", "POST", { name: "Exact", [action]: "code" });
+      S.modePreview = null;
+    };
+    await put("add_kind")();
+    sayInMode("");
+    did({
+      said: "Terminals, code editors and coding agents use Exact",
+      undone: "Removed Exact’s code app rule",
+      back: put("remove_kind"),
+      again: put("add_kind"),
+    });
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    exactCodeSaving = false;
+    updatePage();
+  }
 }
 
 async function nextMode(name) {

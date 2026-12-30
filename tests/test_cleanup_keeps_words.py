@@ -156,3 +156,26 @@ def test_the_language_chosen_in_settings_decides_where_the_words_cannot() -> Non
     assert normalize_text("Um momento", fillers=True, language="pt") == "Um momento"
     assert normalize_text("Um, momento", fillers=True, language="en") == "Momento"
     assert normalize_text("Er lacht", hesitations=True, fillers=True, language="de") == "Er lacht"
+
+
+@pytest.mark.parametrize(
+    "spelling", ["B E L L", "N O O R", "L L O Y D", "A B B A", "X Y Y Z", "X X T T"]
+)
+def test_repeated_letters_inside_a_spelled_name_survive_cleanup(spelling: str) -> None:
+    said = f"Please use {spelling} here."
+    assert normalize_text(said, tics=True, language="en") == said
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("I I need help", "I need help"),
+        ("A A new name", "A new name"),
+        ("I, I know", "I know"),
+        ("I I see Pat", "I see Pat"),
+        ("A a file", "A file"),
+        ("Open the the file", "Open the file"),
+    ],
+)
+def test_stumbles_outside_spellings_are_still_removed(said: str, written: str) -> None:
+    assert remove_verbal_tics(said) == written

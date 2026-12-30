@@ -1414,7 +1414,7 @@ class LiveWords:
             self.runs += 1
         except Exception:  # noqa: BLE001 - the words are a nicety: the paste goes on without
             # Not the text: what was said is never logged.
-            LOG.warning("Words as you speak stopped for this dictation", exc_info=True)
+            LOG.warning("Words as you speak stopped for this dictation")
             self.failed = True
             return False
         finally:

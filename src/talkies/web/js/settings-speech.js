@@ -49,6 +49,9 @@ function speechRows(speech, service, loaded) {
     settingRow("language", "Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
     settingRow("model", "Speech model", modelDetail, pick("speech-model", "Speech model", modelChoices, model)),
   ];
+  if (models.some(choice => choice.value === "cohere-transcribe-2.0-nano-gguf") || S.settings?.switches?.native_language_beta) {
+    rows.push(...switchRows(S.settings?.switches || {}, "native-language"));
+  }
   if (!pending && !["downloading", "loading"].includes(service.model_download?.state)) {
     rows.push(speechModelSuggestions(speech), cachedModelChoices(speech));
   }
@@ -81,7 +84,9 @@ function speechModelDetail(choice) {
   const nativeNano = choice.value === "cohere-transcribe-2.0-nano-gguf";
   const sentences = [String(choice.description || "").replace(/[.\s]+$/, "")];
   if (choice.experimental && /^cohere-/.test(choice.value) && !/experimental/i.test(choice.description || "")) {
-    sentences.push("Experimental English dictation. Meetings and voice notes use their own model");
+    sentences.push(nativeNano
+      ? "Experimental dictation. Seven more languages need the beta switch and an explicit language choice. Meetings and voice notes use their own model"
+      : "Experimental English dictation. Meetings and voice notes use their own model");
   }
   if (!choice.downloaded && choice.weights_size) {
     const runtime = nativeNano ? "the native runtime" : /^cohere-/.test(choice.value) ? "the shared Cohere runtime" : "its runtime";

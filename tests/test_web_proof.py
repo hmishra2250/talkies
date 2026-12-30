@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import html
+import json
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
 from test_web_app import MEETING, NODE, run_page
 from test_web_setup import HOME, SETUP
+from test_web_setup_key_layout import BROWSER
+
+from talkies.dashboard import WEB_ROOT
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
@@ -149,7 +156,7 @@ return { none, away, unsure, closed, untimed: shown(), heard };
 """,
     )
     assert "No source found" in result["none"] and "No source found" not in result["away"]
-    assert "Probably here" in result["unsure"]
+    assert "Related passage" in result["unsure"]
     assert 'class="proof"' not in result["closed"]
     assert "I&#39;ll call Bo." in result["untimed"]
     assert result["heard"] == ["play 861.5", "pause 861.5"]
@@ -252,10 +259,10 @@ return { before, after: part("home-memory"), page: S.page, from: S.from };
 """,
     )
     assert "<span>14:22 Ana</span>" not in result["before"]
-    assert "<span>12:43 Ana</span>" in result["before"]
+    assert "<span>Related passage · 12:43 Ana</span>" in result["before"]
     assert result["before"].count('data-action="proof"') == 1  # nothing beside the decision
     assert result["page"] == "home" and result["from"] == 762.5
-    assert "Probably here" in result["after"] and "I&#39;ll send the draft." in result["after"]
+    assert "Related passage" in result["after"] and "I&#39;ll send the draft." in result["after"]
 
 
 def test_to_dos_are_in_groups_with_the_older_ones_folded(tmp_path: Path) -> None:
@@ -358,3 +365,150 @@ return { page, heard, lines: listening.lines.length, on: lineAt(65) };
     assert result["lines"] == 2 and result["on"] == 1
     # "Buy a boat" is a decision nobody was heard making; a sentence of the summary isn't marked.
     assert result["page"].count("<span>No source</span>") == 1
+
+
+def test_uncertain_evidence_stays_visible_beside_a_wide_transcript(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+nodes.scroller.clientWidth = 1400;
+await arrive();
+const button = proofButton(1, 4);
+await press("proof", 4);
+return { button, shown: shown(), heard };
+""",
+    )
+    assert "Related passage · 14:22" in result["button"]
+    assert 'class="pf-b review"' in result["button"]
+    assert "aria-expanded" not in result["button"]
+    assert 'class="proof"' not in result["shown"]
+    assert result["heard"] == ["play 861.5"]
+
+
+def test_an_edited_claim_labels_the_original_source_and_keeps_playback(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+answer.lines[2].original = true;
+answer.lines[2].sure = false;
+await arrive();
+const button = proofButton(1, 2);
+await press("proof", 2);
+const card = proofCard(1, 2);
+await press("proof-open", 2);
+return { button, card, at: S.at, heard };
+""",
+    )
+    assert "Source for original wording · 1:02" in result["button"]
+    assert '<p class="pf-l">Source for original wording</p>' in result["card"]
+    assert "Probably here" not in result["card"]
+    assert "Related passage" not in result["card"]
+    assert result["heard"][0] == "play 61.5"
+    assert result["at"]["start"] == 61 and result["at"]["kind"] == "said"
+
+
+@pytest.mark.parametrize("original", [False, True])
+def test_untimed_evidence_keeps_its_qualification_without_audio(
+    tmp_path: Path, original: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + f"""
+answer = where(false);
+answer.lines[5].sure = false;
+answer.lines[5].original = {str(original).lower()};
+await arrive();
+const button = proofButton(1, 5);
+await press("proof", 5);
+return {{ button, card: proofCard(1, 5), heard }};
+""",
+    )
+    label = "Source for original wording" if original else "Related passage"
+    assert f"<span>{label}</span>" in result["button"]
+    assert f'<p class="pf-l">{label}</p>' in result["card"]
+    assert 'data-action="proof-play"' not in result["card"]
+    assert 'data-action="proof-open"' in result["card"]
+    assert result["heard"] == []
+
+
+@pytest.mark.skipif(BROWSER is None, reason="a browser measures evidence label wrapping")
+@pytest.mark.parametrize("skin", ["mac", "gnome"])
+def test_evidence_labels_fit_write_up_and_task_rows(tmp_path: Path, skin: str) -> None:
+    buttons = run_page(
+        tmp_path,
+        PAGE
+        + """
+await arrive();
+answer.lines[2].sure = false;
+answer.lines[2].original = true;
+S.proofs.set(1, answer);
+return [proofButton(1, 4), proofButton(1, 2)];
+""",
+    )
+    cases = "".join(
+        f'<section data-case="{width}-{n}" style="width:{width}px;margin:20px">'
+        f'<div class="summary proofs"><p><span class="pf"><span>'
+        f"Check the release date before sharing these notes.</span>{button}</span></p></div>"
+        f'<div class="mem"><div class="mem-w timed"><button class="mem-b">'
+        '<span class="say">Check the release date before sharing these notes.</span>'
+        f'<span class="app-n">Weekly planning meeting</span></button>{button}</div></div>'
+        "</section>"
+        for width in (280, 375, 640, 1080)
+        for n, button in enumerate(buttons)
+    )
+    page = tmp_path / "evidence.html"
+    page.write_text(
+        f'<!doctype html><html data-skin="{skin}"><head>'
+        f'<link rel="stylesheet" href="{(WEB_ROOT / "app.css").as_uri()}">'
+        f"</head><body>{cases}<pre></pre>"
+        """<script>
+(async () => {
+  await document.fonts.ready;
+  const all = [...document.querySelectorAll('[data-case]')].map(section => {
+    const outside = section.getBoundingClientRect();
+    const labels = [...section.querySelectorAll('.pf-b')].map(button => {
+      const r = button.getBoundingClientRect();
+      return {left: r.left >= outside.left - 1, right: r.right <= outside.right + 1,
+        visible: getComputedStyle(button).opacity === '1', height: r.height,
+        textFits: button.scrollWidth <= button.clientWidth + 1};
+    });
+    const row = section.querySelector('.mem-b').getBoundingClientRect();
+    const label = section.querySelector('.mem-w .pf-b').getBoundingClientRect();
+    return {name: section.dataset.case, labels, below: label.top >= row.bottom - 1};
+  });
+  document.querySelector('pre').textContent = JSON.stringify(all);
+})();
+</script></body></html>""",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [
+            str(BROWSER),
+            "--headless",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-background-networking",
+            "--no-first-run",
+            f"--user-data-dir={tmp_path / 'browser'}",
+            "--window-size=1400,1600",
+            "--virtual-time-budget=5000",
+            "--dump-dom",
+            page.as_uri(),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=45,
+    )
+    measurement = re.search(r"<pre>(.*?)</pre>", done.stdout, re.DOTALL)
+    assert measurement and measurement.group(1), done.stdout[:1000]
+    measured = json.loads(html.unescape(measurement.group(1)))
+    assert len(measured) == 8
+    for case in measured:
+        assert case["below"], case
+        for label in case["labels"]:
+            assert label["left"] and label["right"] and label["visible"], case
+            assert label["textFits"] and label["height"] >= 24, case

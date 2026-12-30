@@ -1232,7 +1232,10 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
       the dictionary word is a name too, of about the same length and at least 0.8 alike:
       "Jithub" for GitHub, "Kriya" for Priya. Ordinary lowercase words are never touched, so
       "motion" never becomes "Notion"; nor is a word the language has ("the Motion app"), or
-      one inside somebody's longer name ("Natalie Portman" is not Postman).
+      one inside somebody's longer name ("Natalie Portman" is not Postman). Competing names
+      need a similarity lead of at least 0.1; equally plausible names keep the transcript.
+    - Entries with the same letters after folding ("Jose" and "José", "FooBar" and "Foobar")
+      keep the transcript too. An explicit replacement still chooses the user's intended spelling.
 
     The guards are Run 14's (talkies-experiments/run14-vocab): with the same 40 words, on public
     speech they kept every identifier the rule without them got right and changed 0 everyday
@@ -1241,7 +1244,7 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
 
     if not text:
         return text
-    squashed, names = _prepared(tuple(vocabulary))
+    squashed, names = _prepared(tuple(sorted(vocabulary)))
     if not squashed:
         return text
     tokens = list(_VOCABULARY_TOKEN.finditer(text))
@@ -1262,6 +1265,12 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
             together = "".join(letters[index : index + size])
             heard_as = tokens[index].group()
             target = squashed.get(together)
+            if together in squashed and target is None:
+                # Competing spellings share these letters (Jose/José, FooBar/Foobar).
+                # Neither dictionary order nor a shorter inner match decides which was meant.
+                index += size
+                replaced = True
+                break
             if target is None and together.endswith("s") and (size > 1 or "-" in heard_as):
                 several = squashed.get(together[:-1])  # "sub agents", "sub-agents"
                 target = several and several + "s"
@@ -1298,7 +1307,7 @@ _Known = tuple[str, str, int]
 
 
 @lru_cache(maxsize=4)
-def _prepared(vocabulary: tuple[str, ...]) -> tuple[dict[str, str], dict[int, list[_Known]]]:
+def _prepared(vocabulary: tuple[str, ...]) -> tuple[dict[str, str | None], dict[int, list[_Known]]]:
     """The dictionary ready to be looked up, once for each version of it: an imported one can
     hold thousands of words. The words by their letters alone, and the names by their length."""
 
@@ -1312,7 +1321,11 @@ def _prepared(vocabulary: tuple[str, ...]) -> tuple[dict[str, str], dict[int, li
         if word[:1].isupper() and not word.isupper() and word.isalpha():
             folded = word.casefold()
             names.setdefault(len(word), []).append((word, folded, _letters(folded)))
-    return {_squash(word): word for word in words}, names
+    squashed: dict[str, str | None] = {}
+    for word in words:
+        key = _squash(word)
+        squashed[key] = None if key in squashed else word
+    return squashed, names
 
 
 def _letters(word: str) -> int:
@@ -1471,7 +1484,7 @@ def _near_name(text: str, token: re.Match[str], names: dict[int, list[_Known]]) 
     starts_sentence = _starts_sentence(text, token.start())
     if starts_sentence or not heard[:1].isupper() or len(heard) < 5 or not heard.isalpha():
         return None
-    best, score = None, 0.0
+    best, score, runner_up = None, 0.0, 0.0
     folded = heard.casefold()
     mine = _letters(folded)
     # Of about the same length ("Graph" is not "GraphQL"), the longest first.
@@ -1486,10 +1499,12 @@ def _near_name(text: str, token: re.Match[str], names: dict[int, list[_Known]]) 
                 continue
             ratio = SequenceMatcher(None, folded, known).ratio()
             if ratio > score:
-                best, score = word, ratio
+                best, score, runner_up = word, ratio, score
+            elif ratio > runner_up:
+                runner_up = ratio
     # 0.8 keeps "Jithub" -> GitHub and "Kriya" -> Priya; over 2,400 real dictations, 0.7 also
     # turned "Mishra" into "Aisha" and "Huyen" into "Nguyen".
-    if score < 0.8 or known_word(heard) or _in_longer_name(text, token):
+    if score < 0.8 or score - runner_up < 0.1 or known_word(heard) or _in_longer_name(text, token):
         return None
     return best
 

@@ -432,6 +432,7 @@ SPEECH_SETTINGS = (
     "initial_prompt",
     "offline",
     "local_model",
+    "native_language_beta",
 )
 
 
@@ -1209,7 +1210,7 @@ class TalkiesService:
         self._auto_stop_pending: ActiveRecording | None = None
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
         self._limit_stops = Retries(time.monotonic)  # of a dictation at its time limit
-        self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
+        self._alternate: tuple[tuple[Any, ...], Any] | None = None  # speech settings and engine
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
         self._notes_lock = threading.Lock()  # two assistants may add to the same notes at once
@@ -1272,6 +1273,7 @@ class TalkiesService:
         self.shapes = shapes.Shapes(self)
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
+        self._learning_sources: dict[int, dict[threading.Event, threading.Event | None]] = {}
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
         self._watch_token = 0  # changed when learning is turned off: watches running are void
         self._learned_revision = 0  # changes with every change to the suggestions
@@ -1977,7 +1979,10 @@ class TalkiesService:
                     with self._privacy_lock:
                         for cancel in self._sending.pop(transcript_id, set()):
                             cancel()
-                        deleted = self.store.delete_old_dictation(transcript_id, chosen())
+                        with self._learned_lock:
+                            deleted = self.store.delete_old_dictation(transcript_id, chosen())
+                            if deleted is not None:
+                                self._forget_learning_locked(transcript_id)
                 finally:
                     with self._writing_lock:
                         self._deleting.discard(transcript_id)
@@ -2001,6 +2006,8 @@ class TalkiesService:
         """What is held of an item whose row is gone, and its files; those that couldn't be."""
 
         transcript_id = int(deleted["id"])
+        with self._learned_lock:
+            self._forget_learning_locked(transcript_id)
         self.drop_held(transcript_id)
         self.replaced.forget(transcript_id)
         for key in [key for key in self._compared if key[0] == transcript_id]:
@@ -3723,7 +3730,12 @@ class TalkiesService:
         if getattr(preview, "streaming_supported", False):
             from .streaming import StreamWords
 
-            active.words = StreamWords(active.path, preview, show)
+            active.words = StreamWords(
+                active.path,
+                preview,
+                show,
+                stability_seconds=0.4 if self.config.behavior.stable_live_words else 0.0,
+            )
         else:
             active.words = LiveWords(
                 active.path,
@@ -7062,11 +7074,13 @@ class TalkiesService:
             raise ValueError(f"{model} is not installed; run talkies download-model {model}")
         with self._compare_lock:
             loaded_now = False
-            if self._alternate is None or self._alternate[0] != model:
+            # Native workers hold their language for the entire process lifetime.
+            config = replace(self.config.transcription, model=model)
+            key = (model, *(getattr(config, name) for name in SPEECH_SETTINGS))
+            if self._alternate is None or self._alternate[0] != key:
                 self._release_alternate()
-                config = replace(self.config.transcription, model=model)
                 # Strict: the comparison is labelled with this model, so nothing stands in.
-                self._alternate = (model, make_transcriber(config, strict=True))
+                self._alternate = (key, make_transcriber(config, strict=True))
                 loaded_now = True
             self._alternate_used = time.monotonic()
             try:
@@ -7573,7 +7587,10 @@ class TalkiesService:
                 # A send under way stops before its next request, as when it is made private.
                 for cancel in self._sending.pop(transcript_id, set()):
                     cancel()
-                deleted = self.store.delete_discarded(transcript_id)
+                with self._learned_lock:
+                    deleted = self.store.delete_discarded(transcript_id)
+                    if deleted is not None:
+                        self._forget_learning_locked(transcript_id)
         finally:
             with self._writing_lock:
                 self._deleting.discard(transcript_id)
@@ -7624,7 +7641,10 @@ class TalkiesService:
                 for transcript_id in ids & set(self._sending):
                     for cancel in self._sending.pop(transcript_id, set()):
                         cancel()
-                deleted = self.store.delete_imported(source, ids, worked_on=worked_on)
+                with self._learned_lock:
+                    deleted = self.store.delete_imported(source, ids, worked_on=worked_on)
+                    for removed in deleted:
+                        self._forget_learning_locked(int(removed["id"]))
         finally:
             with self._writing_lock:
                 self._deleting -= ids
@@ -8978,13 +8998,16 @@ class TalkiesService:
         if not self.config.behavior.learn_from_edits or not pasted.strip():
             return
         stop = threading.Event()
+        source = self._begin_learning(transcript_id, stop=stop)
+        if source is None:
+            return
         self._edit_watch = stop
         token = self._watch_token
 
         def found(region: str) -> None:
             # Turned off since: what the field holds now is not looked at, let alone kept.
             if token == self._watch_token and self.config.behavior.learn_from_edits:
-                self._learn_from_edit(pasted, region, transcript_id, app, said=said)
+                self._learn_from_edit(pasted, region, transcript_id, app, said=said, _source=source)
 
         def work() -> None:
             try:
@@ -8995,8 +9018,64 @@ class TalkiesService:
                 # Said in the log (the kind of failure, never the field's text): a watch that
                 # fails every time otherwise looks like one that found nothing.
                 LOG.warning("Watching for fixes failed: %s", type(exc).__name__)
+            finally:
+                self._end_learning(transcript_id, source[0])
 
         threading.Thread(target=work, name="talkies-edits", daemon=True).start()
+
+    def _begin_learning(
+        self, transcript_id: int, *, stop: threading.Event | None = None
+    ) -> tuple[threading.Event, str] | None:
+        """Register a source before reading a field or parsing a correction."""
+
+        with self._learned_lock:
+            row = self.store.get(transcript_id)
+            if row is None or row.get("status") == "cancelled" or transcript_id in self._deleting:
+                return None
+            cancelled = threading.Event()
+            self._learning_sources.setdefault(transcript_id, {})[cancelled] = stop
+            return cancelled, str(row.get("created_at", ""))
+
+    def _learning_valid_locked(
+        self, transcript_id: int, source: tuple[threading.Event, str]
+    ) -> bool:
+        row = self.store.get(transcript_id)
+        return bool(
+            not source[0].is_set()
+            and row is not None
+            and row.get("status") != "cancelled"
+            and str(row.get("created_at", "")) == source[1]
+            and transcript_id not in self._deleting
+        )
+
+    def _end_learning(self, transcript_id: int, cancelled: threading.Event) -> None:
+        with self._learned_lock:
+            sources = self._learning_sources.get(transcript_id)
+            if sources is not None:
+                sources.pop(cancelled, None)
+                if not sources:
+                    self._learning_sources.pop(transcript_id, None)
+
+    def _forget_learning_locked(self, transcript_id: int) -> None:
+        """Under the suggestions lock, revoke callbacks and drop pending offers of a source."""
+
+        if self._typed is not None and self._typed.transcript_id == transcript_id:
+            self._typed = None
+        if self.second.fix is not None and self.second.fix.transcript_id == transcript_id:
+            self.second.fix = None
+        if (
+            self.second.choice is not None
+            and self.second.choice.last.transcript_id == transcript_id
+        ):
+            self.second.choice = None
+        for cancelled, stop in self._learning_sources.pop(transcript_id, {}).items():
+            cancelled.set()
+            if stop is not None:
+                stop.set()
+        kept = [item for item in self._learned if item["transcript_id"] != transcript_id]
+        if len(kept) != len(self._learned):
+            self._learned = kept
+            self._learned_revision += 1
 
     def _learn_from_edit(
         self,
@@ -9006,6 +9085,28 @@ class TalkiesService:
         app: str | None,
         *,
         said: str | None = None,
+        _source: tuple[threading.Event, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        source = _source if _source is not None else self._begin_learning(transcript_id)
+        if source is None or source[0].is_set():
+            return []
+        try:
+            return self._offer_edited_words(
+                pasted, region, transcript_id, app, said=said, source=source
+            )
+        finally:
+            if _source is None:
+                self._end_learning(transcript_id, source[0])
+
+    def _offer_edited_words(
+        self,
+        pasted: str,
+        region: str,
+        transcript_id: int,
+        app: str | None,
+        *,
+        said: str | None = None,
+        source: tuple[threading.Event, str],
     ) -> list[dict[str, Any]]:
         """Suggestions from a dictation as the user left it in the app; new ones are kept for
         Settings' Dictionary and History, and said in a notification."""
@@ -9024,6 +9125,8 @@ class TalkiesService:
         pairs = modes.offered(pairs, lists)
         added = []
         with self._learned_lock:
+            if not self._learning_valid_locked(transcript_id, source):
+                return []
             # A fix changed again meanwhile: only how it is now is offered.
             fixes = {(pair["heard"], pair["written"]) for pair in pairs}
             self._learned = [
@@ -9567,7 +9670,9 @@ class TalkiesService:
                     offered, used["model"] = here, now["model"]  # rather than a download
             if offered[value].get("model"):
                 used["model"] = offered[value]["model"]  # a Whisper for it already here
-            elif not speech_model.model_speaks(used["model"], value):
+            elif not speech_model.model_speaks(
+                used["model"], value, native_language_beta=config.native_language_beta
+            ):
                 used["model"] = "auto"
             if used["meeting_model"] and not speech_model.model_speaks(
                 used["meeting_model"], value
@@ -10572,6 +10677,8 @@ class TalkiesService:
                     dict(fields) if isinstance(fields, dict) else {},
                     previous=str(request.get("previous") or ""),
                     adding=bool(request.get("adding")),
+                    add_kind=str(request.get("add_kind") or ""),
+                    remove_kind=str(request.get("remove_kind") or ""),
                 )
             if command == "remove_mode":
                 return self.modes.update(str(request.get("name") or ""), None)

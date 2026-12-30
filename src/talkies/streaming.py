@@ -7,7 +7,10 @@ whole-file path retains recognition quality, vocabulary checks and paste protect
 from __future__ import annotations
 
 import logging
+import math
+import re
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,8 +23,56 @@ CHUNK = 12800  # 0.8 seconds, in frames
 WAIT = 10.0
 
 
+class StablePrefix:
+    """Display words after they recur unchanged for ``seconds``.
+
+    This is a reversible preview, never committed text. A changed or shortened hypothesis
+    retracts the affected suffix immediately. Casing and sentence punctuation follow the
+    latest hypothesis without hiding a previously readable suffix. No timer, inference or
+    final flush is needed. Words must recur in a later hypothesis.
+    """
+
+    def __init__(self, seconds: float = 0.4) -> None:
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("preview stability must be a finite nonnegative duration")
+        self.seconds = seconds
+        self._words: list[str] = []
+        self._since: list[float] = []
+
+    def update(self, text: str, *, now: float | None = None) -> str:
+        now = time.monotonic() if now is None else now
+        matches = list(re.finditer(r"\S+", text))
+        words = [
+            match.group().casefold().strip('"\u201c\u201d').rstrip(".,!?;:") for match in matches
+        ]
+        common = 0
+        for old, new in zip(self._words, words, strict=False):
+            if old != new:
+                break
+            common += 1
+        self._since = self._since[:common] + [now] * (len(words) - common)
+        self._words = words
+        end = 0
+        for match, since in zip(matches, self._since, strict=True):
+            if now - since < self.seconds:
+                break
+            end = match.end()
+        return text[:end].strip()
+
+    def reset(self) -> None:
+        self._words.clear()
+        self._since.clear()
+
+
 class StreamWords:
-    def __init__(self, path: Path, engine: Any, show: Callable[[str], None] = lambda _: None):
+    def __init__(
+        self,
+        path: Path,
+        engine: Any,
+        show: Callable[[str], None] = lambda _: None,
+        *,
+        stability_seconds: float = 0.0,
+    ):
         self.path, self.engine, self.show = path, engine, show
         self.error: str | None = None
         self._stop = threading.Event()
@@ -30,6 +81,8 @@ class StreamWords:
         self._thread: threading.Thread | None = None
         self._session: Any = None
         self._frames = 0
+        self._stable = StablePrefix(stability_seconds)
+        self._shown = ""
 
     @property
     def healthy(self) -> bool:
@@ -98,6 +151,11 @@ class StreamWords:
                 available -= count
                 with self._showing:
                     if not self._stop.is_set():
+                        if self._stable.seconds:
+                            text = self._stable.update(text)
+                            if text == self._shown:
+                                continue
+                            self._shown = text
                         self.show(text)
 
     def join(self, timeout: float = WAIT) -> None:
@@ -112,3 +170,5 @@ class StreamWords:
         """Do not show or start another preview. In-flight inference ends on its worker."""
         with self._showing:
             self._stop.set()
+            self._stable.reset()
+            self._shown = ""

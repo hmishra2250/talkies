@@ -97,6 +97,8 @@ class TranscriptionConfig:
     cpu_threads: int = 0
     # Research-only v3 log-mel offset on Apple Silicon. No waveform gain.
     experimental_v3_log_offset: bool = False
+    # Explicit native Nano dictation languages only. Automatic selection stays unchanged.
+    native_language_beta: bool = False
 
 
 @dataclass(slots=True)
@@ -263,6 +265,8 @@ class BehaviorConfig:
     live_words: bool = False
     # Cached Parakeet live words on Apple silicon. Finals keep whole-file recognition.
     streaming_dictation: bool = False
+    # Let a provisional prefix settle before showing it on the pill.
+    stable_live_words: bool = False
     # A hands-free dictation ends, and is pasted, once nothing has been said for a while
     # (stopping.py): "off", "short" (2.5 s), "normal" (3.5 s) or "long" (6 s).
     finish_when_quiet: str = "off"
@@ -420,6 +424,7 @@ SWITCHES = (
     "live_transcription",
     "live_words",
     "streaming_dictation",
+    "stable_live_words",
     "copy_while_talking",
     "separate_channels",
     "stop_with_call",
@@ -427,6 +432,7 @@ SWITCHES = (
     "hold_hotkey",
     "vad_filter",
     "offline",
+    "native_language_beta",
     "mcp_allow_changes",
     "check_for_updates",
     "mcp_ask_by_voice",
@@ -535,6 +541,7 @@ SECTIONS: dict[str, str] = {
     "compute_type": "transcription",
     "vad_filter": "transcription",
     "offline": "transcription",
+    "native_language_beta": "transcription",
     "initial_prompt": "transcription",
 }
 
@@ -655,6 +662,8 @@ offline = true
 model_idle_timeout_seconds = 1800
 # Optional Mac Parakeet v3 experiment. Applies to every v3 use, including meetings.
 experimental_v3_log_offset = false
+# Native Nano dictation only, with explicit de, fr, es, it, pt, nl or pl.
+native_language_beta = false
 
 [behavior]
 paste = true
@@ -784,6 +793,8 @@ meeting_prompts = false
 live_words = false
 # Experimental cached Parakeet live words on Apple silicon; final recognition is unchanged.
 streaming_dictation = false
+# Wait for about 400 ms of stable streaming words before previewing them on the pill.
+stable_live_words = false
 # End a hands-free dictation, and paste it, once you have stopped talking: "off", or after a
 # "short" (2.5 seconds), "normal" (3.5) or "long" (6) silence.
 finish_when_quiet = "off"

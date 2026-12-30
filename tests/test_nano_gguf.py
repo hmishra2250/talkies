@@ -92,6 +92,8 @@ def test_native_worker_uses_own_files_and_never_inherits_mlx_options(cached, mon
         str(folder / nano.NATIVE_FILE),
         "--library",
         str(nano_native.library_path()),
+        "--language",
+        "en",
     ]
     assert all(c["local_files_only"] for c in calls)
     assert engine.runtime_identity() == {
@@ -151,3 +153,46 @@ def test_cli_repairs_same_size_damage_even_in_a_fresh_process(cached, capsys, mo
     assert cli._download_model(MODEL) == 0
     assert "Already available offline" in capsys.readouterr().out
     assert all(c["local_files_only"] for c in calls)
+
+
+@pytest.mark.parametrize("language", ["de-DE", "fr", "es", "it", "pt_BR", "NL", "pl"])
+def test_native_beta_passes_explicit_base_language_to_worker(cached, monkeypatch, language):
+    selected = TranscriptionConfig(
+        model=MODEL, language=language, offline=True, native_language_beta=True
+    )
+    engine = make_transcriber(selected, strict=True)
+    commands, stopped = [], []
+    process = SimpleNamespace(stderr=[], poll=lambda: None)
+    monkeypatch.setattr(
+        nano.subprocess, "Popen", lambda command, **_kwargs: commands.append(command) or process
+    )
+    monkeypatch.setattr(engine, "_reply", lambda *_args, **_kwargs: {"ready": True, "fast": False})
+    monkeypatch.setattr(nano, "_stop", lambda process, **_kwargs: stopped.append(process))
+    engine.load()
+    assert commands[0][-2:] == ["--language", language.lower().replace("_", "-").split("-")[0]]
+    engine.close()
+    assert stopped == [process] and not engine.loaded
+    assert all(call["local_files_only"] for call in cached[1])
+
+
+def test_disabled_beta_rejected_by_direct_engine_before_spawning(cached, monkeypatch):
+    engine = nano.NanoTranscriber(TranscriptionConfig(model=MODEL, language="de"))
+    monkeypatch.setattr(nano.subprocess, "Popen", lambda *_a, **_kw: pytest.fail("spawned"))
+    with pytest.raises(TranscriptionError, match="language selection"):
+        engine.load()
+
+
+@pytest.mark.parametrize("language", ["de", "fr", "es", "it", "pt", "nl", "pl"])
+def test_native_beta_preserves_foreign_output_without_english_formatting(monkeypatch, language):
+    from talkies import nano_policy
+
+    engine = nano.NanoTranscriber(
+        TranscriptionConfig(model=MODEL, language=language, native_language_beta=True)
+    )
+    monkeypatch.setattr(engine, "load", lambda: None)
+    monkeypatch.setattr(engine, "_recognise", lambda _: "Le projet est twenty four hours.")
+    monkeypatch.setattr(nano_policy, "format_text", lambda _: pytest.fail("English formatting"))
+    assert engine.transcribe_samples(np.full(16000, 0.2, np.float32)) == [
+        (0.0, 1.0, "Le projet est twenty four hours.")
+    ]
+    assert engine.take_stats()["formatter"] == 0

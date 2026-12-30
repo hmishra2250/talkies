@@ -81,6 +81,9 @@ _DETERMINERS = one_of("the a an my your our their his her its this that these th
 _TWICE = re.compile(
     r"(?<![\w'’-])([\w'’]+)(?:,?[ \t]+\1)+(?![\w'’-])(?! mark\b| point\b)", re.IGNORECASE
 )
+# Another single capital to either side marks a spelling, as in "M I L L" or "L L O Y D".
+_LETTER_BEFORE = re.compile(r"(?<!\w)[A-Z][ \t]+$")
+_LETTER_AFTER = re.compile(r"[ \t]+[A-Z](?!\w)")
 _WORD = re.compile(r"[\w'’]+")
 _ENDS = ".!?;:\n"
 _SENTENCE_END = re.compile(f"[{_ENDS}]")
@@ -117,6 +120,18 @@ def _kept(text: str, match: re.Match[str]) -> str:
     if key in _ON_PURPOSE or key in _HINDI_TWICE or key.isdigit():
         return said
     if key in _HINDI_TOO and _hindi_around(text, match):
+        return said
+    if (
+        len(word) == 1
+        and word.isascii()
+        and word.isupper()
+        and said.isupper()
+        and "," not in said
+        and (
+            _LETTER_BEFORE.search(text, max(0, match.start() - 32), match.start())
+            or _LETTER_AFTER.match(text, match.end())
+        )
+    ):
         return said
     if key in _ENDS_NOTHING or len(key) == 1:
         return word

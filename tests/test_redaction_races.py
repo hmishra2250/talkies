@@ -123,3 +123,91 @@ def test_old_notes_cannot_autosave_over_a_redaction_even_if_the_field_was_empty(
     assert "Old secret" not in instance.store.get(key)["metadata_json"]
     accepted = instance.handle({**draft, "redacted": "new", "text": "New notes"})
     assert accepted["ok"] and "New notes" in instance.store.get(key)["metadata_json"]
+
+
+@pytest.mark.parametrize("stage", ["preview", "commit"])
+def test_redaction_waits_for_an_active_takeout(tmp_path: Path, monkeypatch, stage: str) -> None:
+    import threading
+
+    from test_redaction import PHRASE, apply, meeting, preview
+
+    from talkies import takeout
+
+    instance = service(tmp_path, monkeypatch)
+    key, audio, note = meeting(instance, tmp_path)
+    shown = preview(instance, key)
+    out = tmp_path / "out"
+    out.mkdir()
+    entered, release = threading.Event(), threading.Event()
+    recording = takeout._Writer._recording
+
+    def paused(writer, row, with_sound):
+        entered.set()
+        assert release.wait(5)
+        return recording(writer, row, with_sound)
+
+    monkeypatch.setattr(takeout._Writer, "_recording", paused)
+    instance.takeout.start(str(out), sound=False, private=True)
+    try:
+        assert entered.wait(5)
+        assert instance.takeout.running
+        with pytest.raises(ValueError, match="taking everything out"):
+            preview(instance, key) if stage == "preview" else apply(instance, key, shown)
+        assert PHRASE in instance.store.get(key)["text"]
+        assert audio.exists() and note.exists()
+    finally:
+        release.set()
+        instance.takeout.close()
+    # Once the existing copy is finished, the normal explicit redaction remains possible.
+    assert not instance.takeout.running
+    assert apply(instance, key, preview(instance, key))["redacted"]
+
+
+def test_takeout_waits_for_an_inflight_redaction(tmp_path: Path, monkeypatch) -> None:
+    import threading
+
+    from test_redaction import PHRASE, apply, meeting, preview
+
+    from talkies.takeout import TakeOutError
+
+    instance = service(tmp_path, monkeypatch)
+    key, _, _ = meeting(instance, tmp_path)
+    shown = preview(instance, key)
+    out = tmp_path / "out"
+    out.mkdir()
+    entered, release = threading.Event(), threading.Event()
+    failures = []
+
+    def cancel_send():
+        # command() has marked this source as deleting, then released its writing lock.
+        entered.set()
+        assert release.wait(5)
+
+    instance._sending[key] = {cancel_send}
+
+    def remove():
+        try:
+            apply(instance, key, shown)
+        except Exception as exc:
+            failures.append(exc)
+
+    redacting = threading.Thread(target=remove)
+    redacting.start()
+    try:
+        assert entered.wait(5)
+        assert key in instance._deleting
+        with pytest.raises(TakeOutError, match="being removed"):
+            instance.takeout.start(str(out), sound=False, private=True)
+        assert not instance.takeout.running
+        assert not list(out.iterdir())
+    finally:
+        release.set()
+        redacting.join(5)
+        instance.takeout.close()
+    assert not redacting.is_alive() and not failures
+    assert PHRASE not in instance.store.get(key)["text"]
+    # Exporting the remaining text afterwards is allowed and contains no original phrase.
+    instance.takeout.start(str(out), sound=False, private=True)
+    instance.takeout._thread.join(5)
+    assert instance.takeout.status()["state"] == "done"
+    assert all(PHRASE not in path.read_text() for path in out.rglob("*") if path.is_file())

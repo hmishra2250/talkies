@@ -1,4 +1,4 @@
-# Cohere speech models for English dictation
+# Cohere speech models for dictation
 
 Set **Language** to **English** in setup or open **Speech model** in Settings on
 a Mac or Preferences on Linux. Choose a model and review the size before selecting
@@ -9,7 +9,7 @@ Switch back to **Automatic** at any time.
 | --- | ---: | --- | --- |
 | Cohere Nano · native 4-bit | 335 MB | Apple silicon, Linux x86-64 or ARM64 | A small download, especially on a CPU-only Linux computer |
 | Cohere Nano 4-bit | 367 MB | Apple silicon | Short dictations with an extra check for vocabulary spellings |
-| Cohere Large 4-bit | 1.63 GB | Apple silicon | Technical dictation where accuracy matters more than speed |
+| Cohere Large 4-bit | 1.63 GB | Apple silicon | English prose when you have room for a larger download. Check exact spellings and code separately |
 
 Automatic selection stays unchanged. Meetings and voice notes use a separate model,
 normally Parakeet v3. Keep it installed if you use those features. If a Cohere
@@ -17,6 +17,12 @@ model cannot load, Talkies can fall back to an installed Parakeet or Whisper mod
 The speech panel shows the active model.
 
 ## Native Nano
+
+English works without the language beta. For German, French, Spanish, Italian, Portuguese,
+Dutch or Polish, enable **Try seven more languages with native Nano** in Settings, then
+select the language and **Cohere Nano · native 4-bit**. Only new dictations use this choice.
+The beta skips English-specific formatting. Try names and numbers before relying on it.
+The two MLX models remain English-only. Selecting **Automatic** returns to normal selection.
 
 Talkies downloads one [Q4_K_M weight file](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
 from Hugging Face. The packaged Mac app includes a signed Metal runtime. Linux and
