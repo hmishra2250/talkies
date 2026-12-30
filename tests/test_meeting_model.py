@@ -192,6 +192,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
     _set(instance, "meeting_model", V3)
     started: list = []
     previews: list = []
+    meeting_cuts: list[bool] = []
 
     class Live:
         def __init__(
@@ -205,7 +206,9 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
             poll_seconds=2.0,
             tries=None,
             speech=None,
+            meeting=False,
         ) -> None:
+            meeting_cuts.append(meeting)
             transcribe([])  # whose it is shows in who hears it (a dictation's is wrapped)
             started.append(heard.pop())
             if preview:
@@ -235,6 +238,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
         del Engine.transcribe_samples, Engine.transcribe_words
     assert [engine.config.model for engine in started] == [V3, "small.en"]
     assert previews == [(started[0], 0.25), (None, 2.0)]
+    assert meeting_cuts == [True, False]
 
 
 def test_a_change_during_a_meeting_applies_at_the_next_meeting(tmp_path: Path, monkeypatch) -> None:

@@ -366,3 +366,37 @@ def test_fast_final_chunk_cannot_inherit_slow_preview_cooldown_forever(recording
     live.display_segments()
     live.step()
     assert len(calls) == 2 and live.preview_segments()
+
+
+def test_meeting_refreshes_spoken_tail_when_final_replaces_a_longer_draft(recording, clock):
+    calls = []
+
+    def preview(audio):
+        calls.append(len(audio))
+        return [(0, len(audio) / RATE, "pending")]
+
+    live = LiveTranscript(
+        recording, lambda x: [(0, len(x) / RATE, "committed")], meeting=True, preview=preview
+    )
+    live.display_segments()
+    append(recording, 9)
+    append(recording, 1, quiet=True)
+    append(recording, 1.7)
+    live.step()
+    assert calls == [round(11.7 * RATE)]
+    # Just 300 ms of new audio pushes a final chunk across its threshold. The
+    # old draft included ~2 seconds AFTER the break which must stay visible.
+    clock[0] = 1.0
+    append(recording, 0.3)
+    live.step()
+    final, draft = live.display_segments()
+    assert [s.text for s in final] == ["committed"]
+    assert [s.text for s in draft] == ["pending"]
+    assert draft[0].start == pytest.approx(final[0].end)
+    assert draft[0].end == pytest.approx(12)
+    assert calls[1] == round(live.pending_seconds() * RATE)
+    clock[0] = 2.0
+    live.step()
+    assert len(calls) == 2
+    live.finish()
+    assert len(calls) == 2

@@ -46,6 +46,8 @@ SegmentTranscriber = Callable[[Any], list[tuple[float, float, str]]]
 CHUNK_SECONDS = 12.0  # transcribe once this much new audio has gathered
 MAX_CHUNK_SECONDS = 25.0  # never let a chunk grow past this, even without a pause
 CUT_WINDOW_SECONDS = 4.0  # look for the quietest moment in this final stretch of a chunk
+# A live meeting can wait briefly for a breath. Drafts still show the entire pending phrase.
+MEETING_GRACE_SECONDS = 4.0
 QUIET_STEP_SECONDS = 0.1
 POLL_SECONDS = 2.0
 # Display-only hypotheses use the same worker as final chunks. A short first pass gets
@@ -630,6 +632,7 @@ class LiveTranscript:
         read_seconds: float | None = None,
         parts: list[float] | None = None,
         tries: Tries | None = None,
+        meeting: bool = False,
     ) -> None:
         self.path = path
         self.tries = tries  # other ways to hear a chunk with speech that came back without words
@@ -650,6 +653,8 @@ class LiveTranscript:
         self._speech = speech or find_speech  # where in some audio the voice detector hears speech
         self.chunk_seconds = chunk_seconds
         self.max_chunk_seconds = max(max_chunk_seconds, chunk_seconds)
+        self._meeting = meeting
+        self._deferred_seconds = 0.0
         self.poll_seconds = poll_seconds
         self._segments: list[Segment] = []
         self._preview: list[Segment] = []
@@ -815,6 +820,54 @@ class LiveTranscript:
         quietest = int(np.argmin(energy))
         return window_start + quietest * step + step // 2
 
+    @property
+    def _deadline(self) -> float:
+        return min(self.max_chunk_seconds, self.chunk_seconds + MEETING_GRACE_SECONDS)
+
+    @property
+    def _next_cut(self) -> float:
+        if not self._meeting:
+            return self.chunk_seconds
+        return min(self._deadline, self.chunk_seconds + self._deferred_seconds)
+
+    def _meeting_cut(self, pending: Any, final: bool) -> int | None:
+        """Prefer a sustained break on both tracks. Keep every sample, even in noise.
+
+        Search the same audio at one-second checkpoints regardless of polling cadence.
+        Rechecking only after more audio arrives also bounds work on a stalled recording.
+        """
+        import numpy as np
+
+        from .chunks import STEP_SECONDS
+
+        step = max(1, round(STEP_SECONDS * self.rate))
+        width = round(0.45 / STEP_SECONDS)
+        first = max(0, round((self.chunk_seconds - CUT_WINDOW_SECONDS) / STEP_SECONDS))
+        while len(pending) >= max(1, round(self._next_cut * self.rate)):
+            size = max(1, round(self._next_cut * self.rate))
+            count = size // step
+            if count < first + width:
+                return size
+            # A stereo average can cancel out speech. Measure each side independently,
+            # removing DC and estimating its own background and typical speaking level.
+            frames = pending[: count * step].reshape(count, step, -1)
+            levels = frames.std(axis=1, dtype=np.float64)
+            floor, loud = np.percentile(levels, (2, 90), axis=0)
+            active = loud > np.maximum(SILENCE_RMS, 1.35 * floor)
+            if active.any():
+                power = (levels[first:, active] - floor[active]) / (loud - floor)[active]
+                level = np.maximum(0, power.max(axis=1))
+            else:
+                level = levels[first:].max(axis=1) / SILENCE_RMS
+            # A single quiet consonant or a momentary dropout isn't a pause. On a
+            # tie favour the later breath to avoid needlessly shortening each chunk.
+            cost = np.convolve(level**2, np.ones(width) / width, mode="valid")
+            best = len(cost) - 1 - int(np.argmin(cost[::-1]))
+            if cost[best] <= 0.08**2 or self._next_cut >= self._deadline:
+                return (first + best + width // 2) * step
+            self._deferred_seconds += 1.0
+        return len(pending) if final else None
+
     def _take_chunk(self, final: bool) -> tuple[Any, float] | None:
         pending = self._pending
         if pending is None or not len(pending):
@@ -827,7 +880,12 @@ class LiveTranscript:
         seconds = len(pending) / self.rate
         if not final and seconds < self.chunk_seconds:
             return None
-        if self._preview_transcribe is not None and seconds >= self.chunk_seconds:
+        if self._meeting:
+            cut = self._meeting_cut(pending, final)
+            if cut is None:
+                return None
+            self._deferred_seconds = 0.0
+        elif self._preview_transcribe is not None and seconds >= self.chunk_seconds:
             # The panel's work can shift a poll by a few hundred milliseconds.
             # Fix the pause search to audio time, including a stop mid-preview.
             window = pending[: max(1, round(self.chunk_seconds * self.rate))]
@@ -1132,10 +1190,11 @@ class LiveTranscript:
             seconds < PREVIEW_MIN_SECONDS
             or end - self._preview_audio_end < PREVIEW_MIN_SECONDS
             or now - self._preview_attempted < interval
-            or seconds + max(0.2, self._preview_cost * 1.5) >= self.chunk_seconds
+            or seconds + max(0.2, self._preview_cost * 1.5) >= self._next_cut
         ):
             return
-        count = min(len(pending), int(PREVIEW_WINDOW_SECONDS * self.rate))
+        window = self._deadline if self._meeting else PREVIEW_WINDOW_SECONDS
+        count = min(len(pending), int(window * self.rate))
         chunk = pending[-count:]
         if self._silent(chunk):
             return
@@ -1188,7 +1247,12 @@ class LiveTranscript:
             if final:
                 with self._lock:
                     self._preview = []
-            elif not processed:
+            elif self._meeting or not processed:
+                # A final chunk can end before the last draft. That draft was
+                # cleared, so let the remaining speech qualify again, subject
+                # to the same visibility, minimum duration and CPU limits.
+                if processed:
+                    self._preview_audio_end = min(self._preview_audio_end, self._pending_start)
                 self._update_preview()
 
     def end_part(self, at: float) -> None:
