@@ -142,8 +142,8 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
 
     Nor does it ever pick a Cohere model (experimental, nano.py): chosen by name, it
-    has Parakeet v3 then Whisper behind it, and for a language other than English it isn't
-    used at all (what "auto" would pick is).
+    has Parakeet v3 then Whisper behind it. English is supported by every variant, and native
+    Nano's seven additional languages require an explicit beta opt-in. Other languages use Auto.
     """
 
     from . import nano, parakeet, qwen
@@ -153,8 +153,10 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     if model.startswith("whisper:"):
         return [model.removeprefix("whisper:")]
     if nano.is_nano(model):
-        if not nano.speaks(config.language):
-            return candidates(replace(config, model="auto"))  # English only
+        if not nano.speaks(
+            config.language, config.model, native_language_beta=config.native_language_beta
+        ):
+            return candidates(replace(config, model="auto"))
         return [model, parakeet.DEFAULT, whisper]
     if model != "auto":
         return [model, whisper] if parakeet.is_parakeet(model) or qwen.is_qwen(model) else [model]
@@ -190,7 +192,14 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
     ):
         return names[0]  # Whisper by choice, even where Parakeet runs
     if strict and nano.is_nano(config.model):
-        if not nano.speaks(config.language):
+        if not nano.speaks(
+            config.language, config.model, native_language_beta=config.native_language_beta
+        ):
+            if config.model == nano.NATIVE:
+                raise ModelUnavailableError(
+                    f"Unsupported Native Nano language ({config.language or 'any'}). "
+                    "Choose English or explicitly enable a supported beta language."
+                )
             raise ModelUnavailableError(f"{config.model} is used for English only")
         runtime = nano.runtime_for(config.model)
         if reason := runtime.unsupported():
@@ -249,8 +258,14 @@ def _nano_not_used(config: TranscriptionConfig, instead: str) -> None:
 
     from . import nano
 
-    if not nano.speaks(config.language):
-        reason = f"it is used for English only, and the language is {config.language or 'any'}"
+    if not nano.speaks(
+        config.language, config.model, native_language_beta=config.native_language_beta
+    ):
+        reason = (
+            "this language is not enabled for it "
+            f"({config.language or 'any'}; native language beta "
+            f"{'on' if config.native_language_beta else 'off'})"
+        )
     else:
         reason = nano.why_unavailable(config.model) or "it isn't available"
     if (reason, instead) not in _NANO_LOGGED:

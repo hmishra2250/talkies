@@ -233,3 +233,27 @@ def test_native_input_guards_prevent_unsafe_buffers_and_silence_inference(monkey
             model.transcribe(samples)
     assert not any(event[0] == "run" for event in events)
     model.close()
+
+
+@pytest.mark.parametrize("language", sorted(worker.LANGUAGES))
+def test_explicit_language_survives_native_parameter_lifetime(monkeypatch, language):
+    import gc
+
+    from talkies import nano
+
+    assert worker.LANGUAGES == nano.LANGUAGES | nano.NATIVE_BETA_LANGUAGES
+    lib, events = native_library()
+    monkeypatch.setattr(worker.ct, "CDLL", lambda path: lib)
+    model = worker.NativeNano("/verified/nano.gguf", "/verified/libtranscribe", language=language)
+    gc.collect()
+    assert model.transcribe(array.array("f", [0.25])) == "Native speech."
+    assert ("run", 1, 0.25, language.encode(), 0) in events
+    model.close()
+    assert events[-2:] == [("free_session", 200), ("free_model", 100)]
+
+
+@pytest.mark.parametrize("language", ["auto", "", "ru", "uk", "sv", "cs", "en-GB", "DE"])
+def test_unknown_or_unresolved_language_rejected_before_loading(monkeypatch, language):
+    monkeypatch.setattr(worker.ct, "CDLL", lambda _path: pytest.fail("loaded native code"))
+    with pytest.raises(ValueError, match="unsupported native speech language"):
+        worker.NativeNano("/verified/nano.gguf", "/verified/libtranscribe", language=language)

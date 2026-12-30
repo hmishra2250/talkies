@@ -1,11 +1,12 @@
-"""Cohere Transcribe 2 Nano and Large: experimental English dictation engines.
+"""Cohere Transcribe 2 Nano and Large: experimental dictation engines.
 
 The December 26 bakeoff favored Nano's pinned 4-bit conversion for short dictation and Large
 for accuracy. These are explicit choices alongside the original Nano weights. Automatic stays
 unchanged while live use, more Macs and the remaining language coverage are evaluated.
 
-English only: with any other language Talkies does what Automatic does (Parakeet v3
-for its languages). Dictation only: meetings and voice notes keep Parakeet v3 (see
+English by default. Native Nano has an explicit beta for seven additional languages,
+selected separately in Settings. Other languages use Automatic. Meetings and voice notes
+keep Parakeet v3 (see
 ``meetings_model``). The MLX models run on Apple silicon. The native GGUF option runs
 transcribe.cpp in a separate worker on Apple silicon or Linux CPU.
 
@@ -119,6 +120,7 @@ _WEIGHT_FILES = {
 # A failed load stays unavailable until the file changes. This is process-local state.
 _REJECTED_WEIGHTS: dict[str, tuple[int, int, int, int]] = {}
 LANGUAGES = frozenset({"en"})
+NATIVE_BETA_LANGUAGES = frozenset({"de", "fr", "es", "it", "pt", "nl", "pl"})
 # The candidate Run 11 froze (policy c1) with its resource fixes: MLX's cache cleared after every
 # request, and v3 loaded only when a loop is found.
 CANDIDATE = "c1-mem"
@@ -246,12 +248,17 @@ def unsupported() -> str | None:
     return f"{LABEL} runs on Macs with Apple silicon only"
 
 
-def speaks(language: str | None) -> bool:
-    """Whether Nano is used for ``language``: English ("en", "en-GB") only. Not "auto" (it
-    would have to hear which language is spoken) nor any language ("")."""
+def speaks(language: str | None, model: str = MODEL, *, native_language_beta: bool = False) -> bool:
+    """English, plus the seven explicit native beta languages when opted in.
+
+    Automatic detection and mixed languages retain the existing broader-language route.
+    The MLX variants remain English-only even when the native beta is enabled.
+    """
 
     code = (language or "").lower().replace("_", "-").split("-")[0]
-    return code in LANGUAGES
+    return code in LANGUAGES or (
+        model == NATIVE and native_language_beta and code in NATIVE_BETA_LANGUAGES
+    )
 
 
 def meetings_model(config: Any) -> str:
@@ -752,6 +759,13 @@ class NanoTranscriber:
             if model == NATIVE:
                 from . import nano_native
 
+                if not speaks(
+                    self.config.language,
+                    model,
+                    native_language_beta=self.config.native_language_beta,
+                ):
+                    raise RuntimeError("Native Nano does not support this language selection")
+                language = (self.config.language or "").lower().replace("_", "-").split("-")[0]
                 command = [
                     sys.executable,
                     "-I",
@@ -760,6 +774,8 @@ class NanoTranscriber:
                     str(self._path / NATIVE_FILE),
                     "--library",
                     str(nano_native.library_path()),
+                    "--language",
+                    language,
                 ]
             else:
                 command = [
@@ -966,8 +982,12 @@ class NanoTranscriber:
                         LOG.exception("Parakeet v3 couldn’t transcribe the piece Nano looped on")
                     finally:
                         self._count(fallbacks=1, fallback_ms=(time.perf_counter() - started) * 1000)
-                text, changes = nano_policy.format_text(text)
-                self._count(formatter=len(changes), rules=[change["rule"] for change in changes])
+                # The policy's English spellings and number rules can alter other languages.
+                if speaks(self.config.language):
+                    text, changes = nano_policy.format_text(text)
+                    self._count(
+                        formatter=len(changes), rules=[change["rule"] for change in changes]
+                    )
                 if text:
                     segments.append((start / SAMPLE_RATE, end / SAMPLE_RATE, text))
         finally:

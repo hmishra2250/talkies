@@ -21,6 +21,7 @@ VERSION = "0.6.0"
 SAMPLE_RATE = 16000
 MAX_SAMPLES = 30 * SAMPLE_RATE
 MAX_HEADER_BYTES = 16384
+LANGUAGES = frozenset({"en", "de", "fr", "es", "it", "pt", "nl", "pl"})
 
 
 class BackendParams(ct.Structure):
@@ -72,7 +73,11 @@ class RunParams(ct.Structure):
 
 
 class NativeNano:
-    def __init__(self, model: str, library: str) -> None:
+    def __init__(self, model: str, library: str, *, language: str = "en") -> None:
+        if language not in LANGUAGES:
+            raise ValueError("unsupported native speech language")
+        # The C API borrows this buffer throughout the session.
+        self._language = language.encode("ascii")
         self.model = ct.c_void_p()
         self.session = ct.c_void_p()
         self.lib = ct.CDLL(library)
@@ -140,7 +145,7 @@ class NativeNano:
             )
             self.params = RunParams()
             bind("run_params_init", None, ct.POINTER(RunParams))(ct.byref(self.params))
-            self.params.language = b"en"
+            self.params.language = self._language
             self.params.timestamps = 0  # Dictation uses the parent recording's segment times.
             self.backend = bind("model_backend", ct.c_char_p, ct.c_void_p)(self.model).decode()
             self.device = "gpu" if metal else "cpu"
@@ -229,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
     parser.add_argument("--library", required=True)
+    parser.add_argument("--language", choices=sorted(LANGUAGES), default="en")
     args = parser.parse_args(argv)
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
@@ -240,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     stay_here()
     model = None
     try:
-        model = NativeNano(args.model, args.library)
+        model = NativeNano(args.model, args.library, language=args.language)
         reply(
             replies,
             {

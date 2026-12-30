@@ -486,7 +486,8 @@ CHOICES: tuple[tuple[str, str, str], ...] = (
     (
         nano.NATIVE,
         nano.label(nano.NATIVE),
-        "Experimental English dictation only. Local Metal/CPU runtime. "
+        "Experimental dictation. English, with seven more languages in an opt-in beta. "
+        "Local Metal/CPU runtime. "
         "No vocabulary hints or word timing. Meetings and voice notes use Parakeet v3.",
     ),
     (
@@ -515,7 +516,7 @@ def _english_only_whisper(name: str) -> bool:
     return name.endswith(".en") or name.startswith(_ENGLISH_ONLY_WHISPER)
 
 
-def model_speaks(model: str, language: str | None) -> bool:
+def model_speaks(model: str, language: str | None, *, native_language_beta: bool = False) -> bool:
     """Whether ``model`` (transcription.model) transcribes ``language`` (transcription.language):
     "auto" finds a model for any language; Parakeet knows its list (v3 also hears which of them
     is spoken), Whisper all of its own unless it is an English one."""
@@ -526,7 +527,7 @@ def model_speaks(model: str, language: str | None) -> bool:
     if qwen.is_qwen(model):
         return qwen.speaks(language)
     if nano.is_nano(model):
-        return nano.speaks(language)
+        return nano.speaks(language, model, native_language_beta=native_language_beta)
     if parakeet.is_parakeet(model):
         if language == AUTO_LANGUAGE:
             return len(parakeet.LANGUAGES.get(model, ())) > 1
@@ -584,7 +585,11 @@ def language_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
     choices = []
     for code in codes:
         # A model that doesn't know the language goes back to Automatic (see the service).
-        model = config.model if model_speaks(config.model, code) else "auto"
+        model = (
+            config.model
+            if model_speaks(config.model, code, native_language_beta=config.native_language_beta)
+            else "auto"
+        )
         names = runnable(replace(config, language=code, model=model))
         choice: dict[str, Any] = {
             "value": code,
@@ -696,7 +701,9 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             "description": description,
             "downloaded": on_disk(model),
             "size": approximate_size(model),
-            "speaks": model_speaks(value, config.language),
+            "speaks": model_speaks(
+                value, config.language, native_language_beta=config.native_language_beta
+            ),
         }
         if qwen.is_qwen(value):
             choice["note"] = "Hindi + English, Hinglish"
@@ -726,7 +733,9 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
                 "description": "Chosen in config.toml",
                 "downloaded": on_disk(model),
                 "size": approximate_size(model),
-                "speaks": model_speaks(config.model, config.language),
+                "speaks": model_speaks(
+                    config.model, config.language, native_language_beta=config.native_language_beta
+                ),
             }
         )
     return choices
