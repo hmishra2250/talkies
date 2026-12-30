@@ -607,6 +607,9 @@ async function onClick(event) {
     case "mode-capture":
       await captureModeKey(target);
       break;
+    case "mode-exact-dismiss":
+      dismissExactCode();
+      break;
     case "mode-terminals":
       await useExactInTerminals();
       break;

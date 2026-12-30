@@ -794,12 +794,14 @@ await click({ action: "mode-copy", name: "Exact" });
 await click({ action: "mode-next", name: "Exact" });
 const next = nodes.page.innerHTML;
 await click({ action: "mode-terminals" });
-const posted = [...H.sent("/api/modes"), ...H.sent("/api/modes/next")];
+const posted = [...H.sent("/api/modes"), ...H.sent("/api/modes/next")]
+  .filter((request) => request.method === "POST");
 return { first, open, next, posted: posted.map((request) => request.body) };
 """,
     )
     first = result["first"]
-    assert modes.ORDER in first and first.count("Use in terminals and code editors") == 1
+    assert modes.ORDER in first and first.count("Use Exact for code") == 1
+    assert "Writing code or commands?" in first
     assert view["example"] in first and "Can we move the review to Monday?" in first
     assert "Client &lt;b&gt;" in first and "Client <b>" not in first
     assert "needs a model, and none is running" in first and "Set it up" in first
