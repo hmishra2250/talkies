@@ -683,10 +683,11 @@ def _transcribe_again(
                     fill_holes=_careful(transcriber),
                     speech=speech_finder(transcriber),
                     by_channel=by_channel,
+                    meeting=True,
                     parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
-                segments = live.finish()  # the whole file as one piece: no step() first
-                if segments:
+                segments = live.finish()  # read the saved file with the same meeting cuts
+                if live.healthy and segments:
                     offset, channels, rate = found
                     frames = (path.stat().st_size - offset) / (2 * channels)
                     config = getattr(transcriber, "config", None)

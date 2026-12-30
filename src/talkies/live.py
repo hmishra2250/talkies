@@ -61,8 +61,9 @@ PREVIEW_POLL_SECONDS = 0.25
 # made a 2 s recognizer wait 8 s between drafts during uninterrupted speech.
 PREVIEW_DUTY_FACTOR = 2.0
 PREVIEW_DISPLAY_LEASE_SECONDS = 5.0
-SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without transcribing
+SILENCE_RMS = 0.004  # quiet throughout, subject to a final meeting speech check
 SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
+QUIET_MEETING_GAIN = 32.0  # at most about 30 dB, only on a copy for speech detection and ASR
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
 REMOTE_ZERO_SECONDS = 12.0  # report a sustained digital-zero call track after it carried audio
 UNHEARD_CALL_WORDS = 40  # and one that never did, once this much was said into the microphone
@@ -1021,12 +1022,51 @@ class LiveTranscript:
                 return True
         return False
 
+    def _quiet_meeting(self, chunk: Any) -> Any | None:
+        """Give quiet voices one chance before discarding a whole meeting chunk.
+
+        Keep the waveform, timing and channel balance of the recording intact.
+        Only a positive speech detection permits decoding below the ordinary
+        volume threshold. Never run this extra check on every preview poll.
+        """
+        if not self._meeting or self.rate != 16000 or not len(chunk):
+            return None
+        import numpy as np
+
+        louder = chunk - chunk.mean(axis=0, dtype=np.float64).astype(chunk.dtype)
+        peak = float(np.abs(louder).max())
+        if not np.isfinite(peak) or peak * QUIET_MEETING_GAIN < SILENCE_RMS:
+            return None
+        louder *= min(QUIET_MEETING_GAIN, 0.5 / peak)
+
+        def spoken(audio: Any) -> bool:
+            try:
+                return bool(self._speech(np.ascontiguousarray(audio), self.rate))
+            except Exception:
+                # Mark the transcript incomplete so the daemon retries the recording.
+                raise RuntimeError("Could not check quiet meeting audio for speech") from None
+
+        if self.by_channel and louder.shape[1] == 2:
+            # Determine ownership before muting either side. A rejected track
+            # must not turn its echo on the other track into a new speaker.
+            keep = [self._own(louder, i) and spoken(louder[:, i]) for i in (0, 1)]
+            if not any(keep):
+                return None
+            for i, confirmed in enumerate(keep):
+                if not confirmed:
+                    louder[:, i] = 0
+        elif not spoken(louder.mean(axis=1)):
+            return None
+        return louder
+
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         if self._silent(chunk):
-            self.silent_chunks += 1
-            with self._lock:
-                self._preview = []
-            return
+            chunk = self._quiet_meeting(chunk)
+            if chunk is None:
+                self.silent_chunks += 1
+                with self._lock:
+                    self._preview = []
+                return
         if self.by_channel and chunk.shape[1] == 2:
             found = self._by_channel(chunk, start)
         else:
