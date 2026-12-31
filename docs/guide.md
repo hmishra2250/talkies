@@ -75,7 +75,9 @@ microphone or asking the system for permission.
   Connections** too.
 - **Try it.** Read a line into the practice box. For English you can pick **Message**,
   **Code prompt** or **Follow-up** before you start. Talkies shows the words and what it
-  tidied. To check a real destination, open a blank document in another app and dictate there.
+  tidied. It checks whether the words actually reached the practice box. A saved
+  transcript alone cannot confirm a paste. For a real destination, open a blank document
+  in another app and dictate there.
   Return to setup and confirm whether your words appeared. **No, help me** shows how to
   retry. **Copy saved words** puts the text on the clipboard. To check automatic pasting,
   dictate again and confirm the words appeared without copying. **Finish later** returns
@@ -881,8 +883,14 @@ Code said aloud is written as code in the Exact cleanup, and in your own cleanup
 | "run with double dash log dash level equals info" | `run with --log-level=info` |
 | "npm test dash dash dry run", "python dash m pytest" | `npm test --dry-run`, `python -m pytest` |
 | "slash src slash index dot ts", "dot env" | `/src/index.ts`, `.env` |
+| "Run npm test double dash double dash grep auth" | `Run npm test -- --grep auth` |
+| "Email jane at example dot org" | `Email jane@example.org` |
 | "backtick git status backtick" | `` `git status` `` |
 | "open brace", "a double equals b" | `{`, `a == b` |
+
+Check case-sensitive command flags before running a command. Talkies keeps the case it
+received from recognition. It leaves punctuation words inside existing flags, paths and
+addresses alone, including `--period`, `src/comma/file.py` and `a.period@example.org`.
 
 Numbers that the speech model left in words become digits where a developer reads them so, in
 every dictation (`behavior.spoken_numbers`; on by default): "port eighty eighty" is port 8080,
@@ -1962,7 +1970,9 @@ pressed and no app is touched. Private and discarded items don't have the button
 - **Earlier versions** lists up to five saved transcripts with the model, mode and time they were
   kept. Choose **Restore version** to use one. Your current text becomes available to restore in
   turn. Versions stay locally with this History item and are removed with it. They do not appear
-  in assistant reads or searches. Meetings keep no earlier versions.
+  in assistant reads or searches. For saved meetings, replacing the whole transcript also
+  keeps the timed passages and speaker labels with each version. Voiceprints are excluded.
+  Removing sensitive words permanently clears earlier versions.
 - **Your own corrections** are replaced only after you confirm it on the page. If you correct or
   discard the item while it is being transcribed, it stays as you left it. It also stays if its
   recording is deleted meanwhile, because the time you keep dictations for is over.
@@ -1993,7 +2003,7 @@ given doesn't change.
 installed speech model (Parakeet v3, Whisper small.en, large-v3-turbo... whatever
 `talkies download-model` has fetched) and shows its text beside what was written, differences
 marked. **Use this version** saves it; otherwise nothing changes. The text before is kept with the
-item, and **Put it back** brings it back (for a dictation or a voice note, not a meeting). A text
+item, and **Put it back** in History restores it, including for a saved meeting. A text
 you corrected is replaced only after you confirm it. The second model loads beside the first, on its
 own thread, so dictation keeps working, and it is let go after a minute and a half unused.
 
@@ -2120,13 +2130,18 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   meetings can use a compatible dictation model. Check Settings for the fallback in use. History's
   **Model** and the meeting's Markdown note ("Transcribed with: Parakeet v3") name the model that
   transcribed it.
-- **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
+- **Your mic and the call separately.** The Settings switch "Transcribe your mic and the call
   separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
   call each by itself instead of labelling each line by the louder side. On three excerpts of AMI
   meetings, against human transcripts, it kept 60% of the words two people said over each other,
   against 36%, but took 1.58× the time (1.61× for a recording transcribed again), over the 1.5×
   allowed for it, so it stays off.
-  Each meeting records which way it was transcribed (`channels`: `mixed` or `separate`).
+  - For a lighter option, turn on **Only during interruptions (beta)** underneath it.
+    Talkies splits passages when it detects overlapping speech. If it detects echo, it
+    keeps the rest of that call mixed. The meeting shows how many passages it split
+    and whether echo stopped splitting. Quiet interruptions can be missed.
+  - The saved `channels` value is `mixed`, `separate` or `adaptive`. See the
+    [simulated meeting results](meetings.md#interruptions-and-echo).
 - **A meeting's page.** A past meeting opens across the window: its notes, its transcript and
   your own notes as tabs (`1`, `2`, `3`), side by side when the window is wide. Click the title to
   change it. `/` or Cmd+F (Ctrl+F on Linux) finds words in what was said. Esc goes back to where
@@ -2212,8 +2227,13 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   to choose **Review passage**. An uncertain passage also has its own review button. Choose
   the timed line, listen if the audio is available, and edit the words or select a known
   speaker from the same recording source. **Apply correction** updates just that line.
-  Use **Undo** to restore it. A new speaker analysis can reassign lines. Existing write-ups
-  can become out of date after a correction.
+  Use **Undo** to restore it. Speaker analysis keeps the speaker you chose for that line.
+  If it cannot match the corrected line safely, it leaves the transcript in place.
+  Other lines may change speakers. Check existing write-ups after a correction.
+- **Check a decision or to-do.** Open its source to read the supporting passage.
+  Play the timed words, or choose **Hear context** when there is an earlier lead-in.
+  If audio or reliable timing is missing, use the saved words. Treat a missing source
+  as a reason to check the claim before sharing it.
   - **Get suggestion** runs on this computer for passages up to 25 seconds. It uses the
     current meeting model in offline mode. For English on supported Apple silicon Macs,
     you can also choose an installed Cohere Large model. If Large repeats itself, Talkies
@@ -3051,6 +3071,7 @@ Useful defaults:
 | `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
 | `behavior.search_by_meaning_older` | `false` | Reads meetings from before the last 90 days for that too. Otherwise they are found by their words alone |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
+| `behavior.adaptive_channels` | `false` | With `separate_channels` enabled, split only likely interruptions until echo is detected (beta) |
 | `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, offers its invitees as speaker names, and spells their names right in it |
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
 | `behavior.calendar_ics` | `""` | For `"ics"`: an `https://` (or `webcal://`) iCal address, or an `.ics` file's path |

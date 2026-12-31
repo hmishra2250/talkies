@@ -119,7 +119,7 @@ needs to install Talkies.
 
 ### Separate channels
 
-With the Settings switch "Transcribes your mic and the call separately" on
+With the Settings switch "Transcribe your mic and the call separately" on
 (`behavior.separate_channels`, off by default) each chunk's two channels are
 transcribed and hole-filled by themselves and labelled by channel. So is a meeting transcribed
 again: with **Try again** where its transcription failed, or, once it is saved, by
@@ -130,6 +130,39 @@ the other side, not only where the voice detector hears speech: it misses quiet 
 Scored against AMI's human word transcripts (three excerpts, four chunk phases) it kept more words said over the other side (correctly attributed overlap words
 36% to 60%) but took 1.58x the wall time live and 1.61x transcribed again, past the
 1.5x limit set beforehand, so mixed stays the default.
+
+### Interruptions and echo
+
+**Only during interruptions (beta)** requires separate transcription and two audio tracks.
+With `behavior.adaptive_channels` enabled, Talkies checks for simultaneous speech of
+comparable level on both sides before decoding them separately. A strongly correlated
+copy on the other side can be speaker bleed. Detecting that switches the rest of the
+meeting to mixed audio. The meeting records the split count and echo decision. A retry
+uses the current settings. Both switches default to off.
+
+The table counts word insertions, deletions and substitutions across paired replays.
+Each row used the same audio in both modes, with Parakeet v3 locally, 12-second target
+chunks and two seconds of new audio per step. Each group used six simulated calls of
+12 Indian English speech clips alternating between microphone and call audio. Overlap
+started 1.2 seconds before the previous clip ended. Other turns had a 450 ms gap.
+
+| Simulated calls | Reference words | Mixed errors | Adaptive errors |
+| --- | ---: | ---: | ---: |
+| Overlap at every handoff | 1,714 | 287 | 159 |
+| Three interruptions per call | 1,732 | 175 | 152 |
+| Same calls with 155 ms echo at 30% | 1,732 | 176 | 176 |
+| Three interruptions, new set held out from tuning | 1,762 | 143 | 117 |
+| Same new set with 118 ms and 158 ms echoes at 32% and 13% | 1,762 | 164 | 164 |
+
+The frequent-interruption replay took 30.8 seconds with adaptive splitting and 24.1
+seconds mixed. On the held-out set, four calls improved, one tied and one worsened
+from 21 to 24 errors. Both echo simulations suppressed all splits. In two gap-only
+controls both modes made 35 errors across 596 words. These are synthetic conversations
+with recorded voices. They do not measure natural exchanges, arbitrary room acoustics,
+microphone capture or speaker attribution. The [product comparison kit](benchmark-products.md)
+provides a separate scripted test of delivered text.
+
+### Recording latency
 
 The recorder passes `-flush_packets 1` to ffmpeg. Without it ffmpeg held the WAV back until
 the recording stopped (0 bytes after 3 s from a PulseAudio source, and on macOS), so there was

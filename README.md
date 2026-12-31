@@ -334,7 +334,14 @@ More: [Dictation reference](docs/guide.md#dictation).
   see which model is listening and when Talkies is finishing the transcript.
 - **Review a passage** from the menu beside a saved paragraph. Listen again, check a sentence
   break or compare a local suggestion with the saved words. Correct the speaker on one line.
-  Only **Apply correction** changes the transcript, and you can undo it.
+  **Apply correction** saves your change. Speaker analysis respects a speaker you assigned.
+  If you replace a saved meeting transcript, History can restore up to five earlier versions
+  with their timing and speaker labels.
+- **Check a decision or to-do** against its source. Play the timed words and use **Hear
+  context** to hear the lead-in when available.
+- **Keep more interruptions** on a two-track call. In Settings → Meetings, enable separate
+  transcription and **Only during interruptions (beta)**. It falls back to mixed audio on
+  detected echo. [Simulations and limits](docs/meetings.md#interruptions-and-echo).
 - **Remove sensitive words** from a saved meeting after reviewing an exact-match preview.
   Permanent removal also deletes the entire linked recording, Markdown file and related
   notes and chat. Check [the full scope and exceptions](docs/guide.md#meetings) first.
@@ -666,8 +673,8 @@ Other measured results, each with its scope:
 | File transcription | 30 minutes of speech in 32 s, at most 2.9 GB | one 30-minute M4A file, with Parakeet v2 on a 10-core Apple Silicon Mac |
 
 Nemotron was trained on AMI's training and development sets, so AMI recordings may flatter it.
-Measure speech models on your own voice:
-[docs/benchmark.md](docs/benchmark.md).
+[Measure speech models on your own voice](docs/benchmark.md) or
+[compare delivered transcripts across apps](docs/benchmark-products.md) using the same audio.
 
 ## Requirements and known limits
 
