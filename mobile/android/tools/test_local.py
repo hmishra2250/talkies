@@ -23,7 +23,7 @@ def main() -> None:
     output = PROJECT / "build/host-tests"
     output.mkdir(parents=True, exist_ok=True)
     sources = [
-        PROJECT / "app/src/main/java/com/talkies/mobile/Library.java",
+        PROJECT / "shared/src/main/java/com/talkies/mobile/Library.java",
         PROJECT / "app/src/main/java/com/talkies/mobile/Draft.java",
         PROJECT / "app/src/main/java/com/talkies/mobile/NativeDraft.java",
         PROJECT / "tests/LibraryTest.java",
