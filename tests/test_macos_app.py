@@ -1422,3 +1422,207 @@ def test_an_app_that_quits_says_so_beside_its_lock(controller) -> None:
     controller.applicationWillTerminate_(None)
     assert macos_app.QUITTING in macos_app.app_lock_path().read_text().split()
     lock.close()
+
+
+def _fallback_engine(controller, monkeypatch, *, draft=False, deferred=False):
+    """A fallback page with a controllable clock, lease and draft-check completion."""
+    state = {"held": True, "now": 0.0, "draft": draft}
+    calls, callbacks = [], []
+
+    def evaluate(script, answered):
+        if "hasUnsavedWork()" in script:
+            if deferred:
+                callbacks.append(answered)
+            else:
+                answered(state["draft"], None)
+        else:
+            calls.append(script)
+
+    controller.core.supervisor.stop_restarting_if_absent = lambda: False
+    controller.window = SimpleNamespace(close=lambda: calls.append("closed"))
+    controller.webview = SimpleNamespace(evaluateJavaScript_completionHandler_=evaluate)
+    controller.loadDashboard = lambda: calls.append("loaded")
+    monkeypatch.setattr(macos_app.one_service, "held", lambda: state["held"])
+    monkeypatch.setattr(macos_app.time, "monotonic", lambda: state["now"])
+    return state, calls, callbacks
+
+
+def test_fallback_closes_after_proved_engine_exit_and_grace(controller, monkeypatch):
+    state, calls, _ = _fallback_engine(controller, monkeypatch)
+    controller.checkWindowEngine()
+    assert calls == []
+    state.update(held=False, now=1)
+    controller.checkWindowEngine()
+    assert controller.engine_stopped and calls == ["window.talkiesBackendStopped?.()"]
+    state["now"] = 4.9
+    controller.checkWindowEngine()
+    assert "closed" not in calls
+    state["now"] = 5
+    controller.checkWindowEngine()
+    assert calls[-1] == "closed"
+    state["now"] = 6
+    controller.checkWindowEngine()
+    assert calls.count("closed") == 1
+
+
+def test_fallback_preserves_draft_after_exit_and_after_restart(controller, monkeypatch):
+    state, calls, _ = _fallback_engine(controller, monkeypatch, draft=True)
+    state.update(held=False, now=1)
+    controller.checkWindowEngine()
+    state["now"] = 5
+    controller.checkWindowEngine()
+    state["held"] = True
+    controller.checkWindowEngine()
+    assert controller.engine_stopped
+    assert calls == ["window.talkiesBackendStopped?.()"]  # no reload destroys typing
+
+
+def test_fallback_reauthenticates_after_brief_restart(controller, monkeypatch):
+    state, calls, _ = _fallback_engine(controller, monkeypatch)
+    state.update(held=False, now=1)
+    controller.checkWindowEngine()
+    state.update(held=True, now=2)
+    controller.checkWindowEngine()
+    assert not controller.engine_stopped
+    assert calls == [
+        "window.talkiesBackendStopped?.()",
+        "window.talkiesBackendRestored?.()",
+        "loaded",
+    ]
+
+
+def test_fallback_ignores_old_draft_checks_after_a_replacement(controller, monkeypatch):
+    state, calls, callbacks = _fallback_engine(controller, monkeypatch, deferred=True)
+    state.update(held=False, now=1)
+    controller.checkWindowEngine()
+    state["now"] = 5
+    controller.checkWindowEngine()
+    state.update(held=True, now=6)
+    controller.checkWindowEngine()
+    state.update(held=False, now=7)
+    controller.checkWindowEngine()
+    callbacks[0](False, None)  # old close callback cannot shorten the new engine's grace
+    callbacks[1](False, None)  # old recovery callback cannot load a stopped engine
+    assert "closed" not in calls and "loaded" not in calls and controller.engine_stopped
+
+
+@pytest.mark.parametrize("held", [True, None, False])
+def test_retiring_stranded_supervisor_never_kills_or_races_a_replacement(
+    tmp_path, monkeypatch, held
+):
+    supervisor, spawned, _ = make_supervisor(tmp_path)
+    supervisor.tick(daemon_reachable=False)
+    monkeypatch.setattr(macos_app.one_service, "held", lambda: held)
+    assert not supervisor.stop_restarting_if_absent()  # alive child may be starting
+    assert not supervisor.stopping and not spawned[0].terminated
+    spawned[0].code = 1
+    retired = supervisor.stop_restarting_if_absent()
+    assert retired is (held is False)
+    assert supervisor.stopping is retired
+    assert not spawned[0].terminated
+    if retired:
+        assert not supervisor.tick(daemon_reachable=False)
+        assert len(spawned) == 1  # the poller cannot spawn after the final absence check
+
+
+def test_lost_engine_hides_live_panel_without_a_fallback_window(controller, monkeypatch):
+    state = {"held": True, "now": 0.0}
+    calls = []
+    controller.live_panel = SimpleNamespace(hide=lambda: calls.append("hidden"))
+    controller.core.supervisor.stop_restarting_if_absent = lambda: calls.append("retired") or False
+    monkeypatch.setattr(macos_app.one_service, "held", lambda: state["held"])
+    monkeypatch.setattr(macos_app.time, "monotonic", lambda: state["now"])
+    controller.checkWindowEngine()
+    state.update(held=False, now=1)
+    controller.checkWindowEngine()
+    assert calls == ["hidden"] and controller.engine_missing
+    assert controller.menuState().kind == "stopped"
+    state["now"] = 5
+    controller.checkWindowEngine()
+    assert calls == ["hidden", "retired"]
+
+
+def test_never_started_engine_retains_its_recoverable_launch_menu(controller, monkeypatch):
+    state = {"now": 0.0}
+    calls = []
+    controller.core.supervisor.stop_restarting_if_absent = lambda: calls.append("retired") or False
+    monkeypatch.setattr(macos_app.one_service, "held", lambda: False)
+    monkeypatch.setattr(macos_app.time, "monotonic", lambda: state["now"])
+    controller.checkWindowEngine()
+    state["now"] = 5
+    controller.checkWindowEngine()
+    assert calls == [] and not controller.engine_seen
+
+
+def test_fallback_catches_fast_restart_that_did_not_leave_a_lock_gap(controller, monkeypatch):
+    from talkies import config
+
+    state, calls, _ = _fallback_engine(controller, monkeypatch)
+    controller.loaded_token = "old-token"
+    monkeypatch.setattr(config, "read_dashboard_token", lambda: "new-token")
+    controller.checkWindowEngine()
+    assert controller.engine_stopped and calls == ["window.talkiesBackendStopped?.()"]
+    state["now"] = 1
+    controller.checkWindowEngine()
+    assert not controller.engine_stopped and calls[-1] == "loaded"
+
+
+def test_all_owned_pages_protect_drafts_and_recover_after_discard(controller, monkeypatch):
+    state, calls, _ = _fallback_engine(controller, monkeypatch)
+    controller.look = SimpleNamespace(
+        web=SimpleNamespace(
+            evaluateJavaScript_completionHandler_=lambda script, reply: (
+                reply(state["look_draft"], None) if reply else calls.append("look:" + script)
+            )
+        )
+    )
+    state.update(held=False, now=1, look_draft=True)
+    controller.checkWindowEngine()
+    state.update(held=True, now=2)
+    controller.checkWindowEngine()
+    assert controller.engine_stopped and "loaded" not in calls
+    state.update(now=4, look_draft=False)
+    controller.checkWindowEngine()
+    assert not controller.engine_stopped and "loaded" in calls
+
+
+@pytest.mark.parametrize(
+    ("proof_ok", "token_changes", "engine_gone", "loads"),
+    [
+        (False, False, False, 0),
+        (True, True, False, 0),
+        (True, False, True, 0),
+        (True, False, False, 1),
+    ],
+)
+def test_fallback_load_requires_proof_and_a_current_engine(
+    controller, monkeypatch, proof_ok, token_changes, engine_gone, loads
+):
+    from PyObjCTools import AppHelper
+
+    from talkies import config, gnome_window
+
+    token = {"value": "a" * 43}
+    checked, loaded = [], []
+    controller.now.update(ok=True, dashboard_url="http://127.0.0.1:9876/")
+    controller.core.poll_once()
+    controller.webview = SimpleNamespace(loadRequest_=loaded.append)
+    monkeypatch.setattr(config, "read_dashboard_token", lambda: token["value"])
+    monkeypatch.setattr(macos_app.one_service, "held", lambda: not engine_gone)
+    monkeypatch.setattr(AppHelper, "callAfter", lambda work, *args: work(*args))
+    monkeypatch.setattr(
+        macos_app.threading, "Thread", lambda *, target, **_kw: SimpleNamespace(start=target)
+    )
+
+    def verify(url, secret):
+        checked.append((url, secret))
+        if token_changes:
+            token["value"] = "b" * 43
+        return proof_ok
+
+    monkeypatch.setattr(gnome_window, "is_dashboard", verify)
+    controller.loadDashboard()
+    assert checked == [("http://127.0.0.1:9876/", "a" * 43)]
+    assert len(loaded) == loads
+    assert controller.needs_load is (not loads)
+    assert not controller.dashboard_loading

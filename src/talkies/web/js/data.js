@@ -7,6 +7,7 @@ const HEALTH_MS = 8000;
 
 let healthAsked = 0;
 async function loadHealth({ refreshSetup = true } = {}) {
+  if (backendStopped) return;
   const asked = ++healthAsked;
   const previousDownload = S.service?.model_download?.state;
   const previousAnalysis = S.service?.meeting_analysis;
@@ -112,6 +113,7 @@ function startingAgain() {
 // notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
+  if ((lookOpen() && L.before.length) || (panelView && panelField()?.value?.trim())) return true;
   if (S.editing || S.drafts.size || notesDraft || S.addingFiles) return true;
   if ([...S.lineDrafts.values()].some(lineChanged) || mineWaits()) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;

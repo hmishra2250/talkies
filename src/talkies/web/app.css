@@ -293,6 +293,13 @@ html[data-skin="gnome"] .icon-btn { width: 34px; height: 34px; color: var(--ink1
 html[data-shell="native"] .app { grid-template-columns: minmax(0, 1fr); }
 html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display: none; }
 
+/* Keep text selectable while the host protects unsaved work after an engine exit. */
+html[data-stopped] :is(button, [role="button"], a, select) {
+  opacity: .5;
+  cursor: not-allowed;
+}
+html[data-stopped] :is(input, textarea, [contenteditable]) { caret-color: transparent; }
+
 .banner {
   display: flex;
   align-items: center;

@@ -420,7 +420,10 @@ function renderBanner() {
   let html = "";
   let tone = "info";
   const starting = startingAgain();
-  if (starting) {
+  if (backendStopped) {
+    tone = "error";
+    html = "<span>Talkies stopped. Copy any unsaved text before closing this window.</span>";
+  } else if (starting) {
     html = `<span>${starting.line}</span>`;
   } else if (S.offline) {
     tone = "error";

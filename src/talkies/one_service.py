@@ -15,6 +15,7 @@ import enum
 import fcntl
 import logging
 import os
+import stat
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -41,6 +42,30 @@ def lock_path() -> Path:
     # Not beside the socket: a shell without XDG_RUNTIME_DIR (ssh) looks for that elsewhere, and
     # would find no service, but writes to the same History.
     return state_dir() / "service.lock"
+
+
+def held() -> bool | None:
+    """Observe the daemon's lifetime without connecting to it or creating a lock file.
+
+    A shared probe conflicts only with the service's exclusive lock, never with another
+    window checking it. Missing files and unsupported filesystems give no evidence of exit.
+    """
+
+    try:
+        fd = os.open(lock_path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                return None
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
 
 
 def claim(listens: Callable[[], bool | None], answers: Callable[[], bool]) -> Other:

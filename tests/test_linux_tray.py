@@ -653,8 +653,10 @@ def test_the_script_loads_only_the_standard_library_and_its_own_package(tmp_path
 def test_the_tray_unit_starts_with_the_desktop_session() -> None:
     unit = install.tray_service_text(["/usr/bin/talkies"])
     assert "ExecStart=/usr/bin/talkies tray\n" in unit
-    assert "PartOf=graphical-session.target" in unit
-    assert "WantedBy=graphical-session.target" in unit
+    assert "PartOf=graphical-session.target talkies.service" in unit
+    assert "BindsTo=talkies.service" in unit
+    assert "After=graphical-session.target talkies.service" in unit
+    assert "WantedBy=graphical-session.target talkies.service" in unit
     assert "Restart=on-failure" in unit
 
 

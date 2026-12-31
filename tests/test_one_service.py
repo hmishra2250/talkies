@@ -193,6 +193,41 @@ def test_a_helper_that_outlives_a_crash_doesnt_keep_the_next_one_out(first, monk
     assert free(monkeypatch)
 
 
+@pytest.mark.parametrize("first", ["silent"], indirect=True)
+@pytest.mark.parametrize("ending", [signal.SIGTERM, signal.SIGKILL])
+def test_window_can_distinguish_a_busy_engine_from_a_dead_one(first, ending):
+    engine, helper = first
+    assert one_service.held() is True
+    engine.send_signal(ending)
+    engine.wait(10)
+    os.kill(helper, 0)
+    assert one_service.lock_path().exists() and socket_path().exists()
+    assert one_service.held() is False
+    assert one_service.claim(lambda: False, lambda: False) is one_service.Other.NONE
+    assert one_service.held() is True
+
+
+def test_window_never_creates_a_lock_or_treats_probe_errors_as_exit(folders, monkeypatch):
+    path = one_service.lock_path()
+    assert one_service.held() is None
+    assert not path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir()
+    assert one_service.held() is None
+    path.rmdir()
+    path.symlink_to(path.parent)
+    assert one_service.held() is None
+    path.unlink()
+    path.touch()
+    assert one_service.held() is False
+
+    def refused(*args):
+        raise OSError("Locks unavailable")
+
+    monkeypatch.setattr(one_service.fcntl, "flock", refused)
+    assert one_service.held() is None
+
+
 def test_a_restart_waits_for_the_one_before_to_end(folders, monkeypatch) -> None:
     one_service.lock_path().parent.mkdir(parents=True)
     ending = one_service.lock_path().open("a")

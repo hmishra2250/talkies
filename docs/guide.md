@@ -2821,6 +2821,13 @@ Talkies stays open too and shows it to you, with
 same goes for the Linux top bar, which asks with GTK (`gir1.2-gtk-4.0` or `gir1.2-gtk-3.0`); without
 it, Talkies quits without asking.
 
+If the speech service exits unexpectedly on Mac or Linux, Talkies pauses the desktop
+controls while it waits a few seconds for a restart. A new service reconnects automatically.
+If the service stays stopped, the desktop window closes. If you have unsaved edits,
+the window stays open in read-only mode so you can copy them first. Reopen Talkies
+after copying your edits. On Linux you can also choose **Reconnect to Talkies** in the
+window menu. An ordinary browser tab stays open and reports when it loses its connection.
+
 ### Meetings on macOS
 
 On macOS 14.2 and later, Talkies records what your speakers play itself, with a small helper that

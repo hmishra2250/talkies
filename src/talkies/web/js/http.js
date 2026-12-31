@@ -6,6 +6,40 @@ let toastTimer = null;
 let connectionToastShown = false;
 const CONNECTION_ERROR = "Talkies isn’t answering";
 
+// Only a native host can confirm that the owner process exited. Leave the DOM in place
+// for the unsaved-work check and for selecting/copying drafts, including in dialogs.
+let backendStopped = false;
+window.talkiesBackendStopped = () => {
+  if (backendStopped) return;
+  backendStopped = true;
+  root.dataset.stopped = "1";
+  healthAsked++; // an outstanding health response belongs to the old engine
+  savedContentRevision++;
+  S.offline = true;
+  if (panelView && panelField()) panelSay("Talkies stopped. Copy your text before closing.");
+  else if (lookView && lookPart("said")) lookPart("said").textContent = "Talkies stopped. Copy your text before closing.";
+  else if (!nativeShell) renderBanner();
+};
+window.talkiesBackendRestored = () => {
+  if (!backendStopped) return;
+  backendStopped = false;
+  delete root.dataset.stopped;
+  // The host reauthenticates and reloads. Only a fresh health response can mark us ready.
+};
+
+function guardStoppedPage(event) {
+  if (!backendStopped) return;
+  event.stopImmediatePropagation();
+  if (event.type === "keydown") {
+    if (["Tab", "Home", "End", "PageUp", "PageDown"].includes(event.key) || event.key.startsWith("Arrow")) return;
+    if ((event.metaKey || event.ctrlKey) && ["a", "c", "w", "q"].includes(event.key.toLowerCase())) return;
+  }
+  event.preventDefault();
+}
+for (const type of ["click", "keydown", "submit", "beforeinput", "drop", "cut", "paste", "cancel"]) {
+  window.addEventListener(type, guardStoppedPage, true);
+}
+
 const TOAST_MS = 2400;
 const TOAST_BUTTON_MS = 6000; // long enough to read what happened and reach for the button
 const TOAST_BUTTONS = { undo: "Undo", redo: "Redo" };
@@ -67,6 +101,10 @@ function endToast() {
 // what was asked can be asked again (undo.js, my-notes.js).
 // ``within``: how long to wait, in milliseconds, where no answer is an answer too.
 async function reach(path, options, within = 0) {
+  // Timers and autosave can run independently of clicks. A browser tab has only the
+  // health check to go by, so keep its retry path alive while blocking stale writes.
+  const disconnectedTab = !nativeShell && !nativeMac && S.offline && !startingAgain();
+  if (backendStopped || (disconnectedTab && options?.method && options.method !== "GET")) throw new Error(CONNECTION_ERROR);
   const late = within ? new AbortController() : null;
   const timer = late && window.setTimeout(() => late.abort(), within);
   try {

@@ -36,6 +36,32 @@ from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
 
+
+class EngineWindowLifetime:
+    """Close a stopped window after a short restart grace; unknown probes prove nothing."""
+
+    def __init__(self) -> None:
+        self.stopped_at: float | None = None
+        self.close_requested = False
+
+    def observe(self, held: bool | None, now: float) -> str | None:
+        if held is None:
+            return None
+        if held:
+            if self.stopped_at is None:
+                return None
+            self.stopped_at = None
+            self.close_requested = False
+            return "recovered"
+        if self.stopped_at is None:
+            self.stopped_at = now
+            return "stopped"
+        if now - self.stopped_at >= 4 and not self.close_requested:
+            self.close_requested = True
+            return "close"
+        return None
+
+
 APP_NAME = "Talkies Window.app"
 EXECUTABLE = "TalkiesWindow"
 BUNDLE_ID = "dev.talkies.window"
