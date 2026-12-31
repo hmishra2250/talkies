@@ -326,9 +326,12 @@ A named voice with 30 s of speech or more is kept as a sample (table
 `voice_samples` in the history database: name, meeting, voice, talk time, CAM++ embedding).
 A person's voice is the average of their samples, each weighted by talk time capped at 5 min.
 After the next meeting is told apart, each unnamed voice heard for a minute or more is compared
-with everyone known: 0.7 or more names it (`named_by: "voice"`, shown as "Recognised by voice"),
-0.55-0.7 offers the name (`suggestion`), and each person goes to one voice at most, best match
-first. Recognised voices become samples too; renaming or clearing a voice replaces its sample,
+with everyone known. A score of at least 0.7 can name it (`named_by: "voice"`, shown as
+"Recognised by voice"). The score must also lead the next identity and any other voice
+competing for the same person by at least 0.05. This margin is provisional. A closer contest
+or a weaker score of at least 0.55 can offer a name for confirmation. Tied identities stay
+unnamed. Each person goes to one voice at most, best match first. Taking a name never promotes
+another voice's second choice. Recognised voices become samples too. Renaming or clearing a voice replaces its sample,
 so a corrected mistake doesn't stay in anyone's voice. A discarded meeting's samples stop
 counting (and a discarded meeting is left out of Ask and MCP); **Delete permanently** removes a
 discarded meeting's row, samples, recording, sidecar, Markdown note and the files kept beside the
@@ -339,7 +342,9 @@ and a file another History row names stays. A retry, write-up or voice separatio
 holds deletion off until it ends, and a pending send checks the item's identity (its id and when
 it was recorded: SQLite can give a deleted item's id to the next recording) before each request.
 New notes never take an existing file's name: two recorded in the same second get `-2`. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
-and forget. MCP never returns embeddings.
+and forget. Forgetting waits for in-progress matching to finish and removes the samples.
+Names already written in earlier transcripts stay there. Turning memory on does not scan
+old recordings for people to enrol. MCP never returns embeddings.
 
 Measured on two AMI series (ES2004a-c, four people; IS1009a-c, four women), naming everyone in
 the first meeting: across meetings, the same person's voices (a minute or more each) matched
@@ -423,8 +428,8 @@ slow or hot computer), a step takes up to 27 s at once, so it catches up instead
 further behind.
 
 Every minute the process prints each voice heard for a minute or more (CAM++, read back from
-the recording file), and remembered voices name or suggest it as after a meeting (0.7 names,
-0.55-0.7 suggests). The invitation's one remaining name is offered as after a meeting too. The
+the recording file). The same score and lead requirements apply to remembered voices
+during and after a meeting. The invitation's one remaining name is offered as after a meeting too. The
 Meetings page and floating panel show **Speakers** with the first numbered remote voice. A name typed there
 (`/api/meeting/voices`, command `name_live_voice`) is saved with the meeting. When the
 separation after the meeting replaces the live labels, only a clear match can inherit a typed name
@@ -632,6 +637,21 @@ with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /a
 (History and the Meetings page). Templates: general, standup, 1:1, interview, customer call;
 each asks for a summary, decisions and action items grounded in what was said, without
 invented owners or dates.
+
+General asks the selected notes provider for a short title and separates confirmed decisions
+and assigned tasks from open questions. When unclear words could change a commitment, it asks
+for a **Check recording** section with a quote and a timestamp if available. These items stay
+out of the extracted to-dos and decisions. Check the original audio before relying on a quote
+or time, especially when a single transcript segment spans several sentences.
+
+On an untitled meeting with current, complete General notes, the meeting page can offer the
+first heading as a title. Choose **Use … as title** to accept it, or leave the name alone.
+Undo works as for a manual rename. Existing names and calendar titles take priority.
+This uses the same write-up request and does not start an extra model call.
+
+Insights counts completed meetings with transcripts separately for each date range. It shows
+how many have notes and links back to Meetings. A saved write-up counts even if an edit has
+made it out of date. Private and discarded meetings are excluded.
 
 - **On this computer**: an OpenAI-compatible server on the loopback interface (Ollama, LM
   Studio or llama-server, found by itself, or `behavior.notes_model_url`). Only loopback

@@ -2576,6 +2576,8 @@ class TranscriptStore:
         ``failed`` includes recognition and delivery problems. Time saved: each dictation
         in the range with a speaking time to measure, typed at ``typing_wpm`` against said in that
         time (never below nothing); voice notes are thinking aloud, not text that would be typed.
+        ``meetings`` separately counts completed, nonprivate calls with a transcript and whether
+        they have write-up notes. These calls never contribute to the dictation figures.
         """
         # Bucket days and hours in the caller's timezone (the machine's own when none is given).
         now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
@@ -2598,6 +2600,17 @@ class TranscriptStore:
                     FROM transcripts WHERE mode IN ('dictation', 'note')
                     AND status != 'cancelled'"""
             ).fetchall()
+            meeting_rows = connection.execute(
+                f"""SELECT created_at,
+                           CASE WHEN json_valid(metadata_json) THEN
+                             json_type(metadata_json, '$.summary') = 'text'
+                             AND trim(coalesce(json_extract(metadata_json, '$.summary'), ''),
+                                      char(9) || char(10) || char(13) || ' ') != ''
+                           ELSE 0 END
+                    FROM transcripts WHERE mode = 'meeting'
+                    AND status IN ('saved', 'pasted') AND {self._NOT_PRIVATE}
+                    AND trim(coalesce(text, ''), char(9) || char(10) || char(13) || ' ') != ''"""
+            ).fetchall()
         dated = [
             (stamp.date(), *row[1:])
             for row in outcomes
@@ -2615,6 +2628,14 @@ class TranscriptStore:
             start = first_day
             previous = []
         current = [entry for entry in entries if entry["day"] >= start]
+        # An all-time meeting range must also include calls older than the first dictation.
+        meetings = [
+            bool(written)
+            for created, written in meeting_rows
+            if (stamp := _local_stamp(created, now)) is not None
+            and stamp <= now + timedelta(minutes=5)
+            and (days == 0 or stamp.date() >= start)
+        ]
         words = sum(entry["words"] for entry in current)
         dictations = [entry for entry in current if entry["mode"] == "dictation"]
         current_outcomes = [row for row in dated if row[0] >= start]
@@ -2680,6 +2701,11 @@ class TranscriptStore:
             "delivery_failed": sum(bool(row[6]) for row in current_outcomes),
             "delivery_copied": sum(bool(row[6]) and bool(row[7]) for row in current_outcomes),
             "notes": len(current) - len(dictations),
+            "meetings": {
+                "count": len(meetings),
+                "with_notes": sum(meetings),
+                "without_notes": len(meetings) - sum(meetings),
+            },
             "fixed": sum(entry["edited"] for entry in dictations),
             "wpm": wpm,
             "previous_wpm": previous_wpm or None,
