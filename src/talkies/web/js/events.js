@@ -34,6 +34,10 @@ async function onClick(event) {
     return;
   }
   const item = shownItem(); // beside History's list, or the meeting on its own page
+  if (action === "meeting-review-open") {
+    await openMeetingReview(item, (target.dataset.lines || "").split(",").filter(Boolean).map(Number));
+    return;
+  }
   if (listenAction(action, target) || (S.page === "meeting" && (await meetingAction(action, target, event)))) return;
   switch (action) {
     case "read-out":

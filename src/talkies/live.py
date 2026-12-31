@@ -249,6 +249,11 @@ def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None)
 
     speaker = str(segment.get("speaker") or "")
     voice = segment.get("voice")
+    attribution = segment.get("attribution")
+    if not voice and attribution in ("overlap", "uncertain"):
+        label = "Overlapping voices" if attribution == "overlap" else "Speaker unclear"
+        source = "call" if speaker == "them" else "mic" if speaker in {"mic", "you"} else ""
+        return f"{label} ({source})" if source else label
     if voice and voices:
         name = str((voices.get(voice) or {}).get("name") or "").strip()
         if name:

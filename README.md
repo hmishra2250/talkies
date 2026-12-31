@@ -330,7 +330,11 @@ More: [Dictation reference](docs/guide.md#dictation).
   The meters listen for up to 20 seconds without saving audio. When starting from the
   window, review what will be recorded and copy a notice to share with participants.
   Talkies does not notify them for you.
-- **Live transcript** on the Meetings page, with a **My notes** box saved with the meeting.
+- **Live transcript** on the Meetings page. The newest words are marked as a draft. You can
+  see which model is listening and when Talkies is finishing the transcript.
+- **Review a passage** from the menu beside a saved paragraph. Listen again, check a sentence
+  break or compare a local suggestion with the saved words. Correct the speaker on one line.
+  Only **Apply correction** changes the transcript, and you can undo it.
 - **Remove sensitive words** from a saved meeting after reviewing an exact-match preview.
   Permanent removal also deletes the entire linked recording, Markdown file and related
   notes and chat. Check [the full scope and exceptions](docs/guide.md#meetings) first.

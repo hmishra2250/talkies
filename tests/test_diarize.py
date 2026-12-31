@@ -1399,10 +1399,15 @@ def test_equal_nearest_turns_leave_voice_unknown() -> None:
     assert diarize.assign([_segment(1.5, 2.5)], [[0, 1, 1], [3, 4, 1]])[0]["voice"] == "them-1"
 
 
-def test_a_stretch_two_voices_share_is_nobodys_but_a_word_of_it_goes_with_its_line() -> None:
+def test_a_stretch_two_voices_share_keeps_even_one_word_ambiguous() -> None:
     line = {**_segment(0, 3), "text": "one two three", "words": [0.0, 1.0, 2.0]}
     pieces = diarize.assign([line], [[0, 3, 1], [1, 2, 2]])
-    assert [(part["text"], part.get("voice")) for part in pieces] == [("one two three", "them-1")]
+    assert [(part["text"], part.get("voice")) for part in pieces] == [
+        ("one", "them-1"),
+        ("two", None),
+        ("three", "them-1"),
+    ]
+    assert pieces[1]["attribution"] == "overlap"
     text = " ".join(f"w{i}" for i in range(12))
     line = {**_segment(0, 12), "text": text, "words": [float(i) for i in range(12)]}
     pieces = diarize.assign([line], [[0, 12, 1], [3, 9, 2]])

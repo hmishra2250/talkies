@@ -521,6 +521,24 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return self.get(transcript_id)
 
+    def meeting_review(self, transcript_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        """Review a saved line inside the authenticated window only."""
+        from . import meeting_review
+
+        if not hasattr(self.target, "_engine_for"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        try:
+            result = meeting_review.review(self.target, transcript_id, payload)
+        except ValueError as exc:
+            raise DashboardError(HTTPStatus.CONFLICT, str(exc)) from exc
+        if payload.get("do") != "apply":
+            return result
+        item = self.get(transcript_id)
+        for key in ("undo", "note_error"):
+            if result.get(key):
+                item[key] = result[key]
+        return {"ok": True, "item": item}
+
     def _before(self, transcript_id: int) -> dict[str, Any] | None:
         """An item's row before the window changes its text, for ⌘Z there (taking_back.py)."""
 
@@ -1687,6 +1705,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 }
                 response = self.server.context.service_call(request)
                 self._send_json({**response, "item": self.server.context.get(transcript_id)})
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith(
+                "/meeting-review"
+            ):
+                number = self._transcript_id(parsed.path.removesuffix("/meeting-review"))
+                self._send_json(self.server.context.meeting_review(number, self._read_json()))
                 return
             if parsed.path.endswith("/compare"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/compare"))

@@ -1858,19 +1858,31 @@ class TranscriptStore:
         now: Mapping[str, object],
         was: Mapping[str, object],
         about: Callable[[dict[str, Any]], Mapping[str, object]],
+        *,
+        expected: Mapping[str, object] | None = None,
     ) -> bool:
         """Put an item's text back as it ``was`` (taking_back.py), with the entries of its
         metadata that belong to it (``about``, told the metadata as it is; None takes one out).
-        False, and nothing changed, unless its text is still what it is ``now``."""
+        False, and nothing changed, unless its text is still what it is ``now``.
+        ``expected`` optionally guards the source identity and metadata in the same transaction."""
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT metadata_json, text, raw_text, edited_at FROM transcripts WHERE id = ?",
+                "SELECT metadata_json, text, raw_text, edited_at, mode, status, audio_path, "
+                "created_at, note_path FROM transcripts WHERE id = ?",
                 (transcript_id,),
             ).fetchone()
-            if row is None or row[1:] != (now["text"], now["raw_text"], now["edited_at"]):
+            if row is None or row[1:4] != (now["text"], now["raw_text"], now["edited_at"]):
                 return False
+            if expected is not None:
+                keys = ("metadata_json", "mode", "status", "audio_path", "created_at", "note_path")
+                values = (row[0], *row[4:])
+                if any(
+                    key in expected and expected[key] != value
+                    for key, value in zip(keys, values, strict=True)
+                ):
+                    return False
             metadata = json.loads(row[0] or "{}")
             changes = about(metadata)
             metadata = {**metadata, **changes}

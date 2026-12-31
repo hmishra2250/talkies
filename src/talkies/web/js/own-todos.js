@@ -231,7 +231,8 @@ function openLineMenu(index, x, y) {
   el.setAttribute("role", "menu");
   el.setAttribute("aria-label", "This line");
   const entry = (what, name, key) => `<button type="button" role="menuitem" tabindex="-1" data-do="${what}"><span>${name}</span>${key ? `<kbd aria-hidden="true">${key}</kbd>` : ""}</button>`;
-  el.innerHTML = entry("todo", "Make it a to-do", "T") + (item.audio_path ? entry("play", "Play from here", "") : "");
+  el.innerHTML = entry("todo", "Make it a to-do", "T") + (item.audio_path ? entry("play", "Play from here", "") : "")
+    + (canReviewPassage(item) ? entry("review", "Review passage…", "") : "");
   document.body.append(el);
   const { width, height } = el.getBoundingClientRect();
   el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
@@ -260,6 +261,7 @@ function closeLineMenu({ back = false } = {}) {
 function lineDoes(what, index) {
   closeLineMenu({ back: true });
   if (what === "todo") openLineTodo(index);
+  else if (what === "review") openMeetingReview(shownItem(), drawn.paras[index].lines.map((line) => line.n));
   else playFrom(shownItem(), shownItem().metadata.segments[drawn.paras[index].lines[0].n].start);
 }
 

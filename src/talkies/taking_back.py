@@ -53,11 +53,42 @@ class Swap(NamedTuple):
     now: dict[str, Any]
     was_about: dict[str, Any]
     now_about: dict[str, Any]
+    passage: int | None = None
+    voiceprints: dict[str, Any] | None = None
 
     def about(self, metadata: Mapping[str, Any]) -> dict[str, Any]:
         """The entries to put back in ``metadata``. A meeting's lines may have been given to other
         voices since a word was fixed in them: then only the words go back."""
 
+        if self.passage is not None:
+            lines, expected = metadata.get("segments"), self.now_about.get("segments")
+            if (
+                not isinstance(lines, list)
+                or not isinstance(expected, list)
+                or len(lines) != len(expected)
+                or not 0 <= self.passage < len(lines)
+                or lines[self.passage] != expected[self.passage]
+                or metadata.get("redacted") != self.now_about.get("redacted")
+            ):
+                raise ValueError(CHANGED)
+            voices = metadata.get("voices") or {}
+            for voice, embedding in (self.voiceprints or {}).items():
+                if (
+                    not isinstance(voices, dict)
+                    or not isinstance(voices.get(voice), dict)
+                    or voices[voice].get("embedding") != embedding
+                ):
+                    raise ValueError(CHANGED)
+            original = self.was_about["segments"][self.passage]
+            if (
+                original.get("voice")
+                and original.get("voice") != lines[self.passage].get("voice")
+                and (not isinstance(voices, dict) or original["voice"] not in voices)
+            ):
+                raise ValueError(CHANGED)
+            restored = list(lines)
+            restored[self.passage] = original
+            return {**self.was_about, "segments": restored}
         lines, fix = metadata.get("segments"), self.was["raw_text"] == self.now["raw_text"]
         if not fix or not lines or lines == self.now_about.get("segments", lines):
             return self.was_about
@@ -117,6 +148,33 @@ class Replaced:
                 {key: after[key] for key in COLUMNS},
                 {key: was.get(key) for key in changed},
                 {key: now.get(key) for key in changed},
+            )
+        )
+
+    def keep_passage(self, before: Mapping[str, Any], after: Mapping[str, Any], index: int) -> str:
+        """A passage correction, including a speaker-only change, with a guarded Undo."""
+
+        was, now = _about(before), _about(after)
+        if was.get("redacted") != now.get("redacted"):
+            return ""
+        changed = {"segments", fixed_lines.KEPT, "redacted"}
+        identity = ("mode", "status", "audio_path", "created_at", "note_path")
+        touched = {about["segments"][index].get("voice") for about in (was, now)}
+        voices = was.get("voices") or {}
+        voiceprints = {
+            voice: details.get("embedding")
+            for voice in touched
+            if isinstance(details := voices.get(voice), dict)
+        }
+        return self._add(
+            Swap(
+                int(before["id"]),
+                {key: before[key] for key in (*COLUMNS, *identity)},
+                {key: after[key] for key in (*COLUMNS, *identity)},
+                {key: was.get(key) for key in changed},
+                {key: now.get(key) for key in changed},
+                index,
+                voiceprints,
             )
         )
 
@@ -201,11 +259,20 @@ class Replaced:
             raise ValueError(GONE)
         if isinstance(swap, Notes):
             return self._put_notes_back(store, key, swap)
-        if not store.swap_text(swap.transcript_id, swap.now, swap.was, swap.about):
+        options = {"expected": swap.now} if swap.passage is not None else {}
+        if not store.swap_text(swap.transcript_id, swap.now, swap.was, swap.about, **options):
             raise ValueError(CHANGED if store.get(swap.transcript_id) else GONE)
         with self._lock:
             self._kept.pop(key, None)
-        turned = Swap(swap.transcript_id, swap.now, swap.was, swap.now_about, swap.was_about)
+        turned = Swap(
+            swap.transcript_id,
+            swap.now,
+            swap.was,
+            swap.now_about,
+            swap.was_about,
+            swap.passage,
+            swap.voiceprints,
+        )
         return swap.transcript_id, self._add(turned)
 
     def forget(self, transcript_id: int) -> None:

@@ -59,7 +59,27 @@ function sayNewLines(live) {
 }
 
 function liveShape() {
-  return S.live?.active ? `live ${S.live.started_at}` : `idle ${S.meetings?.[0]?.id ?? ""}`;
+  if (S.live?.active || S.live?.finishing) return `${S.live.finishing ? "finishing" : "live"} ${S.live.started_at}`;
+  const last = S.meetings?.[0];
+  return `idle ${last?.id ?? ""} ${last?.status ?? ""} ${Boolean(last?.text?.trim())}`;
+}
+
+function liveTranscriptStatus(prefix) {
+  return `<div class="caption-status" role="status"><span class="caption-phase" data-region="${prefix}-phase"></span><span class="caption-engine" data-region="${prefix}-engine" hidden></span><p class="caption-detail" data-region="${prefix}-detail"></p></div>`;
+}
+
+function updateLiveTranscriptStatus(prefix, live) {
+  const finishing = Boolean(live.finishing);
+  const values = {
+    phase: finishing ? "Finishing transcript" : live.paused ? "Paused" : live.error ? "Captions unavailable" : "Recording",
+    detail: finishing ? "Recording stopped. Saving the last words." : live.paused ? "Nothing is being recorded." : live.error ? "Recording continues. Talkies will try the full recording when you stop." : live.mode === "meeting" ? "Recent words may change as you speak." : "Your words are saved when you stop.",
+    engine: live.speech_model ? `${live.speech_model_ready === false && !finishing ? "Preparing " : ""}${live.speech_model}` : "",
+  };
+  for (const [key, value] of Object.entries(values)) {
+    const place = region(`${prefix}-${key}`);
+    if (place && place.textContent !== value) place.textContent = value;
+    if (place && key === "engine") place.hidden = !value;
+  }
 }
 
 function mountLive() {
@@ -67,19 +87,22 @@ function mountLive() {
   liveDrawn = liveShape();
   S.chatTarget = null;
   const last = S.meetings?.[0];
-  if (S.live?.active) {
+  if (S.live?.active || S.live?.finishing) {
     nodes.page.innerHTML = `<div class="lp">
       <div class="lp-head"><span data-region="lp-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span><span data-region="lp-pause"></span>
-        <span class="seg flat lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
+        <span class="seg flat lp-copy" data-region="lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
+      ${liveTranscriptStatus("lp")}
       <div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div>
       <div class="lines lp-lines" data-region="lp-lines"></div><p class="sr-only" data-region="lp-said" aria-live="polite"></p>
       <details class="lp-speakers" data-region="lp-speakers" hidden><summary>Speakers</summary><div data-region="lp-speaker-fields"></div></details>
-      <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${liveMcp()}${liveCaptions()}</div>`;
+      ${S.live.finishing ? "" : `<div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>`}${liveMcp()}${liveCaptions()}</div>`;
   } else {
     const about = last ? `<p class="note lp-last">Last meeting: ${esc([appName(last), shortWhen(last.created_at)].filter(Boolean).join(", "))}</p>` : "";
+    const ready = last?.status === "saved" && Boolean(last.text?.trim());
+    const result = last ? `<div class="lp-result"><span>${ready ? "Transcript ready" : "Needs attention"}</span><button type="button" class="btn small" data-action="open-item" data-id="${last.id}">Open transcript</button></div>` : "";
     nodes.page.innerHTML = `<div class="lp">
       <div class="lp-head"><b>Not recording</b><button type="button" class="btn pri" data-action="mtg-start">Start meeting</button></div>
-      ${last ? `${about}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}${liveMcp()}</div>`;
+      ${last ? `${about}${result}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}${liveMcp()}</div>`;
   }
   liveFollow = true;
   const lines = region("lp-lines");
@@ -102,23 +125,30 @@ function updateLive() {
     return;
   }
   const live = S.live || {};
-  if (live.active) {
+  if (live.active || live.finishing) {
+    const finishing = Boolean(live.finishing);
     const title = region("lp-title");
     if (title) title.textContent = live.mode === "note" ? "Voice note" : meetingTitle(live);
     const clock = region("lp-clock");
     if (clock) clock.textContent = `${live.paused ? "Paused at " : ""}${fmtDur(live.elapsed)}`;
     for (const [name, html] of [["lp-dot", recordingDot(live.paused)], ["lp-pause", pauseButton(Boolean(live.paused), { small: true })]]) {
       const place = region(name);
-      draw(place, html);
+      if (place) {
+        place.hidden = finishing;
+        draw(place, finishing ? "" : html);
+      }
     }
+    const copy = region("lp-copy");
+    if (copy) copy.hidden = finishing;
+    updateLiveTranscriptStatus("lp", live);
     const lines = region("lp-lines");
     if (lines) {
-      updateLiveLines(lines, live, { copy: true });
-      sayNewLines(live);
+      updateLiveLines(lines, live, { copy: !finishing });
+      if (!finishing) sayNewLines(live);
     }
     const speakers = region("lp-speakers");
-    if (speakers) speakers.hidden = !Object.keys(live.voices || {}).some((key) => key.startsWith("them-"));
-    updateLiveSpeakers("lp-speaker-fields", live, { compact: true });
+    if (speakers) speakers.hidden = finishing || !Object.keys(live.voices || {}).some((key) => key.startsWith("them-"));
+    if (!finishing) updateLiveSpeakers("lp-speaker-fields", live, { compact: true });
   }
   updateChat();
   followLive();

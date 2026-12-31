@@ -325,14 +325,16 @@ function wordsTab(item) {
 }
 
 /* One person speaking is one turn: their name, then what they said in paragraphs, each with its
-   time. A long silence begins a paragraph; a pause in the recording begins a turn. */
+   time. Uncertain passages stand alone for review. A long silence begins a paragraph; a pause
+   in the recording begins a turn. */
 function turnsOf(segments, voices) {
   const turns = [];
   segments.forEach((seg, index) => {
     const who = speakerLabel(seg, voices);
+    const attribution = speakerAttribution(seg);
     let turn = turns[turns.length - 1];
-    if (!turn || turn.who !== who || seg.after_pause) {
-      turn = { who, key: segmentVoice(seg), tint: seg.voice ? voiceTint(seg.voice) : seg.speaker || "", gap: seg.after_pause ? pauseGap(seg) : "", paras: [] };
+    if (!turn || turn.who !== who || turn.source !== seg.speaker || attribution || turn.attribution || seg.after_pause) {
+      turn = { who, source: seg.speaker, attribution, key: segmentVoice(seg), tint: seg.voice ? voiceTint(seg.voice) : seg.speaker || "", gap: seg.after_pause ? pauseGap(seg) : "", paras: [] };
       turns.push(turn);
     }
     const para = turn.paras[turn.paras.length - 1];
@@ -363,8 +365,10 @@ function drawLines(item, segments) {
           const entry = { index: drawn.paras.length, lines: para.lines.map((n) => ({ n, text: segments[n].text, cited: cited(segments[n]) })) };
           drawn.paras.push(entry);
           const time = clock(para.start);
-          const when = item.audio_path ? `<button type="button" class="when" data-action="play-at" data-start="${para.start}" tabindex="-1" aria-label="Play from ${time}">${time}</button>` : `<span class="when">${time}</span>`;
-          return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>${lineMore(entry.index, turn.who || "Somebody", time)}${lineForm(entry.index)}`;
+          const description = turn.attribution === "overlap" ? "overlapping voices" : "unclear speaker";
+          const when = item.audio_path ? `<button type="button" class="when" data-action="play-at" data-start="${para.start}" tabindex="${turn.attribution ? 0 : -1}" aria-label="Play ${turn.attribution ? `${description} ` : ""}from ${time}">${time}</button>` : `<span class="when">${time}</span>`;
+          const check = turn.attribution ? `<span class="attribution-note">${turn.attribution === "overlap" ? "More than one voice was heard here." : "This voice could not be assigned clearly."}${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${para.lines.join(",")}" aria-label="Review ${description} at ${time}">Review passage</button>` : ""}</span>` : "";
+          return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>${lineMore(entry.index, turn.who || "Somebody", time)}${check}${lineForm(entry.index)}`;
         });
         return `${turn.gap}<div class="turn ${turn.tint}" data-voice="${esc(turn.key)}">${paras.join("")}</div>`;
       });
