@@ -7,6 +7,13 @@ original recordings where they are.
 
 ## Copy from a phone
 
+Using a [Talkies mobile development build](../mobile/README.md)? Choose **Share audio** on
+iPhone or **Export recording** on Android. Keep the original WAV filename. The desktop
+uses its UTC recording start when a valid embedded date is unavailable. A matching WAV
+added individually through the file importer is also private by default. Use the inbox
+for duplicate detection and reliable privacy when you rename files before importing.
+Only audio transfers. Phone titles and draft text stay on the phone.
+
 On an iPhone, open a recording in Voice Memos, choose Share, then Save to Files in a folder your
 computer can access. Alternatively, AirDrop the recording and move it into the dedicated folder.
 On Android, use your recorder's Share or Export action to save the audio to the folder your file
@@ -42,8 +49,8 @@ not to clear the folder.
 Imports are private by default and no summary or integration is sent automatically. Review an
 import in History, give it a title and change its privacy there when you choose to share it.
 Talkies prefers an embedded recording date with an explicit time zone, including M4A and
-QuickTime creation dates. Missing, invalid, future or pre-2000 dates fall back to the file's
-modification time. A phone export that removes its recording date and resets the file time
+QuickTime creation dates. For other files, missing, invalid, future or pre-2000 dates fall back to
+the file's modification time. A phone export that removes its recording date and resets the file time
 can therefore show its transfer date in History. Files added manually keep their usual import
 date.
 Talkies' normal meeting-audio retention preference applies to its copy, counted from that day. Your source remains in

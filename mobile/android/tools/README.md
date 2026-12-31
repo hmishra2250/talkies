@@ -1,0 +1,52 @@
+# Android build tools
+
+The normal project uses Android Gradle Plugin 8.9.0, Gradle 8.11.1, JDK 17 and
+Android SDK 35. Open `mobile/android` in Android Studio or run the following with
+Gradle installed and `ANDROID_HOME` pointing to the SDK.
+
+```sh
+gradle -p mobile/android assembleDebug
+```
+
+The output is `mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Standalone build on Apple Silicon
+
+This fallback uses AAPT2, javac, D8 and the APK signing library directly. Its first
+run downloads approximately 235 MB of tools into your user cache. It never runs
+`sdkmanager`, changes the system Java installation, or accepts SDK license dialogs.
+Python 3.11.8 or newer and curl are required.
+
+```sh
+python3 mobile/android/tools/build_debug.py --bootstrap
+```
+
+Use `--tools-dir /path/to/tools` to change the cache location. Later builds can
+omit `--bootstrap`. `JAVA_HOME` can select a different JDK 17 installation.
+
+The tool versions, download URLs and SHA-256 checksums are recorded in
+`tools-lock.json`. The Android 35 compilation jar is pinned to a public mirror
+revision. No downloaded tool is included in the application. The APK contains
+Java bytecode, resources, and the contents of `app/src/main/assets`. Optional
+native libraries in `app/src/main/jniLibs/<abi>` are included with 16 KiB ZIP
+alignment. Libraries must themselves support the target device's page size.
+
+The script writes `app/build/outputs/apk/debug/talkies-debug.apk` and its checksum.
+It creates a development signing key in the tools directory and checks APK v2 and
+v3 signatures after signing. Keep that key to install future development builds
+over the current app without changing its signing identity. The known debug key
+password provides no production signing security.
+
+```sh
+adb install -r mobile/android/app/build/outputs/apk/debug/talkies-debug.apk
+python3 mobile/android/tools/test_build_debug.py
+python3 mobile/android/tools/test_local.py
+```
+
+The two host packaging tests cover resource and native-library alignment, content
+preservation and rejection of modified tools. They do not exercise Android audio,
+permissions, WebView execution, UI rendering or device lifecycle behavior.
+
+The JVM test runner compiles the library and draft validator against Java 8 and
+Android 35. It exercises recovery, filenames, metadata, deletion, format rejection
+and complete PCM chunk coverage. Pass the same `--tools-dir` used for the build.

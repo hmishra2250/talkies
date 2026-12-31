@@ -1,0 +1,22 @@
+{
+  "android-35.jar": {
+    "url": "https://raw.githubusercontent.com/Sable/android-platforms/0d7a830ff2845897265dc447dc0ca5bcf6524e33/android-35/android.jar",
+    "sha256": "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b"
+  },
+  "aapt2.jar": {
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.9.0-12782657/aapt2-8.9.0-12782657-osx.jar",
+    "sha256": "6773e3e7151e499ea01b1a5d684e9f259b8e2f32168c72beeba29287edb0347e"
+  },
+  "r8.jar": {
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.9.35/r8-8.9.35.jar",
+    "sha256": "204b2fc2b0f4e888dc0ef748b58090def1bf4185068d36abbb94841dbc7107a8"
+  },
+  "apksig.jar": {
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.9.0/apksig-8.9.0.jar",
+    "sha256": "c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89"
+  },
+  "jdk.tar.gz": {
+    "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz",
+    "sha256": "2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109"
+  }
+}

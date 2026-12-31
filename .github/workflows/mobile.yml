@@ -1,0 +1,81 @@
+name: Mobile companions
+
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify iPhone storage and interrupted WAV recovery
+        run: |
+          swiftc -swift-version 5 -warnings-as-errors mobile/ios/Talkies/Library.swift mobile/ios/Tests/LibraryTests.swift -o "$RUNNER_TEMP/test-recordings"
+          "$RUNNER_TEMP/test-recordings"
+      - name: Build iPhone app with system speech
+        run: mobile/ios/build.sh
+      - name: Check the simulator launch
+        run: |
+          target=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime, devices in json.load(sys.stdin)["devices"].items() if "iOS" in runtime for d in devices if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$target" -b
+          app=mobile/ios/build/Build/Products/Debug-iphonesimulator/Talkies.app
+          xcrun simctl install "$target" "$app"
+          xcrun simctl launch "$target" com.talkies.mobile
+          sleep 4
+          xcrun simctl io "$target" screenshot "$RUNNER_TEMP/home.png"
+          xcrun simctl terminate "$target" com.talkies.mobile
+      - name: Compile the optional native Nano build for iPhone
+        run: |
+          mobile/ios/prepare-nano.sh
+          xcodebuild -project mobile/ios/Talkies.xcodeproj -scheme Talkies -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nano-build" \
+            -xcconfig "$PWD/mobile/ios/NanoSupport/Nano.xcconfig" CODE_SIGNING_ALLOWED=NO build
+          test -s "$RUNNER_TEMP/nano-build/Build/Products/Release-iphoneos/Talkies.app/nano.gguf"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: iphone-first-launch
+          path: ${{ runner.temp }}/home.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test recording recovery and draft chunk boundaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-tools"
+          ln -s "$ANDROID_HOME/platforms/android-35/android.jar" "$RUNNER_TEMP/android-tools/android-35.jar"
+          JAVA_HOME="$JAVA_HOME_17_X64" python3 mobile/android/tools/test_local.py --tools-dir "$RUNNER_TEMP/android-tools"
+          python3 mobile/android/tools/test_build_debug.py
+      - name: Compile and test the offline recognizer
+        run: |
+          rustup target add wasm32-unknown-unknown
+          python3 mobile/asr/build.py --cache "$RUNNER_TEMP/tinyasr"
+          node mobile/asr/test-engine.cjs
+      - name: Build Android with Gradle and verify its signature
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o gradle.zip
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip
+          cd "$GITHUB_WORKSPACE"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon -p mobile/android assembleDebug
+          apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          unzip -t "$apk" assets/asr/tiny.wasm assets/asr/model.tzf assets/asr/engine.js
