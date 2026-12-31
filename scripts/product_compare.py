@@ -19,6 +19,7 @@ import time
 import unicodedata
 import wave
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 RATE = 16000
@@ -394,6 +395,75 @@ def run_talkies(args: argparse.Namespace) -> int:
     return int(bool(failures))
 
 
+def replay_meetings(folder: Path) -> int:
+    """Feed the packaged test tracks to the meeting engine without recording a call."""
+
+    import talkies
+    from talkies import live, parakeet
+    from talkies.config import TranscriptionConfig
+
+    cases = manifest_at(folder)["cases"]
+    engine = parakeet.ParakeetTranscriber(TranscriptionConfig(model=parakeet.DEFAULT, offline=True))
+    try:
+        engine.load()
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"could not load local {parakeet.DEFAULT} for replay: {exc}") from exc
+    runtime = engine.runtime_identity()
+    failures = 0
+    for name in ("clean", "interrupt"):
+        path = folder / cases[name]["stereo_audio"]
+        with wave.open(str(path), "rb") as sound:
+            if sound.getparams()[:3] != (2, 2, RATE) or not sound.getnframes():
+                raise ValueError("replay requires nonempty stereo 16-bit 16 kHz audio")
+            frames = sound.getnframes()
+        for mode in ("mixed", "separate", "adaptive"):
+            meeting = live.LiveTranscript(
+                path,
+                engine.transcribe_words,
+                meeting=True,
+                by_channel=mode == "separate",
+                adaptive_channels=mode == "adaptive",
+                read_seconds=2,
+                preview=engine.transcribe_samples,
+                speech=live.speech_finder(engine),
+                fill_holes=partial(engine.transcribe_words, careful=True),
+            )
+            start = time.perf_counter()
+            try:
+                for _ in range(0, frames, 2 * RATE):
+                    meeting.step()
+                segments = meeting.finish()
+                if not meeting.healthy or meeting.unread():
+                    raise RuntimeError("incomplete meeting replay")
+                text = " ".join(segment.text for segment in segments)
+                status, diagnostic = "ok", ""
+            except (RuntimeError, ValueError, OSError) as exc:
+                text, status, diagnostic = None, "failed", str(exc)
+                failures += 1
+            store_result(
+                folder,
+                name,
+                "Talkies",
+                talkies.build(),
+                "meeting-replay",
+                text,
+                audio_kind="stereo",
+                variant=mode,
+                actual_model=parakeet.DEFAULT,
+                runtime=runtime,
+                read_seconds=2,
+                target_seconds=live.CHUNK_SECONDS,
+                runner_sha256=digest(Path(__file__)),
+                status=status,
+                diagnostic=diagnostic,
+                process_seconds=round(time.perf_counter() - start, 4),
+                chunks=meeting.chunks,
+                adaptive_chunks=meeting.adaptive_chunks,
+                adaptive_echo=meeting.adaptive_echo,
+            )
+    return int(bool(failures))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -414,6 +484,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--model", required=True)
     run.add_argument("--written", action="store_true")
     run.add_argument("--timeout", type=float, default=300)
+    replay = commands.add_parser("replay-meetings", help="compare three channel modes offline")
+    replay.add_argument("folder", type=Path)
     scored = commands.add_parser("score", help="print a hash-checked JSON report")
     scored.add_argument("folder", type=Path)
     args = parser.parse_args(argv)
@@ -436,6 +508,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "run-talkies":
             return run_talkies(args)
+        elif args.action == "replay-meetings":
+            return replay_meetings(args.folder)
         else:
             print(json.dumps(score(args.folder), indent=2))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:

@@ -245,3 +245,65 @@ def test_talkies_runner_keeps_failed_attempts_and_isolates_config(tmp_path, monk
     assert result["wer"] is None
     assert result["actual_model"] is None
     assert result["variant"] == "missing-model"
+
+
+def test_replay_compares_the_same_stereo_audio_and_refuses_incomplete_results(
+    tmp_path, monkeypatch
+):
+    from talkies import live, parakeet
+
+    audio = tmp_path / "call.wav"
+    bench.write_wav(audio, [[1] * 34000, [2] * 34000])
+    case = {
+        "stereo_audio": audio.name,
+        "stereo_sha256": bench.digest(audio),
+        "reference": "hello world",
+        "spoken_reference": "hello world",
+        "facts": [],
+    }
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"schema": 1, "cases": {"clean": case, "interrupt": case}})
+    )
+    modes = []
+
+    class FakeLive:
+        healthy = True
+        adaptive_chunks = 0
+        adaptive_echo = False
+        chunks = 1
+        steps = 0
+
+        def __init__(self, path, transcribe, **kw):
+            assert path == audio and kw["read_seconds"] == 2 and kw["meeting"]
+            self.partial = kw["by_channel"]
+            modes.append((self.partial, kw["adaptive_channels"]))
+
+        def step(self):
+            self.steps += 1
+
+        def finish(self):
+            assert self.steps == 2
+            return [SimpleNamespace(text="hello world")]
+
+        def unread(self):
+            return self.partial
+
+    monkeypatch.setattr(live, "LiveTranscript", FakeLive)
+    monkeypatch.setattr(live, "speech_finder", lambda _: None)
+    monkeypatch.setattr(parakeet.ParakeetTranscriber, "load", lambda self: None)
+    monkeypatch.setattr(
+        parakeet.ParakeetTranscriber, "runtime_identity", lambda self: {"revision": "example"}
+    )
+    assert bench.main(["replay-meetings", str(tmp_path)]) == 1
+    assert modes == [(False, False), (True, False), (False, True)] * 2
+    rows = bench.score(tmp_path)["rows"]
+    assert len(rows) == 6
+    for row in rows:
+        assert row["workflow"] == "meeting-replay"
+        assert row["audio_kind"] == "stereo" and row["audio_sha256"] == case["stereo_sha256"]
+        assert row["actual_model"] == parakeet.DEFAULT
+        assert row["runtime"] == {"revision": "example"}
+        if row["variant"] == "separate":
+            assert row["status"] == "failed" and row["wer"] is None
+        else:
+            assert row["status"] == "ok" and row["wer"] == 0

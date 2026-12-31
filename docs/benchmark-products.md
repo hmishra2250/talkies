@@ -46,6 +46,26 @@ Each case starts `python -m talkies transcribe` in a separate process with an is
 
 Process duration includes process startup and model loading. It does not measure microphone capture, live captions, hotkey response, clipboard restoration or insertion into another application.
 
+## Replay the stereo meetings
+
+With Parakeet v3 installed in the Talkies development environment, run the following command.
+
+```bash
+python3 scripts/product_compare.py replay-meetings ../talkies-product-comparison
+```
+
+This loads Parakeet v3 offline once. For both clean and interrupted speech it feeds the
+same stereo WAV to the meeting engine in two-second steps, in mixed, separate and
+adaptive modes. Check the `meeting-replay` results for the engine revision when known,
+the number of passages split adaptively and the echo decision. An incomplete replay
+is marked failed and excluded from quality scores.
+
+The replay measures the final words from the live transcription engine. It skips device
+capture, speaker identification, note generation and the window. Its processing time
+excludes loading the model. Keep it separate from mono imports and real-time latency.
+Phrase checks test whether the expected words appear. Listen to their context before
+drawing conclusions about intent or who said them.
+
 ## Import another app's delivered text
 
 Open the shared mono WAV in the app's file transcription workflow. Record its exact product version, model, mode, options and whether any cloud processing was used. Save the delivered transcript as UTF-8 text without manually repairing it. Then import it explicitly.
