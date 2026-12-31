@@ -38,7 +38,8 @@ const SWITCHES = [
   ["keep_note_audio", "Keeps voice note audio", "Beside the note’s text, to listen to again", "recordings"],
   ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
   ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "transcript"],
-  ["separate_channels", "Transcribes your mic and the call separately", "Keeps more of two people talking at once. Takes about 1.6× the processing time", "transcript"],
+  ["separate_channels", "Transcribe your mic and the call separately", "Keep more of what people say at the same time. Processing the entire call takes about 1.6× as long.", "transcript"],
+  ["adaptive_channels", "Only during interruptions (beta)", "Separate the tracks when voices overlap. If Talkies detects echo, it switches back to mixed audio.", "transcript"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "voices"],
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript", "voices", "Uses one processor core at most, and about 0.7 GB of memory. The voices are told apart again after the meeting."],
   ["remember_voices", "Remember voices across meetings", "Off by default. Turn on after getting permission to save local voiceprints, including your own", "voices", "When on, Talkies learns your voice from saved dictations and remembers named speakers. Audio retention choices leave this switch unchanged. Turning it off stops learning and matching, and leaves saved profiles in place. Forget voice removes a saved profile."],
@@ -75,6 +76,7 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
     if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
     if (mac() && MAC_MORE[key]) more = MAC_MORE[key];
     const on = Boolean(switches[key]);
+    if (key === "adaptive_channels" && !switches.separate_channels) return [];
     if (key === "search_by_meaning") return meaningRows(label, detail, on, more);
     if (key === "search_by_meaning_older") return olderMeaningRow(label, detail, on, switches);
     const row = settingRow(key, label, detail, toggle("option", key, label, on), { more });
@@ -295,7 +297,7 @@ async function setOption(button, key = button.dataset.key, value = button.getAtt
     const { pending } = await saveOption(key, value);
     didOption(key, was, value, { quiet: true }); // the switch says it
     // These show or hide a setting of their own.
-    if (/^keep_/.test(key) || ["remember_voices", "separate_speakers", "search_by_meaning"].includes(key)) updatePage();
+    if (/^keep_/.test(key) || ["remember_voices", "separate_speakers", "separate_channels", "search_by_meaning"].includes(key)) updatePage();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
     if (pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {

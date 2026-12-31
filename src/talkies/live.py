@@ -485,6 +485,48 @@ def _level(audio: Any, side: int, begin: float, end: float, rate: int) -> float:
     return float((part**2).mean()) if len(part) else 0.0
 
 
+def acoustic_echo(
+    audio: Any, rate: int, begin: float, end: float, *, threshold: float = 0.95
+) -> bool:
+    """Whether the channels carry a scaled copy of the same sound within 300 ms."""
+
+    import numpy as np
+
+    # Bound the work to two seconds. Text, timestamps and power alone cannot tell an
+    # echo from two people saying "yes" simultaneously. Require a scaled copy of the
+    # waveform, allowing the playback/capture delay and inverted microphone polarity.
+    first = max(0, int(begin * rate))
+    last = min(len(audio), int(end * rate), first + 2 * rate)
+    part = np.asarray(audio[first:last], dtype=np.float64)
+    minimum = max(2, int(0.08 * rate))
+    if len(part) < minimum or not np.isfinite(part).all():
+        return False
+    x, y = part[:, 0], part[:, 1]
+    count = len(x)
+    lag = min(int(0.3 * rate), count - minimum)
+    shifts = np.arange(-lag, lag + 1)
+    x_start, x_end = np.maximum(0, -shifts), np.minimum(count, count - shifts)
+    y_start, y_end = x_start + shifts, x_end + shifts
+    lengths = x_end - x_start
+
+    def sums(values: Any, start: Any, stop: Any) -> tuple[Any, Any]:
+        total = np.concatenate(([0.0], np.cumsum(values)))
+        squares = np.concatenate(([0.0], np.cumsum(values * values)))
+        return total[stop] - total[start], squares[stop] - squares[start]
+
+    sx, xx = sums(x, x_start, x_end)
+    sy, yy = sums(y, y_start, y_end)
+    size = 1 << (2 * count - 1).bit_length()
+    cross = np.fft.irfft(np.fft.rfft(y, size) * np.conj(np.fft.rfft(x, size)), size)
+    covariance = cross[shifts % size] - sx * sy / lengths
+    energy_x = np.maximum(0, xx - sx * sx / lengths)
+    energy_y = np.maximum(0, yy - sy * sy / lengths)
+    denominator = np.sqrt(energy_x * energy_y)
+    # Silence and constant offsets provide no evidence of a shared voice.
+    valid = denominator > lengths * 1e-12
+    return bool(np.any(np.abs(covariance[valid]) >= threshold * denominator[valid]))
+
+
 def drop_echoes(
     you: list[tuple[Any, ...]], them: list[tuple[Any, ...]], audio: Any, rate: int
 ) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
@@ -500,43 +542,6 @@ def drop_echoes(
     """
 
     import difflib
-
-    import numpy as np
-
-    def acoustic_echo(begin: float, end: float) -> bool:
-        # Bound the work to two seconds. Text, timestamps and power alone cannot tell an
-        # echo from two people saying "yes" simultaneously. Require a scaled copy of the
-        # waveform, allowing the playback/capture delay and inverted microphone polarity.
-        first = max(0, int(begin * rate))
-        last = min(len(audio), int(end * rate), first + 2 * rate)
-        part = np.asarray(audio[first:last], dtype=np.float64)
-        minimum = max(2, int(0.08 * rate))
-        if len(part) < minimum or not np.isfinite(part).all():
-            return False
-        x, y = part[:, 0], part[:, 1]
-        count = len(x)
-        lag = min(int(0.3 * rate), count - minimum)
-        shifts = np.arange(-lag, lag + 1)
-        x_start, x_end = np.maximum(0, -shifts), np.minimum(count, count - shifts)
-        y_start, y_end = x_start + shifts, x_end + shifts
-        lengths = x_end - x_start
-
-        def sums(values: Any, start: Any, stop: Any) -> tuple[Any, Any]:
-            total = np.concatenate(([0.0], np.cumsum(values)))
-            squares = np.concatenate(([0.0], np.cumsum(values * values)))
-            return total[stop] - total[start], squares[stop] - squares[start]
-
-        sx, xx = sums(x, x_start, x_end)
-        sy, yy = sums(y, y_start, y_end)
-        size = 1 << (2 * count - 1).bit_length()
-        cross = np.fft.irfft(np.fft.rfft(y, size) * np.conj(np.fft.rfft(x, size)), size)
-        covariance = cross[shifts % size] - sx * sy / lengths
-        energy_x = np.maximum(0, xx - sx * sx / lengths)
-        energy_y = np.maximum(0, yy - sy * sy / lengths)
-        denominator = np.sqrt(energy_x * energy_y)
-        # Silence and constant offsets provide no evidence of a shared voice.
-        valid = denominator > lengths * 1e-12
-        return bool(np.any(np.abs(covariance[valid]) >= 0.95 * denominator[valid]))
 
     shared: dict[tuple[int, int], set[int]] = {}  # (side, line) -> words heard on the other
     for i, mine in enumerate(you):
@@ -560,7 +565,7 @@ def drop_echoes(
                     or abs(my_times[block.a + k] - their_times[block.b + k]) < ECHO_SECONDS
                 )
             ]
-            if not pairs or not acoustic_echo(begin, end):
+            if not pairs or not acoustic_echo(audio, rate, begin, end):
                 continue
             if _level(audio, 0, begin, end, rate) >= _level(audio, 1, begin, end, rate):
                 shared.setdefault((1, j), set()).update(b for _a, b in pairs)
@@ -594,6 +599,66 @@ def drop_echoes(
         return out
 
     return kept(0, you), kept(1, them)
+
+
+def pause_interruptions(
+    you: list[tuple[Any, ...]], them: list[tuple[Any, ...]], audio: Any, rate: int
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """Place a short interruption before a resumed answer when word times and silence agree."""
+
+    import numpy as np
+
+    def timed(result: tuple[Any, ...]) -> bool:
+        _words, times = _timed_words(result)
+        return bool(
+            times
+            and np.isfinite([result[0], result[1], *times]).all()
+            and result[0] <= times[0] <= times[-1] <= result[1]
+            and all(a <= b for a, b in zip(times, times[1:], strict=False))
+        )
+
+    def split(
+        side: int, ours: list[tuple[Any, ...]], theirs: list[tuple[Any, ...]]
+    ) -> list[tuple[Any, ...]]:
+        out = []
+        for result in ours:
+            if not timed(result):
+                out.append(result)
+                continue
+            _words, times = _timed_words(result)
+            cuts = []
+            for other in theirs:
+                if not timed(other) or not (result[0] < other[0] < other[1] < result[1]):
+                    continue
+                first = max(0, int(other[0] * rate))
+                last = min(len(audio), int(other[1] * rate))
+                step = max(1, int(0.02 * rate))
+                sample = audio[first:last, side]
+                frames = len(sample) // step
+                if not frames:
+                    continue
+                levels = (sample[: frames * step].reshape(frames, step) ** 2).mean(axis=1)
+                quiet = np.concatenate(([False], levels < (2 * SILENCE_RMS) ** 2, [False]))
+                edges = np.diff(quiet.astype(np.int8))
+                gaps = [
+                    (a, b)
+                    for a, b in zip(
+                        np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True
+                    )
+                    if (b - a) * step / rate >= 0.3
+                ]
+                if not gaps:
+                    continue
+                begin, end = max(gaps, key=lambda gap: gap[1] - gap[0])
+                cut = first / rate + int(begin + end) * step / (2 * rate)
+                if times and any(
+                    a < cut < b and b - a >= 0.4 for a, b in zip(times, times[1:], strict=False)
+                ):
+                    cuts.append(cut)
+            out.extend(_split_at(result, cuts))
+        return out
+
+    return split(0, you, them), split(1, them, you)
 
 
 def wav_data_offset(header: bytes) -> tuple[int, int, int] | None:
@@ -634,6 +699,7 @@ class LiveTranscript:
         fill_holes: SegmentTranscriber | None = None,
         speech: Callable[[Any, int], list[tuple[float, float]]] | None = None,
         by_channel: bool = False,
+        adaptive_channels: bool = False,
         preview: SegmentTranscriber | None = None,
         read_seconds: float | None = None,
         parts: list[float] | None = None,
@@ -651,6 +717,9 @@ class LiveTranscript:
         # A stereo recording (a meeting) has each side transcribed by itself (see OWN_RATIO);
         # otherwise the channels are mixed and each line labelled by the side heard louder.
         self.by_channel = by_channel
+        self.adaptive_channels = adaptive_channels
+        self.adaptive_chunks = 0
+        self.adaptive_echo = False
         self._transcribe = transcribe
         self._preview_transcribe = preview
         # Transcribes the stretches of speech the chunks were left without words in (None: they
@@ -986,7 +1055,9 @@ class LiveTranscript:
             results = sorted(pieces + added, key=_first_word)
         return results
 
-    def _by_channel(self, chunk: Any, start: float) -> list[Segment]:
+    def _by_channel(
+        self, chunk: Any, start: float, *, interruptions: bool = False
+    ) -> list[Segment]:
         """Each side of a stereo chunk transcribed by itself, its lines labelled by side."""
 
         import numpy as np
@@ -998,6 +1069,8 @@ class LiveTranscript:
             # speech, and the transcriber writes nothing for a fan or a hum anyway.
             sides.append(self._heard(samples) if self._own(chunk, side) else [])
         you, them = drop_echoes(sides[0], sides[1], chunk, self.rate)
+        if interruptions:
+            you, them = pause_interruptions(you, them, chunk, self.rate)
         found = []
         for speaker, results in (("you", you), ("them", them)):
             for seg_start, seg_end, text, *more in results:
@@ -1064,6 +1137,46 @@ class LiveTranscript:
             return None
         return louder
 
+    def _adaptive_channels(self, chunk: Any) -> bool:
+        """Spend a second pass only on independent speech overlapping in a stereo meeting."""
+
+        if (
+            not self.adaptive_channels
+            or not self._meeting
+            or self.adaptive_echo
+            or chunk.shape[1] != 2
+        ):
+            return False
+        import numpy as np
+
+        step = max(1, int(0.02 * self.rate))
+        frames = len(chunk) // step
+        if not frames or not np.isfinite(chunk).all():
+            return False
+        blocks = chunk[: frames * step].reshape(frames, step, 2)
+        levels = np.sqrt((blocks**2).mean(axis=1))
+        low, high = levels.min(axis=1), levels.max(axis=1)
+        overlapping = (low >= 0.012) & (low >= 0.25 * high)
+        if int(overlapping.sum()) * step / self.rate < 0.16:
+            return False
+        # Every half second is inspected using at most one second of audio. Once the
+        # recording proves it carries playback echo, later chunks keep the mixed path.
+        # The veto is intentionally stricter than removing recognized duplicate words.
+        for begin in range(0, len(chunk), max(1, self.rate // 2)):
+            if acoustic_echo(
+                chunk, self.rate, begin / self.rate, (begin + self.rate) / self.rate, threshold=0.85
+            ):
+                self.adaptive_echo = True
+                return False
+        try:
+            return all(
+                bool(self._speech(np.ascontiguousarray(chunk[:, side]), self.rate))
+                for side in (0, 1)
+            )
+        except Exception:
+            LOG.warning("Could not check meeting overlap; keeping mixed audio", exc_info=True)
+            return False
+
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         if self._silent(chunk):
             chunk = self._quiet_meeting(chunk)
@@ -1072,8 +1185,10 @@ class LiveTranscript:
                 with self._lock:
                     self._preview = []
                 return
-        if self.by_channel and chunk.shape[1] == 2:
-            found = self._by_channel(chunk, start)
+        adaptive = not self.by_channel and self._adaptive_channels(chunk)
+        if (self.by_channel or adaptive) and chunk.shape[1] == 2:
+            found = self._by_channel(chunk, start, interruptions=adaptive)
+            self.adaptive_chunks += int(adaptive)
         else:
             # Not across a pause: the line before it can be minutes older than the file says.
             resumed = any(abs(part - start) < 0.01 for part in self._parts)

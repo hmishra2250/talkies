@@ -222,6 +222,8 @@ class BehaviorConfig:
     # of their words against 36%, against human transcripts) but takes about 1.6x the time, over
     # the 1.5x allowed for it, so it is off until tried on real calls; see live.py.
     separate_channels: bool = False
+    # Only split likely interruptions when channel separation is enabled.
+    adaptive_channels: bool = False
     # Opt in to learning your voice and recognising named speakers across meetings locally.
     remember_voices: bool = False
     # Ask your meetings finds lines by what they mean, not only by their words (meaning.py).
@@ -427,6 +429,7 @@ SWITCHES = (
     "stable_live_words",
     "copy_while_talking",
     "separate_channels",
+    "adaptive_channels",
     "stop_with_call",
     "open_live_panel",
     "hold_hotkey",
@@ -762,6 +765,8 @@ speaker_separation = "auto"
 # Transcribe your microphone and the call each by itself: more of two people talking at once
 # is kept, but it takes longer.
 separate_channels = false
+# With separate_channels, split only likely interruptions. Experimental, stereo meetings only.
+adaptive_channels = false
 # Opt in after getting permission to remember voices across meetings, including your own.
 # Voiceprints stay on this computer. Audio retention does not enable this.
 remember_voices = false

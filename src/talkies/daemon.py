@@ -658,13 +658,25 @@ class CalendarOffer:
     at: float  # time.monotonic() when it was offered
 
 
+def _channel_details(live: LiveTranscript) -> dict[str, object]:
+    """Record the policy used at capture time and how often it split the tracks."""
+
+    if live.adaptive_channels:
+        return {
+            "channels": "adaptive",
+            "adaptive_chunks": live.adaptive_chunks,
+            "adaptive_echo": live.adaptive_echo,
+        }
+    return {"channels": "separate" if live.by_channel else "mixed"}
+
+
 def _transcribe_again(
-    transcriber: Any, path: Path, item: dict[str, Any], *, by_channel: bool = False
+    transcriber: Any, path: Path, item: dict[str, Any], *, channel_mode: str = "mixed"
 ) -> tuple[str, dict[str, Any]]:
     """A saved recording through ``transcriber`` again.
 
     A meeting whose lines were labelled by speaker is labelled again, the way a meeting is while
-    it records (its sides mixed, or each by itself with ``by_channel``), so the voices named on
+    it records (with the selected channel policy), so the voices named on
     its lines can go back on them. Anything else, or audio that can't be read that way, is
     transcribed as one text.
     """
@@ -682,7 +694,8 @@ def _transcribe_again(
                     words or samples,
                     fill_holes=_careful(transcriber),
                     speech=speech_finder(transcriber),
-                    by_channel=by_channel,
+                    by_channel=channel_mode == "separate",
+                    adaptive_channels=channel_mode == "adaptive",
                     meeting=True,
                     parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
@@ -696,7 +709,7 @@ def _transcribe_again(
                         "duration": round(frames / rate, 2),
                         "model": getattr(config, "model", None),
                         "backend": transcriber.backend,
-                        "channels": "separate" if by_channel else "mixed",
+                        **_channel_details(live),
                         "segments": [segment.as_dict() for segment in segments],
                     }
         except Exception as exc:  # noqa: BLE001 - the whole file as one text still works
@@ -2578,12 +2591,14 @@ class TalkiesService:
         else:
             listed = functools.partial(self._words_to_hear, recording)
             transcribe_samples = own_words.checked(transcribe_samples, listed)
+            channel_mode = self._channel_mode() if mode == "meeting" else "mixed"
             live = LiveTranscript(
                 path,
                 own_words.checked(words, listed) if meeting else transcribe_samples,
                 fill_holes=own_words.checked(_careful(engine), listed) if meeting else None,
                 speech=speech_finder(engine),
-                by_channel=mode == "meeting" and self._channels_apart(),
+                by_channel=channel_mode == "separate",
+                adaptive_channels=channel_mode == "adaptive",
                 meeting=mode == "meeting",
                 preview=transcribe_samples if mode in {"meeting", "note"} else None,
                 poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
@@ -2798,11 +2813,11 @@ class TalkiesService:
         LOG.warning("%s isn't connected; recording with the system default microphone", chosen)
         notify("Using the system default microphone", f"{chosen} isn’t connected", urgency="low")
 
-    def _channels_apart(self) -> bool:
-        """Whether a meeting's microphone and call are transcribed each by itself
-        (``behavior.separate_channels``); otherwise mixed, as by default."""
-
-        return bool(self.config.behavior.separate_channels)
+    def _channel_mode(self) -> str:
+        behavior = self.config.behavior
+        if not behavior.separate_channels:
+            return "mixed"
+        return "adaptive" if behavior.adaptive_channels else "separate"
 
     def _live_dictation(
         self,
@@ -2850,11 +2865,7 @@ class TalkiesService:
             "live": True,
             **({"way": way} if isinstance(live, whole.WholeTranscript) else {}),
             **(tries.noted() if tries is not None else {}),
-            **(
-                {"channels": "separate" if live.by_channel else "mixed"}
-                if active.mode == "meeting"
-                else {}
-            ),
+            **(_channel_details(live) if active.mode == "meeting" else {}),
             "segments": [segment.as_dict() for segment in segments],
         }
         # A meeting is read line by line; a dictation or note is one text.
@@ -5765,7 +5776,7 @@ class TalkiesService:
                         model_turns.InTurns(engine, self.model_turns.turn),
                         path,
                         item,
-                        by_channel=self._channels_apart(),
+                        channel_mode=self._channel_mode(),
                     )
                 notice = notice or getattr(engine, "notice", None)
                 if notice:
@@ -7140,7 +7151,7 @@ class TalkiesService:
             try:
                 with own_words.listening_for(self._words_to_hear(item)):
                     raw_text, metadata = _transcribe_again(
-                        self._alternate[1], path, item, by_channel=self._channels_apart()
+                        self._alternate[1], path, item, channel_mode=self._channel_mode()
                     )
             finally:
                 self._alternate_used = time.monotonic()

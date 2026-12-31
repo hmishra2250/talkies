@@ -301,6 +301,18 @@ function failedMeeting(item) {
 
 /* ---------- Transcript ---------- */
 
+function channelNote(item) {
+  const meta = item.metadata;
+  if (item.mode !== "meeting" || meta?.channels !== "adaptive") return "";
+  const count = meta.adaptive_chunks;
+  const split = Number.isSafeInteger(count) && count > 0;
+  const echo = meta.adaptive_echo === true;
+  const what = split
+    ? `Talkies transcribed the mic and call separately for ${fmt(count)} ${plural(count, "passage")}.`
+    : "Talkies used mixed audio throughout.";
+  return `<p class="why">${what}${echo ? " It detected echo and kept the rest of the call mixed." : ""}</p>`;
+}
+
 function wordsTab(item) {
   const segments = item.text_only ? [] : item.metadata?.segments || [];
   if (S.editing) {
@@ -321,7 +333,7 @@ function wordsTab(item) {
   const model = item.metadata?.model;
   const facts = [`${fmt(item.words)} ${plural(item.words, "word")}`, model ? esc(modelName(model)) : ""].filter(Boolean).join(" · ");
   const notice = item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : "";
-  paint("mt-foot", `${telling ? "" : segments.length ? voicesNote(item) : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${projectNote(item)}${notice}<p class="why">${facts}${item.audio_path && item.metadata?.segments?.length ? ". Click a word to play from it." : ""}</p>`);
+  paint("mt-foot", `${telling ? "" : segments.length ? voicesNote(item) : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${projectNote(item)}${notice}${channelNote(item)}<p class="why">${facts}${item.audio_path && item.metadata?.segments?.length ? ". Click a word to play from it." : ""}</p>`);
 }
 
 /* One person speaking is one turn: their name, then what they said in paragraphs, each with its

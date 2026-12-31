@@ -202,6 +202,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
             *,
             fill_holes=None,
             by_channel=False,
+            adaptive_channels=False,
             preview=None,
             poll_seconds=2.0,
             tries=None,
