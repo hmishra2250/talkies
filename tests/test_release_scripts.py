@@ -3,6 +3,7 @@ pretend gh: nothing here reaches GitHub or a keychain."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import shutil
@@ -45,9 +46,22 @@ def _module(name: str):
 def files(tmp_path) -> Path:
     folder = tmp_path / "files"
     folder.mkdir()
-    for name in ("Talkies-0.1.0+9.gabc-arm64-adhoc.dmg", "talkies_0.1.0+9.gabc_amd64.deb"):
+    for name in (
+        "Talkies-0.1.0+9.gabc-arm64.dmg",
+        "talkies_0.1.0+9.gabc_amd64.deb",
+        "talkies_local-0.1.0-py3-none-any.whl",
+        "Talkies-constraints.txt",
+        "THIRD-PARTY-LICENCES-mac.txt",
+        "THIRD-PARTY-LICENCES-ubuntu.txt",
+        "sbom.cdx.json",
+    ):
         (folder / name).write_text("package")
-    (folder / "SHA256SUMS.txt").write_text("sums")
+    (folder / "SHA256SUMS.txt").write_text(
+        "".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+            for path in sorted(folder.iterdir())
+        )
+    )
     return folder
 
 
@@ -93,7 +107,7 @@ def test_a_release_tag_names_the_version_in_the_code(tag, accepted) -> None:
 def test_a_new_release_is_only_ever_a_draft(github, files) -> None:
     code, said = github(None, "v0.1.0", files)
     assert code == 0 and said.startswith("release create v0.1.0 --draft --verify-tag --title")
-    assert "--prerelease" not in said and "adhoc.dmg" in said
+    assert "--prerelease" not in said and "arm64.dmg" in said
     code, said = github(None, "v0.1.0-preview.3", files)
     assert code == 0 and "--draft --verify-tag --prerelease --title Talkies 0.1.0 preview 3" in said
 
@@ -306,6 +320,15 @@ def test_a_package_nobody_has_set_up_yet_hears_too(tmp_path) -> None:
 def test_a_release_without_checksums_is_not_drafted(github, files) -> None:
     (files / "SHA256SUMS.txt").unlink()
     assert github(None, "v0.1.0", files) == (1, "")
+
+
+def test_a_changed_release_never_reaches_github(github, files) -> None:
+    (files / "talkies_0.1.0+9.gabc_amd64.deb").write_text("changed after checking")
+    assert github(None, "v0.1.0", files) == (1, "")
+
+
+def test_packages_cannot_be_drafted_under_another_version(github, files) -> None:
+    assert github(None, "v0.2.0", files) == (1, "")
 
 
 def test_without_signing_secrets_the_build_is_ad_hoc_and_with_some_it_stops(tmp_path) -> None:

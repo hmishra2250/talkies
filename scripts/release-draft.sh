@@ -7,7 +7,8 @@
 set -euo pipefail
 
 TAG="${1:?}" FOLDER="${2:?}" NOTES="${3:?}"
-[[ -s "$FOLDER/SHA256SUMS.txt" ]] || { echo "no SHA256SUMS.txt in $FOLDER" >&2; exit 1; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+python3 "$HERE/check-release.py" "$FOLDER" "$TAG" >&2
 preview=()
 title="Talkies ${TAG#v}"
 if [[ "$TAG" == *-* ]]; then

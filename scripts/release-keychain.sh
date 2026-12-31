@@ -2,7 +2,8 @@
 # For release.yml: put the Developer ID certificate and the notary's password, both from secrets in
 # the environment, in a new keychain at PATH, and print what package-macos.sh needs as
 # "identity=..." and "keychain=...". With none of the secrets set it prints nothing, and the build
-# is signed ad hoc; with only some, it fails and names the missing ones.
+# is signed ad hoc for manual rehearsals; tag builds require signing. With only some
+# secrets, it fails and names the missing ones.
 #
 # It changes the keychain search list of the account it runs in, so it runs in GitHub's throwaway
 # machines alone. On your own Mac the login keychain holds these (docs/distribution.md).
@@ -14,6 +15,10 @@ for name in CERTIFICATE CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PA
   [[ -n "${!name:-}" ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -eq 5 ]]; then
+  if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+    echo "Tagged releases require all five signing secrets in the release environment" >&2
+    exit 1
+  fi
   echo "No signing secrets: signing ad hoc" >&2
   exit 0
 fi

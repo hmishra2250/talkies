@@ -6,7 +6,17 @@
 #   scripts/check-dmg.sh dist/Talkies-<build>-arm64.dmg
 set -euo pipefail
 
+die() { printf 'check-dmg: %s\n' "$*" >&2; exit 1; }
+RELEASE=false
+if [[ "${1:-}" == --release ]]; then
+  RELEASE=true
+  shift
+fi
 DMG="${1:?check-dmg.sh needs a disk image}"
+[[ $# -eq 1 ]] || die "give exactly one disk image"
+if [[ "$RELEASE" == true && "$DMG" == *-adhoc.dmg ]]; then
+  die "a release requires Developer ID signing and notarization; this image is ad hoc"
+fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 WORK="$(mktemp -d)"
 VOLUME="$WORK/volume"
@@ -16,7 +26,6 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
-die() { printf 'check-dmg: %s\n' "$*" >&2; exit 1; }
 
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$VOLUME" "$DMG"
 APP="$VOLUME/Talkies.app"
@@ -27,6 +36,9 @@ codesign --verify --deep --strict "$APP" || die "the signature is broken"
 if [[ "$DMG" == *-adhoc.dmg ]]; then
   echo "Signed ad hoc: macOS will warn whoever opens it"
 else
+  identity="$(codesign --display --verbose=2 "$APP" 2>&1)" || die "cannot read its signing identity"
+  grep -q '^Authority=Developer ID Application: ' <<<"$identity" || die "no Developer ID Application signature"
+  grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$' <<<"$identity" || die "no Apple developer team"
   # What Gatekeeper says of a download, and the ticket that lets it say so offline.
   said="$(spctl -a -vv -t exec "$APP" 2>&1)" || die "Gatekeeper refuses it: $said"
   grep -q "source=Notarized Developer ID" <<<"$said" || die "not notarized: $said"
