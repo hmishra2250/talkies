@@ -151,11 +151,14 @@ def _heading(line: str) -> tuple[str, str, int] | None:
 
 
 def _kind(label: str) -> str | None:
-    """What a heading's section holds: "decisions", "actions", "both", "others", or None when it
-    may as well be a topic or a person."""
+    """The section type, or None for a possible topic or person within a section."""
 
     label = re.sub(r"^[^\w(]*(?:\d+[.)]\s*)?[^\w(]*", "", label.casefold())
     label = re.sub(r"\s*\([^)]*\)$", "", label).strip(" *_.")
+    # A model may put a checkbox on an uncertain quote. Keep it out of the fallback
+    # that treats ungrouped checkboxes as tasks when there is no Action items section.
+    if label in {"check recording", "check the recording"}:
+        return "review"
     parts = [label, *re.split(r"\s*(?:[&+/,]|\band\b)\s*", label)]
     decisions = any(_DECISIONS.fullmatch(part) for part in parts)
     actions = any(_ACTIONS.fullmatch(part) for part in parts)
@@ -223,8 +226,10 @@ def _row(columns: list[str], line: str) -> tuple[str, bool | None]:
 
 
 def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
-    """The items of a write-up, in order: (line number, "decisions" | "actions" | None for any
-    other section, the text, whether it is ticked or None without a checkbox).
+    """The items of a write-up, in order: (line number, section type, text, checkbox state).
+
+    The type is "decisions", "actions", "review", or None for any other section.
+    Checkbox state is None for a line without a checkbox.
 
     A section goes on under a heading that may be a topic or a person in it, and ends at one that
     is a section's own: by its name (_kind), or a "#" heading no deeper than the section's unless
@@ -408,7 +413,7 @@ def sections(summary: str) -> dict[str, list[tuple[str, bool]]]:
 
     A heading is a Markdown heading, a bold line ("**Decisions**"), or a label line
     ("Decisions:"); the items are the bullets, table rows and sentences under it until the next
-    section (_items). With no action items heading, any "- [ ]" checklist line counts as one.
+    section (_items). With no action items heading, ungrouped checklist lines count as tasks.
     """
 
     items = list(_items(summary))

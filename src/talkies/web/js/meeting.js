@@ -222,11 +222,27 @@ function moreMenu(item) {
 
 /* ---------- its title and its facts ---------- */
 
+// Read the suggestion from the current notes. Editing, undo and redaction never
+// leave a second copy of an unaccepted title behind.
+function suggestedMeetingTitle(item) {
+  const about = item.metadata || {};
+  if (item.mode !== "meeting" || item.status === "cancelled" || item.status === "failed" ||
+      about.title || about.calendar?.title || item.summary_stale || about.summary_partial ||
+      about.summary_template !== "general" || S.writing.includes(item.id)) return "";
+  const lines = String(about.summary || "").trim().split(/\r?\n/);
+  const title = lines[0].match(/^# +(.+)$/)?.[1].trim();
+  if (!title || title.length > 120 || !lines.slice(1).some((line) => line.trim())) return "";
+  if (/[<>\[\]*`\u0000-\u001f\u202a-\u202e\u2066-\u2069]|https?:\/\//i.test(title)) return "";
+  return /^(?:summary|meeting|meeting (?:summary|notes)|notes|title|key points|decisions|action items)\s*:?$/i.test(title) ? "" : title;
+}
+
 function meetingHead(item) {
   if (S.titleEdit?.id === item.id) {
     return `<form class="mt-rename" data-form="title"><input name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"></form>`;
   }
-  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button></h2>`;
+  const title = suggestedMeetingTitle(item);
+  const offer = title ? `<button type="button" class="link mt-suggestion" data-action="mt-use-title" data-id="${item.id}" data-value="${esc(title)}">Use “${esc(title)}” as title</button>` : "";
+  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button></h2>${offer}`;
 }
 
 // "Priya, Leo and 2 more"; "3 voices" while nobody has a name.
@@ -564,6 +580,17 @@ async function meetingAction(action, target, event) {
     startEditing(shownItem());
     updateMeeting();
     nodes.page.querySelector('[data-input="draft"]')?.focus();
+  } else if (action === "mt-use-title") {
+    const item = shownItem();
+    if (!item || Number(target.dataset.id) !== item.id || S.titleEdit) return true;
+    const title = suggestedMeetingTitle(item);
+    if (!title || title !== target.dataset.value || target.disabled) return true;
+    target.disabled = true;
+    try {
+      await saveTitle(item.id, title);
+    } finally {
+      target.disabled = false;
+    }
   } else if (action === "title-edit") {
     S.titleEdit = { id: shownItem().id, text: String(shownItem().metadata?.title || "") };
     updateMeeting();

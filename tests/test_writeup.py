@@ -73,6 +73,17 @@ def test_every_template_asks_for_grounded_notes() -> None:
         instructions("nope")
 
 
+def test_general_writeup_requests_a_title_and_separates_uncertainty_from_tasks() -> None:
+    from talkies.templates import resolve
+
+    request = resolve("general").prompt()
+    assert request == instructions("general")
+    assert "neutral title" in request and "**Open questions**" in request
+    assert "**Check recording**" in request and "exact quote" in request
+    assert "Keep that uncertainty out of confirmed tasks and decisions" in request
+    assert "**Check recording**" not in instructions("standup")
+
+
 def test_the_write_up_goes_above_the_notes_and_replaces_an_older_one(tmp_path) -> None:
     note = tmp_path / "m.md"
     note.write_text(
