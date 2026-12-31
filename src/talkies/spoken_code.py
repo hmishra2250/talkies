@@ -139,6 +139,7 @@ _COMMAND_LINES = _one_of(
     " docker podman kubectl helm terraform ls cd rm cp mv cat grep rg sed awk tar find chmod chown"
     " curl wget ssh scp rsync brew apt tail head sort wc xargs tmux claude codex gh psql sqlite3"
     " ffmpeg java javac gcc clang swift ruby rails bundle systemctl journalctl kill ps du df mkdir"
+    " ip iptables ip6tables"
 )
 
 _EXTENSIONS = _one_of(
@@ -160,6 +161,9 @@ _APART = re.compile(
     r"\bdot (?P<name>git ignore|get ignore|git hub|docker ignore|editor config|vs code|z shrc"
     r"|es lintrc|[a-z] [a-z](?: [a-z]){0,2})\b",
     re.IGNORECASE,
+)
+_SCHEME_APART = re.compile(
+    r"\b(?P<name>h t t p(?: s)?|w s(?: s)?|f t p) (?=colon slash slash\b)", re.I
 )
 # How Parakeet writes "dot git ignore", now and then.
 _GET_IGNORE = re.compile(r"(?<!\w)\.get ?ignore\b", re.IGNORECASE)
@@ -242,6 +246,7 @@ def spoken_code(text: str, *, names: Container[str] | None = None) -> str:
 def write_code(text: str, *, names: Container[str] | None = None) -> str:
     """spoken_code, with signs left around marks that text.py must not close up ("git add .")."""
 
+    text = _emails(text)
     text = _GET_IGNORE.sub(".gitignore", text)
     if not _TRIGGER.search(text) and not _CAPS_NAME.search(text):
         return text
@@ -377,7 +382,10 @@ def _belongs(words: list[str], at: int, following: str, announced: bool) -> bool
 
 # ---- flags ---------------------------------------------------------------------------------------
 
-_DASHES = re.compile(r"\b(?:dash dash|double[ -]dash)(?P<bare>(?: dash dash)?) ", re.IGNORECASE)
+_DASHES = re.compile(
+    r"\b(?:dash dash|double[ -]dash)(?P<bare>(?: (?:dash dash|double[ -]dash))?) ",
+    re.IGNORECASE,
+)
 _VALUE = re.compile(r" equals (?P<value>[\w./:@-]+)", re.IGNORECASE)
 _DASH = re.compile(r"\bdash (?P<letters>[A-Za-z]{1,3})(?=$|[ .,;:!?\n])", re.IGNORECASE)
 _LETTER_GROUPS = _one_of("la al rf fr xe xzf czf zxf it lah aux nr ri rn pr av avz sl fl")
@@ -438,7 +446,7 @@ def _flags(text: str) -> str:
             return match.group()
         if not set(before) & _COMMAND_LINES and not (before and before[-1].startswith("-")):
             return match.group()
-        return f"-{letters}"
+        return f"-{match['letters']}"
 
     return _DASH.sub(short, text)
 
@@ -499,8 +507,9 @@ def _joined(text: str) -> str:
     def together(match: re.Match[str]) -> str:
         name = match["name"].replace(" ", "").casefold()
         name = "gitignore" if name == "getignore" else name
-        return f"dot {name}" if name in _EXTENSIONS | _DOT_FILES else match.group()
+        return f"dot {name}" if name in _EXTENSIONS | _DOMAINS | _DOT_FILES else match.group()
 
+    text = _SCHEME_APART.sub(lambda m: m["name"].replace(" ", "").lower() + " ", text)
     text = _APART.sub(together, text)
     # Keep consecutive spoken digits together only after a connector. The
     # original text survives unless the entire stretch becomes a path.
@@ -732,6 +741,84 @@ def _segment(piece: _Piece, at: int, keys: list[str], joints: list[str | None]) 
     if piece.key in _USUAL_FOLDERS and "/" in joints:
         return piece.key
     return piece.text
+
+
+# ---- email addresses -----------------------------------------------------------------------------
+
+_EMAIL_PART = r"(?:[A-Za-z](?: [A-Za-z]){1,63}(?![A-Za-z0-9])|[A-Za-z0-9]{1,64})"
+_EMAIL_LOCAL = rf"{_EMAIL_PART}(?:(?: (?:dot|underscore|dash|hyphen|plus) |[._+-]){_EMAIL_PART})*"
+_EMAIL_DOMAIN = rf"{_EMAIL_PART}(?:(?: (?:dot|dash|hyphen) |[.-]){_EMAIL_PART})+"
+_EMAIL_AT = re.compile(r" at ", re.I)
+_EMAIL_LEFT = re.compile(rf"(?<![\w@./-])(?P<local>{_EMAIL_LOCAL})$", re.I)
+_EMAIL_RIGHT = re.compile(rf"(?P<domain>{_EMAIL_DOMAIN})(?![\w@-])", re.I)
+_EMAIL_LEAD = re.compile(
+    r"\b(?:(?:email|e-mail|mail|contact|copy|cc|bcc)(?: to)?"
+    r"|(?:send|email|e-mail|mail|copy) [^.?!\n@]{0,60}\bto"
+    r"|(?:(?:email|e-mail) )?address(?: is)?|inbox(?: is)?)[ :]+$",
+    re.I,
+)
+_EMAIL_TLDS = _DOMAINS | _one_of("edu gov mil int uk us ca au in de fr info biz me tech")
+_EMAIL_CONNECTOR = re.compile(r" (dot|underscore|dash|hyphen|plus) ", re.I)
+_EMAIL_SYMBOLS = {"dot": ".", "underscore": "_", "dash": "-", "hyphen": "-", "plus": "+"}
+
+
+def _emails(text: str) -> str:
+    """Explicitly spelled addresses, with a cue before a single ordinary name.
+
+    A normal phrase such as "look at example dot com" still goes through path rules.
+    Multiword names are not guessed. Spelled letters and separators identify the boundaries.
+    """
+
+    if " at " not in text.casefold():
+        return text
+
+    out: list[str] = []
+    position = 0
+    for at in _EMAIL_AT.finditer(text):
+        # Bound failed searches too. A valid 64-character local part and 253-character
+        # domain fit these windows even when every separator and letter is spoken.
+        left = _EMAIL_LEFT.search(text, max(position, at.start() - 768), at.start())
+        right = _EMAIL_RIGHT.match(text, at.end(), min(len(text), at.end() + 2048))
+        if left is None or right is None:
+            continue
+        local, domain = left["local"], right["domain"]
+        before = text[max(0, left.start() - 80) : left.start()]
+        if left.start():
+            lead = _EMAIL_LEAD.search(before)
+            if lead is None:
+                continue
+            cue = lead.group().strip().casefold()
+            if cue in _one_of("email e-mail mail contact copy address inbox") and _ARTICLE.search(
+                before[: lead.start()]
+            ):
+                continue  # "the mail arrived at ..." is not an address to write
+        if re.fullmatch(r"[A-Za-z0-9]+", local) and (
+            not before or local.casefold() in _SMALL | _BEFORE_PATH | _COMMAND_LINES | _VERBS
+        ):
+            continue
+
+        def component(value: str) -> str:
+            value = _EMAIL_CONNECTOR.sub(lambda m: _EMAIL_SYMBOLS[m[1].casefold()], value)
+            return value.replace(" ", "").lower()
+
+        local, domain = component(local), component(domain)
+        labels = domain.split(".")
+        if (
+            not 1 <= len(local) <= 64
+            or len(domain) > 253
+            or labels[-1] not in _EMAIL_TLDS
+            or any(
+                not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+                for label in labels
+            )
+            or local.startswith(".")
+            or local.endswith(".")
+            or ".." in local
+        ):
+            continue
+        out.append(text[position : left.start()] + f"{local}@{domain}")
+        position = right.end()
+    return "".join(out) + text[position:]
 
 
 # ---- symbols -------------------------------------------------------------------------------------
