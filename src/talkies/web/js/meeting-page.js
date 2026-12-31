@@ -1,7 +1,7 @@
 "use strict";
 
 function updateMeetings() {
-  if (S.live?.active) stopSoundCheck();
+  if (S.live?.active || S.live?.finishing) stopSoundCheck();
   if (meetingShape() !== S.mtgShape) {
     mountMeetings();
     return;
@@ -13,25 +13,26 @@ function updateMeetings() {
   const cap = region("mtg-cap");
   const acts = region("mtg-acts");
   if (cap) {
-    cap.textContent = live.active
+    cap.textContent = live.finishing ? "Recording stopped. The transcript is being saved." : live.active
       ? "Transcribed on this device as it happens."
       : "Talkies doesn’t notify other participants. Tell them before recording and get any permission you need.";
   }
   if (acts) {
-    const html = live.active
+    const html = live.finishing ? "" : live.active
       ? `${pauseButton(Boolean(live.paused))}<button type="button" class="btn pri" data-action="mtg-stop">Stop and save</button>`
       : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} call` : "Record a meeting"}</button>`;
     draw(acts, html);
   }
-  if (live.active) {
-    paint("mtg-assist", askPanel("Ask about this meeting"));
+  if (live.active || live.finishing) {
+    updateLiveTranscriptStatus("mtg", live);
+    if (live.active) paint("mtg-assist", askPanel("Ask about this meeting"));
     const title = region("mtg-title");
-    if (title) draw(title, `${recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`);
+    if (title) draw(title, `${live.finishing ? "" : recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`);
     const brief = region("mtg-brief");
     if (brief) draw(brief, live.brief ? briefCard(live.brief, "Before this meeting") : "");
     const clock = region("mtg-clock");
     if (clock) {
-      const pending = Number(live.pending_seconds || 0);
+      const pending = live.finishing ? 0 : Number(live.pending_seconds || 0);
       clock.textContent = `${live.paused ? "Paused at " : ""}${fmtDur(live.elapsed)}${pending >= 4 ? `, catching up ${Math.round(pending)} s` : ""}`;
     }
     const lines = region("mtg-lines");
@@ -53,7 +54,7 @@ function updateMeetings() {
     ) {
       notesBox.value = live.notes || "";
     }
-    updateLiveSpeakers("mtg-speakers", live);
+    if (live.active) updateLiveSpeakers("mtg-speakers", live);
   } else {
     paintSoundCheck();
     const idle = region("mtg-idle");

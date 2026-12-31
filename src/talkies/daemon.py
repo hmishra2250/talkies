@@ -683,10 +683,11 @@ def _transcribe_again(
                     fill_holes=_careful(transcriber),
                     speech=speech_finder(transcriber),
                     by_channel=by_channel,
+                    meeting=True,
                     parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
-                segments = live.finish()  # the whole file as one piece: no step() first
-                if segments:
+                segments = live.finish()  # read the saved file with the same meeting cuts
+                if live.healthy and segments:
                     offset, channels, rate = found
                     frames = (path.stat().st_size - offset) / (2 * channels)
                     config = getattr(transcriber, "config", None)
@@ -2953,6 +2954,22 @@ class TalkiesService:
         active = self.active
         live = active.live if active else None
         detected = self.meeting_watcher.current.app if self.meeting_watcher.current else None
+        display_request = include_partial and since_seconds is None and after_segment is None
+        if active is None and display_request:
+            # Finishing can dispose the live worker and speaker tracker. Keep the last stable
+            # UI view, without touching either of them or sharing an ended meeting through MCP.
+            with self._capture_lock:
+                if self.active is None:
+                    for ended in reversed(self._finishing):
+                        if ended.mode != "meeting" or ended.live_display is None:
+                            continue
+                        return {
+                            **ended.live_display,
+                            "active": False,
+                            "finishing": True,
+                            "elapsed": ended.recorded or ended.live_display["elapsed"],
+                            "detected": detected,
+                        }
         # Only a meeting or voice note is shown or handed over: a dictation or a spoken
         # Command Mode instruction is the user's own input, not something to share.
         if active is None or live is None or active.mode not in SHAREABLE_MODES:
@@ -2974,12 +2991,7 @@ class TalkiesService:
         # are of no use to the window or an assistant, and are left out as when saved.
         # Only an open meeting display leases speculative work. Incremental readers,
         # copying, chat and storage use the same stable timeline as before.
-        display = (
-            include_partial
-            and active.mode == "meeting"
-            and since_seconds is None
-            and after_segment is None
-        )
+        display = display_request and active.mode == "meeting"
         everything, drafts = live.display_segments() if display else (live.segments(), [])
         if after_segment is not None:
             chosen = everything[max(0, after_segment) :]
@@ -3004,7 +3016,7 @@ class TalkiesService:
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
         segments = pauses.marked(segments, active.pauses.gaps, whole=everything)
         shown_voices = _without_voiceprints(voices or {})
-        return {
+        response = {
             "ok": True,
             "active": True,
             "mode": active.mode,
@@ -3050,6 +3062,39 @@ class TalkiesService:
             **({"calendar": active.calendar} if active.calendar else {}),
             **({"brief": self._shown_brief(active.brief)} if active.brief else {}),
         }
+        if display:
+            if hasattr(live, "preview_status"):
+                response["draft_captions"] = bool(live.preview_status()["enabled"])
+            engine = active.transcriber or self.transcriber
+            model = _model_label(getattr(getattr(engine, "config", None), "model", None))
+            if model:
+                response["speech_model"] = model
+                if hasattr(engine, "loaded"):
+                    response["speech_model_ready"] = bool(engine.loaded)
+            # Assignment shares stop's capture lock: a cancelled recording cannot acquire a
+            # new retained view after _end_active clears it. Drafts never survive the stop.
+            with self._capture_lock:
+                if self.active is active:
+                    active.live_display = {
+                        key: response[key]
+                        for key in (
+                            "ok",
+                            "mode",
+                            "started_at",
+                            "elapsed",
+                            "segments",
+                            "text",
+                            "voices",
+                            "private",
+                            "app",
+                            "speech_model",
+                            "speech_model_ready",
+                        )
+                        if key in response
+                    }
+                    if active.calendar and active.calendar.get("title"):
+                        active.live_display["calendar"] = {"title": active.calendar["title"]}
+        return response
 
     def _check_system_audio_permission(self) -> None:
         """Say so when only the microphone side of a meeting can be recorded."""
@@ -4200,6 +4245,8 @@ class TalkiesService:
     ) -> turns.Turn | dict[str, Any]:
         """_end(), with the capture lock held."""
 
+        if cancelled:
+            active.live_display = None
         if active.mode == "command":
             clock = time.perf_counter()
             path = self._stop_command(active, cancelled=cancelled)
@@ -4280,8 +4327,10 @@ class TalkiesService:
     def _let_go(self, active: ActiveRecording, *, cancelled: bool) -> None:
         """Nothing more is done with a recording, however it ended."""
 
-        if active in self._finishing:
-            self._finishing.remove(active)
+        with self._capture_lock:
+            active.live_display = None
+            if active in self._finishing:
+                self._finishing.remove(active)
         # Answered by now, or never: the agent isn't left waiting.
         self.questions.settle(active.question, cancelled=cancelled)
         if not active.history_saved:  # not even a row to transcribe it again from
@@ -6407,7 +6456,11 @@ class TalkiesService:
             voice = "them-1"
             voices = {voice: {"name": None, "seconds": None, "embedding": None}}
             for segment in segments:
-                if segment.get("speaker") == "them" and not segment.get("voice"):
+                if (
+                    segment.get("speaker") == "them"
+                    and not segment.get("voice")
+                    and not segment.get("attribution")
+                ):
                     segment["voice"] = voice
         if voice not in voices:
             raise ValueError(f"No speaker {voice} in this meeting")

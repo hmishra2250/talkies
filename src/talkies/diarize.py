@@ -1187,6 +1187,9 @@ def dissolve_mixtures(result: dict[str, Any], prints: Any, alone: list[float]) -
     return {**result, "turns": turns, "voices": voices}
 
 
+ATTRIBUTION_COMPETITION = 0.8  # rival coverage relative to the leading voice is ambiguous
+
+
 def assign(
     segments: list[dict[str, Any]], turns: list[list[float]], *, side: str = "them"
 ) -> list[dict[str, Any]]:
@@ -1194,36 +1197,56 @@ def assign(
 
     A segment no turn overlaps takes the nearest turn within a second (the transcriber and the
     segmentation model place the edges of speech a little differently); otherwise it keeps no
-    voice and is shown by its side alone. Equal competing voices or nearest turns also
-    keep the side alone.
+    voice and is shown by its side alone. Near-equal competing voices keep an explicit
+    attribution warning, including brief interruptions that must not join another voice.
     """
 
     from .live import split_segment
 
-    def heard_most(start: float, end: float, *, nearest: bool) -> int | None:
-        heard: dict[int, float] = {}
+    def heard_most(start: float, end: float, *, nearest: bool) -> int | str | None:
+        spans: dict[int, list[tuple[float, float]]] = {}
         for turn_start, turn_end, voice in turns:
-            overlap = min(end, turn_end) - max(start, turn_start)
-            if overlap > 0:
-                heard[int(voice)] = heard.get(int(voice), 0.0) + overlap
+            first, last = max(start, turn_start), min(end, turn_end)
+            if first < last:
+                spans.setdefault(int(voice), []).append((first, last))
+        # A detector can return intersecting intervals of the same voice. Count their
+        # union once, or duplicate windows can outweigh another person speaking over it.
+        for voice, intervals in spans.items():
+            merged: list[tuple[float, float]] = []
+            for first, last in sorted(intervals):
+                if merged and first <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(last, merged[-1][1]))
+                else:
+                    merged.append((first, last))
+            spans[voice] = merged
+        heard = {voice: sum(b - a for a, b in intervals) for voice, intervals in spans.items()}
         if heard:
             ranked = sorted(heard, key=heard.get, reverse=True)
-            if len(ranked) > 1 and math.isclose(
-                heard[ranked[0]], heard[ranked[1]], rel_tol=1e-6, abs_tol=1e-6
-            ):
-                return 0
+            if len(ranked) > 1 and heard[ranked[1]] >= ATTRIBUTION_COMPETITION * heard[ranked[0]]:
+                shared = sum(
+                    max(0.0, min(b, d) - max(a, c))
+                    for a, b in spans[ranked[0]]
+                    for c, d in spans[ranked[1]]
+                )
+                # Adjacent turns can nearly tie within a word's timing window. A
+                # substantial simultaneous interval distinguishes overlap from that tie.
+                if shared >= max(0.02, 0.1 * heard[ranked[1]]):
+                    return "overlap"
+                return "uncertain"
             return ranked[0]
         if not nearest:
-            return None  # no evidence, distinct from competing voices (0)
+            return None
         distances = [
             (max(turn_start - end, start - turn_end), int(v)) for turn_start, turn_end, v in turns
         ]
         gap, voice = min(distances)
-        if gap > 1.0 or any(
-            other != voice and math.isclose(distance, gap, rel_tol=1e-6, abs_tol=1e-6)
+        if gap > 1.0:
+            return None
+        if any(
+            other != voice and math.isclose(distance, gap, rel_tol=1e-6, abs_tol=0.05)
             for distance, other in distances
         ):
-            return 0
+            return "uncertain"
         return voice
 
     out = []
@@ -1233,6 +1256,7 @@ def assign(
             out.append(item)  # the other side's voices are left as they are
             continue
         item.pop("voice", None)
+        item.pop("attribution", None)
         if not turns:
             out.append(item)
             continue
@@ -1247,15 +1271,20 @@ def assign(
                 heard_most(float(a), float(b), nearest=False)
                 for a, b in zip(words, ends, strict=True)
             ]
-            if 0 in labels:
-                # A tie is positive evidence of ambiguity: a stretch of it stays without a
-                # voice. A word or two goes with the line it is in.
-                pieces = split_segment(item, [label or None for label in labels], smooth=False)
+            if any(isinstance(label, str) for label in labels):
+                # A warning is a real label to the splitter, so even one ambiguous
+                # word keeps its own times instead of taking its neighbour's name.
+                pieces = split_segment(item, labels, smooth=False)
             elif len({label for label in labels if label}) > 1:
-                pieces = [(piece, label or whole) for piece, label in split_segment(item, labels)]
+                pieces = [
+                    (piece, label or whole)
+                    for piece, label in split_segment(item, labels, smooth=False)
+                ]
         for piece, voice in pieces:
             piece.pop("voice", None)
-            if voice:
+            if isinstance(voice, str):
+                piece["attribution"] = voice
+            elif voice:
                 piece["voice"] = f"{side}-{voice}"
             out.append(piece)
     return out
@@ -1404,7 +1433,14 @@ def label_only_mic(
                 "embedding": prints[key],
             }
     if not names:
-        return segments, {}
+        # Short or unidentified voices can still be audibly simultaneous. Keep that
+        # warning without turning them into a named person on either side.
+        return [
+            {k: v for k, v in piece.items() if k != "voice"}
+            if piece.get("speaker") == "mic"
+            else piece
+            for piece, _key in placed
+        ], {}
     out = []
     for piece, key in placed:
         if piece.get("speaker") != "mic":

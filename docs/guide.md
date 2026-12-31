@@ -2107,7 +2107,9 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
 - **The model for meetings.** Settings › Meetings › **Transcribe meetings with** chooses the speech
   model for meetings apart from dictation's (`transcription.meeting_model`; empty, the default, is
   **Same as dictation**). It transcribes the meeting while it records, when it is saved and, if that
-  failed, on **Try again**; voice notes stay on dictation's model. A choice made during a
+  failed, on **Try again**. Voice notes usually use the dictation model. If you use a Cohere
+  model for dictation, meetings and voice notes use the meeting model, which defaults to
+  Parakeet v3 in that case. A choice made during a
   meeting applies from the next one. On a Linux computer with an NVIDIA GPU, say, dictation can stay
   on Whisper on the GPU, which is faster, while meetings use Parakeet v3 on the CPU, which made far
   fewer mistakes than Whisper `small.en` on three recorded calls (there on a Mac; see the README's
@@ -2115,7 +2117,7 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   loads when a meeting first needs it, beside dictation's (Parakeet on the CPU holds about 1 GB),
   and is let go with it when the model's memory is released; the same model chosen for both is
   loaded once. One not downloaded is offered with its size; until it is here, or if it can't load,
-  meetings use dictation's model, and a notification, Settings and History say so. History's
+  meetings can use a compatible dictation model. Check Settings for the fallback in use. History's
   **Model** and the meeting's Markdown note ("Transcribed with: Parakeet v3") name the model that
   transcribed it.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
@@ -2203,9 +2205,25 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   carefully, and the names you typed stay with their voices. It uses one core at most, at a low
   priority, but about 0.7 GB of memory while the meeting records, which is why it is off
   by default.
-- **Lines.** A line is split where the speaker changes (Parakeet times each word), but a reply of
-  a word or two over someone else stays in their line, and so does a word too quiet or too mixed
-  to say whose it is.
+- **Lines.** With word times, Talkies can split a line when the speaker changes. When two
+  voices are hard to tell apart, you may see **Overlapping voices** or **Speaker unclear**.
+  These passages keep their words and time so you can check them.
+- **Review a passage.** Open a saved meeting's transcript and use the menu beside a paragraph
+  to choose **Review passage**. An uncertain passage also has its own review button. Choose
+  the timed line, listen if the audio is available, and edit the words or select a known
+  speaker from the same recording source. **Apply correction** updates just that line.
+  Use **Undo** to restore it. A new speaker analysis can reassign lines. Existing write-ups
+  can become out of date after a correction.
+  - **Get suggestion** runs on this computer for passages up to 25 seconds. It uses the
+    current meeting model in offline mode. For English on supported Apple silicon Macs,
+    you can also choose an installed Cohere Large model. If Large repeats itself, Talkies
+    tries an installed Parakeet v3 and tells you which model supplied the words.
+    Reviewing a passage leaves your model settings alone.
+  - **Check the sentence break** appears at eligible boundaries. Talkies listens to up to
+    four seconds on either side. It offers a punctuation change only when the surrounding
+    words agree. A speaker change, an uncertain voice or a recording pause can rule it out.
+  - Without audio you can still correct timed lines by hand. If an earlier edit removed
+    the timing or the words no longer line up with it, use the full transcript editor.
 - **No sound from the call.** Turning the Mac's volume down or muting it changes nothing: Talkies
   hears the call before that. The call app's own speaker volume is another matter: at zero, Zoom
   hands over silence, to Talkies too. If the call was heard and is then wholly silent for 20 seconds
@@ -2218,8 +2236,12 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
 - **Cleanup.** Meeting lines keep verbal tics, backtracking, spoken commands, lists and snippets
   as said. "Um" and "uh" are dropped when that switch is on, and your dictionary's spellings
   apply.
-- **Live transcript and notes.** The window's Meetings page shows the transcript as it arrives
-  and a **My notes** box. Your notes are saved with the meeting.
+- **Live transcript and notes.** The Meetings page shows captions and a **My notes** box.
+  Notes are saved with the meeting. Draft words appear as soon as they are available.
+  Repeated words settle visually while the newest words stay in italics. The whole draft
+  can still change. After Stop, the last settled lines stay visible while Talkies finishes.
+  When a passage falls below the normal volume threshold, Talkies can check a louder copy
+  for speech. This leaves the recording and its timing intact.
 - **Ask Claude or ChatGPT mid-call.** ⌃⌘M (Ctrl+Super+M on GNOME) pastes the meeting so far into
   the app you're in, such as a chat box. **Ask About This Meeting** in the menu bar, the Ask
   buttons in the window, or `talkies ask` open Claude or ChatGPT with the conversation and a

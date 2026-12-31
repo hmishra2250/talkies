@@ -1,0 +1,196 @@
+"""A confirmed correction of one saved, timed meeting passage.
+
+The caller holds the service's voice and writing locks and has checked the displayed revision.
+The database checks that revision again when writing; no substring search guesses which repeat
+of a sentence the user selected.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from . import diarize, fixed_lines
+from .live import speaker_label
+from .notefile import fingerprint, summary_before_change
+from .taking_back import CHANGED
+
+MOST = 10_000
+
+
+def _source(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if value in {"you", "mic"} or value.startswith(("you-", "mic-", "room-")):
+        return "mic"
+    if value == "them" or value.startswith("them-"):
+        return "them"
+    return None
+
+
+def _track(segment: Mapping[str, Any]) -> str | None:
+    return (
+        _source(segment.get("heard"))
+        or _source(segment.get("speaker"))
+        or _source(segment.get("voice"))
+    )
+
+
+def voice_choices(metadata: Mapping[str, Any], segment: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Known voices on the passage's physical audio source, also used to validate a choice."""
+
+    voices = metadata.get("voices")
+    if not isinstance(voices, dict):
+        return []
+    source = _track(segment)
+    # Imported mono meetings have no speaker side; only a single known physical source is safe.
+    if source is None and not segment.get("speaker"):
+        sources = {_source(key) for key in voices}
+        if len(sources) == 1:
+            source = sources.pop()
+    if source is None:
+        return []
+    heard_on: dict[str, set[str | None]] = {key: {_source(key)} for key in voices}
+    lines = metadata.get("segments")
+    if isinstance(lines, list):
+        for line in lines:
+            if (
+                isinstance(line, dict)
+                and isinstance(line.get("voice"), str)
+                and line["voice"] in heard_on
+            ):
+                heard_on[line["voice"]].add(_track(line))
+    choices = []
+    for key, details in voices.items():
+        if source not in heard_on[key] or not isinstance(details, dict):
+            continue
+        label = speaker_label({**segment, "voice": key}, voices) or key
+        choices.append({"value": key, "label": label})
+    return choices
+
+
+def _span(lines: list[dict[str, Any]], index: int, text: str) -> tuple[int, int]:
+    """Align the entire ordered text, allowing only presentation differences.
+
+    Matching every token fixes the occurrence even when a sentence repeats. Added/deleted words
+    in an older full-text correction make this unsafe, so those recordings stay untouched.
+    """
+
+    shown = list(re.finditer(r"\S+", text))
+    counts = [len(str(line.get("text") or "").split()) for line in lines]
+    said = [word for line in lines for word in str(line.get("text") or "").split()]
+
+    def plain(word: str) -> str:
+        return (word.strip(fixed_lines.MARKS) or word).casefold()
+
+    if (
+        not all(counts)
+        or len(shown) != len(said)
+        or any(plain(match.group()) != plain(word) for match, word in zip(shown, said, strict=True))
+    ):
+        raise ValueError(
+            "The timed passages no longer match the transcript. Refresh it before editing."
+        )
+    start = sum(counts[:index])
+    return shown[start].start(), shown[start + counts[index] - 1].end()
+
+
+def apply(
+    service: Any,
+    row: Mapping[str, Any],
+    index: int,
+    text: str,
+    voice: str | None = None,
+) -> dict[str, Any]:
+    """Replace precisely one timed passage and return its ordinary text Undo key."""
+
+    try:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("This meeting has no editable timed passages.") from error
+    if (
+        row.get("mode") != "meeting"
+        or row.get("status") != "saved"
+        or not isinstance(metadata, dict)
+        or metadata.get("redacted")
+    ):
+        raise ValueError("This meeting cannot be edited as timed passages.")
+    lines = metadata.get("segments")
+    if (
+        not isinstance(lines, list)
+        or not all(isinstance(line, dict) and isinstance(line.get("text"), str) for line in lines)
+        or not isinstance(index, int)
+        or isinstance(index, bool)
+        or not 0 <= index < len(lines)
+    ):
+        raise ValueError("Choose an existing timed passage.")
+    segment = lines[index]
+    try:
+        start, end = float(segment["start"]), float(segment["end"])
+        valid_time = math.isfinite(start) and math.isfinite(end) and 0 <= start < end
+    except (KeyError, TypeError, ValueError, OverflowError):
+        valid_time = False
+    if not valid_time:
+        raise ValueError("This passage has no valid recording time.")
+    if not isinstance(text, str) or not text.strip() or len(text) > MOST or "\x00" in text:
+        raise ValueError(f"Enter between 1 and {MOST:,} characters for this passage.")
+    text = text.strip()
+    changed = dict(segment)
+    if voice is not None:
+        if not isinstance(voice, str) or voice not in {
+            choice["value"] for choice in voice_choices(metadata, segment)
+        }:
+            raise ValueError("Choose a known voice from the same recording source.")
+        if (
+            segment.get("heard") == "mic"
+            or segment.get("speaker") == "mic"
+            or (_track(segment) == "mic" and voice.startswith("them-"))
+        ):
+            changed = diarize.from_microphone(changed, voice)
+        else:
+            changed["voice"] = voice
+        changed.pop("attribution", None)
+    changed["text"] = text
+    if text != segment.get("text"):
+        changed.pop("words", None)
+    before_text = str(row.get("text") or "")
+    left, right = _span(lines, index, before_text)
+    after_text = (
+        before_text[:left] + text + before_text[right:]
+        if text != segment.get("text")
+        else before_text
+    )
+    if after_text == before_text and changed == segment:
+        return {"ok": True, "undo": ""}
+    after_lines = list(lines)
+    after_lines[index] = changed
+    changes = {
+        "segments": after_lines,
+        fixed_lines.KEPT: fingerprint(after_text),
+        **summary_before_change(dict(row), metadata),
+    }
+    columns = {
+        "text": after_text,
+        "raw_text": row.get("raw_text"),
+        "edited_at": datetime.now().astimezone().isoformat(timespec="microseconds"),
+    }
+
+    def about(current: dict[str, Any]) -> dict[str, Any]:
+        if current != metadata:
+            raise ValueError(CHANGED)
+        return changes
+
+    if not service.store.swap_text(int(row["id"]), row, columns, about, expected=row):
+        raise ValueError(CHANGED)
+    # Construct the exact committed snapshot while the caller retains its locks. A later writer
+    # is checked again by Undo, including on a speaker-only correction with identical text.
+    after = {
+        **row,
+        **columns,
+        "metadata_json": json.dumps({**metadata, **changes}, sort_keys=True),
+    }
+    return {"ok": True, "undo": service.replaced.keep_passage(row, after, index)}

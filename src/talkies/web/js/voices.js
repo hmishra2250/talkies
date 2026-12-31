@@ -6,7 +6,17 @@ function voiceTint(key) {
   return `v${number % 6}`;
 }
 
+function speakerAttribution(seg) {
+  return !seg.voice && ["overlap", "uncertain"].includes(seg.attribution) ? seg.attribution : "";
+}
+
 function speakerLabel(seg, voices) {
+  const attribution = speakerAttribution(seg);
+  if (attribution) {
+    const label = attribution === "overlap" ? "Overlapping voices" : "Speaker unclear";
+    const source = seg.speaker === "them" ? "call" : ["you", "mic"].includes(seg.speaker) ? "mic" : "";
+    return source ? `${label} (${source})` : label;
+  }
   const voice = seg.voice;
   if (voice && voices) {
     const name = (voices[voice]?.name || "").trim();
@@ -31,7 +41,8 @@ function transcriptLines(segments, voices, { copy = false, at = null, play = fal
     const who = speakerLabel(seg, voices);
     const hit = Boolean(at) && who === at.speaker && seg.start >= at.start && seg.end <= at.end;
     const last = turns[turns.length - 1];
-    if (last && !seg.after_pause && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
+    if (last && !seg.after_pause && !speakerAttribution(seg) && !speakerAttribution(last)
+      && last.who === who && last.speaker === seg.speaker && seg.start - last.end <= 20 && last.text.length < 600) {
       last.text += ` ${seg.text}`;
       last.end = seg.end;
       last.parts.push([seg.text, hit]);
@@ -58,7 +69,33 @@ function transcriptLines(segments, voices, { copy = false, at = null, play = fal
 
 // Drafts are display-only. They never join the finalized segments used by Copy, chat or
 // saved history, and their source side is shown without assigning a speaker's identity.
-function partialLines(live) {
+const draftObservations = new WeakMap(); // each open caption surface has its own history
+
+function draftWords(seg, previous, next) {
+  const source = JSON.stringify([seg.speaker, seg.voice, Boolean(seg.after_pause)]);
+  const key = JSON.stringify([seg.start, source]);
+  const words = seg.text.match(/\S+\s*/gu) || [];
+  // A fresh decode can move the same first word slightly. Keep its reading style
+  // through that timestamp jitter without carrying it to another turn or source.
+  const before = previous.get(key) || [...previous.values()].find((turn) =>
+    turn.source === source && Math.abs(turn.start - seg.start) <= 0.1);
+  let count = 0;
+  if (before) {
+    if (before.text === seg.text && before.end === seg.end) count = before.count;
+    else {
+      while (count < Math.min(words.length, before.words.length)
+        && words[count].trimEnd() === before.words[count].trimEnd()) count++;
+      // Agreement makes the older words easier to read. Always keep a few recent words
+      // visibly provisional, and accept corrections anywhere in the next observation.
+      count = Math.max(0, Math.min(count, words.length - 3));
+    }
+  }
+  next.set(key, { source, start: seg.start, text: seg.text, end: seg.end, words, count });
+  return `${count ? `<span class="draft-prefix">${esc(words.slice(0, count).join(""))}</span>` : ""}<span class="draft-tail">${esc(words.slice(count).join(""))}</span>`;
+}
+
+function partialLines(live, observed = null) {
+  if (live.finishing) return "";
   const turns = [];
   const fragments = (live.partial_segments || [])
     .filter((seg) => seg.text?.trim() && !(live.segments || []).some((final) =>
@@ -78,13 +115,18 @@ function partialLines(live) {
       turns.push({ ...seg, text });
     }
   }
-  return turns
+  const previous = observed?.turns || new Map();
+  const next = new Map();
+  const html = turns
     .map((seg) => {
       const side = ["you", "them", "mic"].includes(seg.speaker) ? seg.speaker : "";
       const who = speakerLabel({ speaker: side }, {});
-      return `<div class="ln provisional${side ? ` ${side}` : ""}"><span class="who">${esc(who)}<small>Draft</small></span><p>${esc(seg.text)}</p></div>`;
+      const text = observed ? draftWords(seg, previous, next) : esc(seg.text);
+      return `<div class="ln provisional${side ? ` ${side}` : ""}"><span class="who">${esc(who)}<small>Draft</small></span><p>${text}</p></div>`;
     })
     .join("");
+  if (observed) observed.turns = next;
+  return html;
 }
 
 function updateLiveLines(lines, live, { copy = false } = {}) {
@@ -97,9 +139,15 @@ function updateLiveLines(lines, live, { copy = false } = {}) {
     warning.hidden = !message;
   }
   const finalHtml = transcriptLines(live.segments, live.voices, { copy });
+  let observed = draftObservations.get(lines);
+  if (!observed || observed.meeting !== live.started_at || observed.mode !== live.mode || live.paused || live.finishing) {
+    observed = { meeting: live.started_at, mode: live.mode, turns: new Map() };
+    draftObservations.set(lines, observed);
+  }
   // Paused, there is nothing to hear: the last line says so.
-  const draftHtml = live.paused ? '<p class="ln-gap"><span>Paused. Nothing is being recorded.</span></p>' : partialLines(live);
-  const waiting = !finalHtml && !draftHtml ? `<p class="dim">Listening. Words appear while you speak.</p>` : "";
+  const draftHtml = live.paused ? '<p class="ln-gap"><span>Paused. Nothing is being recorded.</span></p>' : partialLines(live, live.mode === "meeting" ? observed : null);
+  const waiting = !finalHtml && !draftHtml
+    ? `<p class="dim">${live.finishing ? "Finishing the transcript…" : "Listening. Words appear while you speak."}</p>` : "";
   // Keep finalized lines and selections intact while draft words change in the same place.
   if (lines.dataset.finalHtml !== finalHtml || lines.dataset.waiting !== waiting) {
     lines.innerHTML = finalHtml + waiting + '<div class="live-partials" data-region="live-partials" aria-label="Provisional captions"></div>';

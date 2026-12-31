@@ -122,6 +122,8 @@ class ActiveRecording:
     pauses: Pauses = field(default_factory=Pauses)  # a meeting's or note's (pauses.py)
     # A meeting's call: how it ended, and the one just before it may be the rest of (callwatch.py).
     call: dict[str, Any] = field(default_factory=dict)
+    # Last stable UI view, kept only while this meeting finishes. Never an assistant's view.
+    live_display: dict[str, Any] | None = None
 
     @property
     def capture_id(self) -> str:
