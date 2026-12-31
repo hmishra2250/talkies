@@ -401,6 +401,9 @@ async function loadNotesModel({ fresh = false } = {}) {
 }
 
 async function refreshWritten(ids) {
+  // Notes and privacy can change without adding a History row. Retire earlier counts
+  // before fetching the changed items, even when one of those reads fails.
+  if (ids.length) S.insights.clear();
   for (const id of ids) {
     try {
       const { item } = await getJson(`/api/transcripts/${id}`);
@@ -408,6 +411,10 @@ async function refreshWritten(ids) {
     } catch {
       /* it was deleted meanwhile */
     }
+  }
+  if (S.page === "insights" && ids.length) {
+    await loadInsights(S.insightDays).catch(() => {});
+    if (S.page === "insights") updatePage();
   }
   if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
   if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was

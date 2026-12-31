@@ -303,7 +303,16 @@ function notesTab(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && (kept || S.settings?.switches?.never_send)) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
   const stale = item.summary_stale ? `<p class="why stale">${OUT_OF_DATE}.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
-  return `${stale}${lostLine(item)}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item), lineEditing(item)), " read")}
+  const draw = (text, unit, group) => {
+    // The title or its offer already appears above the notes. Blank just the heading
+    // for display, keeping line numbers intact for evidence, edits and checkboxes.
+    if (about.summary_template === "general" && !lineDraft(item) && !S.titleEdit) {
+      const shown = suggestedMeetingTitle(item) || appName(item);
+      text = text.replace(/^# +([^\n]+)/, (line, title) => title.trim() === shown ? "" : line);
+    }
+    return readable(text, unit, group, noteTick(item), lineEditing(item));
+  };
+  return `${stale}${lostLine(item)}${proofSummary(item, draw, " read")}
     <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}${about.corrected ? ", and corrected by you" : ""}.</p>${replaceNotesCard(item) || (canWrite ? writeUpRow(item.id, { privateOnly: kept }) : "")}`;
 }
 

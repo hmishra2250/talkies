@@ -545,3 +545,31 @@ return {found, calls};
 """,
     )
     assert result == {"found": 0, "calls": []}
+
+
+def test_the_suggested_or_accepted_title_appears_once_without_shifting_lines(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + r"""
+const summary = "# Atlas release\n\n**Summary**\nKeep the pilot.";
+const item = talk({summary_template: "general", summary});
+await open(item);
+const render = () => notesTab(item);
+const before = render();
+item.metadata.title = "Atlas release";
+const accepted = render();
+item.metadata.title = "Management review";
+const other = render();
+return {before, accepted, other, saved:item.metadata.summary};
+""",
+    )
+    for name in ("before", "accepted"):
+        assert "Atlas release" not in result[name]
+        assert 'data-at="3"' in result[name]
+        assert "Keep the pilot." in result[name]
+    assert "Atlas release" in result["other"]
+    assert result["saved"].startswith("# Atlas release\n")

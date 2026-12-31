@@ -335,3 +335,138 @@ def test_a_decision_is_heard_where_it_was_settled_not_where_it_was_asked() -> No
     assert (place.start, place.at, place.speaker) == (52.0, 58.0, "You")
     # What was asked is still in the passage, to be read.
     assert place.turns[0].text.startswith("The other thing is single sign-on")
+
+
+_REVIEW_WORDS = "I can also check the logs in KubanEats and post the link in Slack."
+
+
+def review_row(
+    bullet: str, *, heading: str = "Check recording", spoken: str = _REVIEW_WORDS
+) -> dict[str, Any]:
+    return {
+        "id": 91,
+        "mode": "meeting",
+        "text": "",
+        "metadata_json": json.dumps(
+            {
+                "summary": f"# Launch\n\n**{heading}**\n- {bullet}",
+                "segments": [
+                    {"start": 4.0, "end": 6.0, "text": "Thanks for joining.", "speaker": "them"},
+                    {"start": 54.8, "end": 59.4, "text": spoken, "speaker": "them"},
+                ],
+            }
+        ),
+    }
+
+
+@pytest.mark.parametrize("stamp", ["00:54", "00:04", "09:59"])
+@pytest.mark.parametrize("quotes", [("“", "”"), ('"', '"')])
+def test_review_quote_finds_words_and_keeps_rendered_line(
+    stamp: str, quotes: tuple[str, str]
+) -> None:
+    bullet = (
+        f"[{stamp}] {quotes[0]}{_REVIEW_WORDS}{quotes[1]} "
+        "Confirm the system name before recording this as a task."
+    )
+    (line,) = proof.for_window(review_row(bullet))["lines"]
+    assert line["line"] == 3
+    assert line["raw"] == bullet
+    assert "item" not in line
+    assert not line["sure"]
+    (place,) = line["places"]
+    assert (place["start"], place["end"]) == (54.8, 59.4)
+    assert place["turns"][0]["text"] == _REVIEW_WORDS
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "Thanks for joining.",
+        "We need to work on this and then discuss the next step.",
+        _REVIEW_WORDS.replace("KubanEats", "Kubernetes"),
+        _REVIEW_WORDS.replace("post", "delete"),
+        _REVIEW_WORDS.replace("I can", "I cannot"),
+        "check the logs in KubanEats ... post the link in Slack",
+        _REVIEW_WORDS.replace("KubanEats", "KubanEats …"),
+        _REVIEW_WORDS.replace("KubanEats", "KubanEats ..."),
+    ],
+)
+def test_review_quote_needs_distinctive_exact_words(quoted: str) -> None:
+    spoken = quoted if quoted.startswith("We need") else _REVIEW_WORDS
+    (line,) = proof.for_window(
+        review_row(f"[00:54] “{quoted}” Confirm the system name.", spoken=spoken)
+    )["lines"]
+    assert not line["places"]
+
+
+def test_review_quote_does_not_match_generated_instruction() -> None:
+    (line,) = proof.for_window(
+        review_row(
+            "[00:54] “An entirely invented quote about payment processing.” " + _REVIEW_WORDS
+        )
+    )["lines"]
+    assert not line["places"]
+
+
+def test_review_requires_a_quotation() -> None:
+    (line,) = proof.for_window(review_row(f"[00:54] {_REVIEW_WORDS}"))["lines"]
+    assert not line["places"]
+
+
+def test_quote_does_not_bypass_decision_safety() -> None:
+    bullet = f"“{_REVIEW_WORDS}” The budget is $50,000."
+    (line,) = proof.for_window(review_row(bullet, heading="Decisions"))["lines"]
+    assert not line["places"]
+
+
+@pytest.mark.parametrize("kind", ["decisions", "actions"])
+def test_review_lookup_does_not_strip_other_kinds(kind: str) -> None:
+    said = proof.Transcript([proof.Piece(_REVIEW_WORDS, 54.8, 59.4)])
+    text = f"[00:54] “{_REVIEW_WORDS}” The budget is $50,000."
+    assert not said.prove(text, kind=kind).places
+
+
+@pytest.mark.parametrize("heading", ["## Check recording", "Check the recording:"])
+def test_review_recognizes_existing_section_formats(heading: str) -> None:
+    row = review_row(f"“{_REVIEW_WORDS}” Verify the name.")
+    row["metadata_json"] = row["metadata_json"].replace("**Check recording**", heading)
+    (line,) = proof.for_window(row)["lines"]
+    assert line["places"][0]["start"] == 54.8
+
+
+def test_review_does_not_guess_between_repeated_quotes() -> None:
+    said = proof.Transcript(
+        [
+            proof.Piece(_REVIEW_WORDS, 4.0, 8.0),
+            proof.Piece(_REVIEW_WORDS, 54.8, 59.4),
+        ]
+    )
+    assert not said.prove(f"[00:54] “{_REVIEW_WORDS}” Verify the name.", kind="review").places
+
+
+@pytest.mark.parametrize("gap,second_speaker", [(1.0, "Ravi"), (1.0, "Karen"), (60.0, "Ravi")])
+def test_review_quote_across_sentences_keeps_context_boundaries(
+    gap: float, second_speaker: str
+) -> None:
+    first = "I will investigate the payment service logs."
+    second = "Then I will send the results to Slack."
+    said = proof.Transcript(
+        [
+            proof.Piece(first, 50.0, 54.0, "Ravi"),
+            proof.Piece(second, 54.0 + gap, 59.0 + gap, second_speaker),
+        ]
+    )
+    found = said.prove(f"“{first} {second}” Verify the service name.", kind="review")
+    assert bool(found.places) == (gap == 1.0 and second_speaker == "Ravi")
+    if found.places:
+        assert found.places[0].text == f"{first} {second}"
+        assert not found.sure
+
+
+@pytest.mark.parametrize("kind", ["decisions", "actions"])
+def test_a_long_quote_cannot_confirm_a_new_commitment_after_it(kind: str) -> None:
+    said = proof.Transcript([proof.Piece(_REVIEW_WORDS, 54.8, 59.4)])
+    quote = f"“{_REVIEW_WORDS}”"
+    assert said.prove(quote, kind=kind).sure
+    added = said.prove(f"{quote} We decided to delete the logs instead.", kind=kind)
+    assert not added.sure

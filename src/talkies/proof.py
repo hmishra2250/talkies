@@ -23,7 +23,7 @@ import hashlib
 import math
 import re
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import pairwise
@@ -88,6 +88,7 @@ _CLAUSES = re.compile(
 )
 _PARTS = re.compile(r"[,;:–—]\s|\b(?:and|but|although|while|then|so|if)\b", re.IGNORECASE)
 _STAMP = re.compile(r"\s*[\[(](\d{1,2}(?::\d{2}){1,2})[\])]")
+_LEADING_QUOTE = re.compile(r'\s*(?:“([^”]+)”|"([^"]+)")')
 _OWNER = re.compile(r"^([^\W\d_][\w.'’-]*(?: [^\W\d_][\w.'’-]*){0,2}):\s+(?=\S)")
 UNNAMED = re.compile(r"(?:them|in the room|(?:speaker|room) \d+|mic|)", re.IGNORECASE)
 _YOU = {"you", "me", "i", "myself"}
@@ -762,6 +763,8 @@ class Transcript:
         """Where a line of a write-up was said. ``kind``: "decisions" or "actions" where it is one
         of those: of two places as good, the one where it was settled or promised."""
 
+        if kind == "review":
+            return self._review_quote(text)
         claim = self._claim(text, kind)
         if claim is None:
             return NONE
@@ -774,6 +777,52 @@ class Transcript:
             return self._both(two, claim)
         two = self._two(claim, windows)
         return self._both(two, claim) if two else NONE
+
+    def _review_quote(self, text: str) -> Proof:
+        """Locate an uncertain quotation, excluding the writer's instruction to check it.
+
+        A timestamp is no evidence. Only a distinctive, exact token sequence earns a passage,
+        which remains uncertain because finding the words cannot confirm their transcription.
+        """
+
+        match = _LEADING_QUOTE.match(_STAMP.sub("", text, count=1))
+        if not match:
+            return NONE
+        quote = next(group for group in match.groups() if group is not None)
+        tokens = _claims(quote)
+        claim = self._claim(quote, "")
+        if (
+            len(tokens) < 6
+            or re.search(r"\.{3}|…", quote)
+            or claim is None
+            or len(claim.terms.keys() - _GENERIC) < ENOUGH
+        ):
+            return NONE
+        # Keep each token's sentence so a quote spanning adjacent sentences stays playable.
+        spoken: list[str] = []
+        where: list[int] = []
+        for at, piece in enumerate(self.said):
+            parts = _claims(piece.text)
+            spoken.extend(parts)
+            where.extend([at] * len(parts))
+        found: dict[tuple[int, int], Place] = {}
+        for at in _matches(spoken, tokens):
+            first, last = where[at], where[at + len(tokens) - 1]
+            turns = tuple(self.said[first : last + 1])
+            if (
+                len(turns) > MAX_PIECES
+                or sum(len(turn.text) for turn in turns) > MAX_CHARS
+                or len({turn.speaker for turn in turns}) > 1
+                or (
+                    turns[0].start is not None
+                    and turns[-1].end is not None
+                    and turns[-1].end - turns[0].start > MAX_SECONDS
+                )
+            ):
+                continue
+            found[first, last] = Place(turns, turns[0].speaker, at=turns[0].start)
+        # Repeated wording has no unambiguous source even if the writer supplied a time.
+        return Proof(tuple(found.values())) if len(found) == 1 else NONE
 
     def _both(self, two: list[_Window], claim: _Claim) -> Proof:
         two.sort(key=lambda one: one.first)
@@ -1447,6 +1496,16 @@ class Transcript:
         return got / (sum(claim.terms.values()) + self.hard * claim.hard)
 
     def _sure(self, chosen: list[_Window], claim: _Claim) -> bool:
+        # A long verbatim quote can swamp a short invented decision in the match score.
+        # Keep the passage for review unless the added wording also appears there.
+        if claim.kind in ("decisions", "actions") and (quote := _LEADING_QUOTE.match(claim.text)):
+            added = _claims(claim.text[quote.end() :])
+            if added and not any(
+                next(_matches(_claims(piece.text), added), None) is not None
+                for one in chosen
+                for piece in self.said[one.first : one.last + 1]
+            ):
+                return False
         held = frozenset().union(*(one.held for one in chosen))
         share = chosen[0].share if len(chosen) == 1 else self._share(held, claim)
         if share < SURE or any(
@@ -1667,6 +1726,15 @@ def rests_on(said: Transcript, text: str, first: str | None, *, kind: str = "") 
     return replace(kept, sure=False, original=True)
 
 
+def _matches(spoken: Sequence[str], quote: tuple[str, ...]) -> Iterator[int]:
+    """Start indices of consecutive quoted tokens, including matches at the first word."""
+    if not quote:
+        return
+    for at in range(len(spoken) - len(quote) + 1):
+        if spoken[at] == quote[0] and tuple(spoken[at : at + len(quote)]) == quote:
+            yield at
+
+
 def _claims(text: str) -> tuple[str, ...]:
     """Only unchanged token order can reuse a source without another match.
 
@@ -1697,10 +1765,15 @@ def of_meeting(row: dict[str, Any]) -> list[Written]:
         kinds = brief.sections(summary)
         kind = {text: name for name in ("decisions", "actions") for text, _done in kinds[name]}
         before = first_words(metadata)
+        review = {
+            number for number, name, _text, _done in brief._items(summary) if name == "review"
+        }
         for one in lines(summary):
             text = one.item or one.raw
             first = before.get(text.strip())
-            proof = rests_on(said, text, first, kind=kind.get(one.item, ""))
+            proof = rests_on(
+                said, text, first, kind="review" if one.line in review else kind.get(one.item, "")
+            )
             found.append(Written(one.line, one.raw, one.item, proof, yours=first == ""))
     with _lock:
         _kept[key] = found
