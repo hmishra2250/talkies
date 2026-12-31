@@ -88,7 +88,7 @@ _CLAUSES = re.compile(
 )
 _PARTS = re.compile(r"[,;:–—]\s|\b(?:and|but|although|while|then|so|if)\b", re.IGNORECASE)
 _STAMP = re.compile(r"\s*[\[(](\d{1,2}(?::\d{2}){1,2})[\])]")
-_LEADING_QUOTE = re.compile(r'\s*(?:“([^”]+)”|"([^"]+)")')
+_QUOTATION = re.compile(r'“([^”]+)”|"([^"]+)"')
 _OWNER = re.compile(r"^([^\W\d_][\w.'’-]*(?: [^\W\d_][\w.'’-]*){0,2}):\s+(?=\S)")
 UNNAMED = re.compile(r"(?:them|in the room|(?:speaker|room) \d+|mic|)", re.IGNORECASE)
 _YOU = {"you", "me", "i", "myself"}
@@ -785,10 +785,13 @@ class Transcript:
         which remains uncertain because finding the words cannot confirm their transcription.
         """
 
-        match = _LEADING_QUOTE.match(_STAMP.sub("", text, count=1))
-        if not match:
+        # A provider may put its explanation before or after the quotation. Never
+        # choose arbitrarily between different quotations in the same bullet.
+        matches = _QUOTATION.findall(text)
+        if len(matches) != 1:
             return NONE
-        quote = next(group for group in match.groups() if group is not None)
+        curly, straight = matches[0]
+        quote = curly or straight
         tokens = _claims(quote)
         claim = self._claim(quote, "")
         if (
@@ -1498,7 +1501,7 @@ class Transcript:
     def _sure(self, chosen: list[_Window], claim: _Claim) -> bool:
         # A long verbatim quote can swamp a short invented decision in the match score.
         # Keep the passage for review unless the added wording also appears there.
-        if claim.kind in ("decisions", "actions") and (quote := _LEADING_QUOTE.match(claim.text)):
+        if claim.kind in ("decisions", "actions") and (quote := _QUOTATION.match(claim.text)):
             added = _claims(claim.text[quote.end() :])
             if added and not any(
                 next(_matches(_claims(piece.text), added), None) is not None

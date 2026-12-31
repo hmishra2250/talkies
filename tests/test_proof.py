@@ -470,3 +470,17 @@ def test_a_long_quote_cannot_confirm_a_new_commitment_after_it(kind: str) -> Non
     assert said.prove(quote, kind=kind).sure
     added = said.prove(f"{quote} We decided to delete the logs instead.", kind=kind)
     assert not added.sure
+
+
+@pytest.mark.parametrize("quote", [f"“{_REVIEW_WORDS}”", f'"{_REVIEW_WORDS}"'])
+def test_review_source_when_the_explanation_precedes_the_quote(quote: str) -> None:
+    bullet = f"[00:54] The system name needs verification: {quote}"
+    (line,) = proof.for_window(review_row(bullet))["lines"]
+    assert line["places"][0]["start"] == 54.8
+    assert not line["sure"]
+
+
+def test_review_with_two_quotations_cannot_be_assigned_to_one() -> None:
+    bullet = f'“{_REVIEW_WORDS}” Or was it "the wrong server"?'
+    (line,) = proof.for_window(review_row(bullet))["lines"]
+    assert not line["places"]
