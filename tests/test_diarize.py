@@ -225,6 +225,72 @@ def test_recognising_names_each_person_once_and_only_when_sure() -> None:
     assert diarize.recognise(voices, known)["them-2"]["name"] is None
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_identical_known_voices_do_not_choose_a_name_by_sort_order(reverse) -> None:
+    known = {
+        "alice": {"name": "Alice", "embedding": [1.0, 0.0]},
+        "beth": {"name": "Beth", "embedding": [1.0, 0.0]},
+    }
+    if reverse:
+        known = dict(reversed(known.items()))
+    voices = {"them-1": {"name": None, "seconds": 90, "embedding": [1.0, 0.0]}}
+    assert diarize.recognise(voices, known) == voices
+
+
+@pytest.mark.parametrize("runner_up", [0.78, 0.75])
+def test_nearby_known_voice_needs_confirmation_but_a_clear_lead_is_named(runner_up) -> None:
+    known = {
+        "alice": {"name": "Alice", "embedding": [0.8, 0.6, 0.0]},
+        "beth": {"name": "Beth", "embedding": [runner_up, 0.0, (1 - runner_up**2) ** 0.5]},
+    }
+    voices = {"them-1": {"name": None, "seconds": 90, "embedding": [1.0, 0.0, 0.0]}}
+    found = diarize.recognise(voices, known)["them-1"]
+    if runner_up == 0.78:
+        assert found["name"] is None and "named_by" not in found
+        assert found["suggestion"] == {"name": "Alice", "match": 0.8}
+    else:
+        assert found["name"] == "Alice" and found["named_by"] == "voice"
+
+
+def test_taking_the_best_name_does_not_promote_another_voices_runner_up(monkeypatch) -> None:
+    scores = {1: {1: 0.98, 2: 0.2}, 2: {1: 0.88, 2: 0.8}}
+    monkeypatch.setattr(diarize, "similarity", lambda a, b: scores[a[0]][b[0]])
+    known = {
+        "alice": {"name": "Alice", "embedding": [1]},
+        "beth": {"name": "Beth", "embedding": [2]},
+    }
+    voices = {f"them-{i}": {"name": None, "seconds": 90, "embedding": [i]} for i in [1, 2]}
+    found = diarize.recognise(voices, known)
+    assert found["them-1"]["name"] == "Alice"
+    assert found["them-2"] == voices["them-2"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_competing_voices_need_confirmation_when_neither_clearly_fits_better(reverse) -> None:
+    known = {"alice": {"name": "Alice", "embedding": [1.0, 0.0]}}
+    voices = {
+        "them-1": {"name": None, "seconds": 90, "embedding": [0.9, (1 - 0.9**2) ** 0.5]},
+        "them-2": {"name": None, "seconds": 90, "embedding": [0.89, (1 - 0.89**2) ** 0.5]},
+    }
+    if reverse:
+        voices = dict(reversed(voices.items()))
+    found = diarize.recognise(voices, known)
+    assert all(value["name"] is None and "named_by" not in value for value in found.values())
+    assert sum(bool(value.get("suggestion")) for value in found.values()) == 1
+
+
+def test_a_manual_name_does_not_make_the_next_identity_more_likely() -> None:
+    known = {
+        "alice": {"name": "Alice", "embedding": [0.9, (1 - 0.9**2) ** 0.5]},
+        "beth": {"name": "Beth", "embedding": [0.8, 0.6]},
+    }
+    voices = {
+        "them-1": {"name": "Alice", "named_by": "user", "seconds": 90, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 90, "embedding": [1.0, 0.0]},
+    }
+    assert diarize.recognise(voices, known) == voices
+
+
 def test_a_line_with_two_voices_is_split_where_the_voice_changes() -> None:
     turns = [[0.0, 6.2, 1], [6.2, 13.0, 2]]
     text = "so we agreed on Friday right yes Friday works for the whole team"

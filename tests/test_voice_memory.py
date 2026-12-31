@@ -1,7 +1,9 @@
 """Turning voice memory off stops recognition and saved voiceprints, not speaker labels."""
 
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -46,6 +48,26 @@ def test_live_speakers_use_the_users_profile_only_with_memory_on(tmp_path, monke
     assert active.speakers is speakers
     assert speakers.you == ([1.0, 0.0] if remember else None)
     assert ("you" in looked) == remember
+
+
+def test_forgetting_a_person_during_live_start_does_not_keep_a_stale_profile(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    meeting = _meeting_with_voices(instance)
+    instance.name_voice("them-1", "Priya", meeting)
+    active = SimpleNamespace(path=tmp_path / "meeting.wav", known_voices=None, speakers=None)
+    instance.active = active
+
+    def start():
+        assert instance.forget_person("Priya")["people"] == []
+
+    speakers = SimpleNamespace(you=None, start=start)
+    monkeypatch.setattr(instance, "_live_speakers_on", lambda: True)
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", lambda _path: speakers)
+    instance._tell_apart_live(active)
+    assert active.speakers is speakers
+    assert active.known_voices == {}
+    assert instance.store.voice_samples("them") == []
 
 
 @pytest.mark.parametrize("remember", [False, True])
@@ -317,3 +339,68 @@ def test_forgetting_a_person_named_you_preserves_the_owner_enrollment(tmp_path, 
     assert response["ok"] and response["forgotten"] == 1
     assert response["your_voice"] == {"samples": 1, "seconds": 40}
     assert response["people"] == [] and response["remember"] is True
+
+
+def test_forgetting_a_person_waits_for_an_inflight_match_before_removing_samples(
+    tmp_path, monkeypatch
+):
+    from talkies import diarize
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    original = _meeting_with_voices(instance)
+    instance.name_voice("them-1", "Priya", original)
+    meeting = _meeting_with_voices(instance)
+    recognised = threading.Event()
+    finish_match = threading.Event()
+    forget_checkpoint = threading.Event()
+    forgetting = []
+    lock = instance._voices_lock
+
+    class ObservedLock:
+        def __enter__(self):
+            if forgetting and threading.get_ident() == forgetting[0]:
+                forget_checkpoint.set()
+            return lock.__enter__()
+
+        def __exit__(self, *args):
+            return lock.__exit__(*args)
+
+    monkeypatch.setattr(instance, "_voices_lock", ObservedLock())
+    recognise = diarize.recognise
+    forget = instance.store.forget_person
+
+    def recognise_after_loading(voices, known):
+        assert "priya" in known
+        recognised.set()
+        assert finish_match.wait(5)
+        return recognise(voices, known)
+
+    def forget_samples(name):
+        result = forget(name)
+        forget_checkpoint.set()
+        return result
+
+    def forget_person():
+        forgetting.append(threading.get_ident())
+        return instance.forget_person("Priya")
+
+    monkeypatch.setattr(diarize, "recognise", recognise_after_loading)
+    monkeypatch.setattr(instance.store, "forget_person", forget_samples)
+    found = {"turns": [[2, 4, 1]], "voices": {"1": {"seconds": 60, "embedding": [1.0, 0.0]}}}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        matching = pool.submit(
+            instance._label_voices, meeting, found, None, None, time.perf_counter()
+        )
+        try:
+            assert recognised.wait(5)
+            removed = pool.submit(forget_person)
+            assert forget_checkpoint.wait(5)
+        finally:
+            finish_match.set()
+        assert matching.result(timeout=5)["ok"]
+        assert removed.result(timeout=5)["ok"]
+
+    assert instance.store.voice_samples("them") == []
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["voices"]["them-1"]["name"] == "Priya"

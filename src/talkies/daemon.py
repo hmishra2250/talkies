@@ -2612,11 +2612,6 @@ class TalkiesService:
 
         if not self._live_speakers_on():
             return
-        if self.config.behavior.remember_voices:
-            try:
-                recording.known_voices = self._known_voices()
-            except Exception:  # noqa: BLE001 - the voices are still told apart, unnamed
-                LOG.exception("Couldn't read the voices remembered")
         speakers = live_speakers.LiveSpeakers(recording.path)
         try:
             # Only as remembered: learning it from dictations takes a while (_your_voice).
@@ -2633,7 +2628,12 @@ class TalkiesService:
             speakers.stop(wait=0)  # its process may have started
             return
         with self._voices_lock:
-            if not self.config.behavior.remember_voices:
+            if self.config.behavior.remember_voices:
+                try:
+                    recording.known_voices = self._known_voices()
+                except Exception:  # noqa: BLE001 - the voices are still told apart, unnamed
+                    LOG.exception("Couldn't read the voices remembered")
+            else:
                 recording.known_voices = None
                 speakers.you = None
             recording.speakers = speakers
@@ -6664,14 +6664,16 @@ class TalkiesService:
 
         if not name.strip():
             raise ValueError("Say whose voice to forget")
-        forgotten = self.store.forget_person(name)
-        if not forgotten:
-            raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
-        for recording in (self.active, *self._finishing):  # not recognised later in this call
-            if recording is not None and recording.speakers is not None:
-                recording.known_voices = self._known_voices()
-                recording.speakers.forget(name)
-        return {**self.people(), "forgotten": forgotten}
+        # A match already in progress must finish learning before its samples are removed.
+        with self._voices_lock:
+            forgotten = self.store.forget_person(name)
+            if not forgotten:
+                raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
+            for recording in (self.active, *self._finishing):  # not recognised later in this call
+                if recording is not None and recording.speakers is not None:
+                    recording.known_voices = self._known_voices()
+                    recording.speakers.forget(name)
+            return {**self.people(), "forgotten": forgotten}
 
     def separate_voices(self, transcript_id: int | None = None) -> dict[str, Any]:
         """Tell apart the voices on the call in a saved meeting, and label its lines by them."""

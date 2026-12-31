@@ -133,6 +133,7 @@ LEARN_SECONDS = 30.0
 RECOGNISE_SECONDS = 60.0
 RECOGNISE_SIMILARITY = 0.7
 SUGGEST_SIMILARITY = 0.55
+RECOGNISE_MARGIN = 0.05  # a conservative ambiguity guard; still needs broader calibration
 PROFILE_WEIGHT_CAP = 300.0  # one long meeting doesn't outweigh several shorter ones
 # People in the room, on the user's microphone. The user's voice comes from their dictations
 # (up to a minute); the microphone's voice that matches it is the user, and another voice heard
@@ -1057,33 +1058,52 @@ def recognise(
 ) -> dict[str, Any]:
     """Voices named after the people they sound like; a weaker match only as a suggestion.
 
-    Each person goes to one voice in a meeting at most, the best match first. Voices the user
-    named keep their names, and a voice heard for under a minute is left alone.
+    Each person goes to one voice in a meeting at most, the best match first. An automatic
+    name must lead the next identity and any competing voice by ``RECOGNISE_MARGIN``.
+    Voices the user named keep their names, and a voice heard for under a minute is left alone.
     """
 
     out = {key: dict(value) for key, value in voices.items()}
     taken = {str(value.get("name") or "").casefold() for value in out.values()} - {""}
+    ranked = {
+        key: sorted(
+            (
+                (similarity(value.get("embedding"), person["embedding"]), person_key)
+                for person_key, person in known.items()
+            ),
+            reverse=True,
+        )
+        for key, value in out.items()
+        if key.startswith(f"{side}-")
+        and not value.get("name")
+        and float(value.get("seconds") or 0) >= RECOGNISE_SECONDS
+        and known
+    }
+    # Rank before assigning anyone. Another voice taking the best name does not make
+    # the runner-up a better match, even when both scores exceed the absolute threshold.
     pairs = sorted(
-        (
-            (similarity(value.get("embedding"), person["embedding"]), key, person_key)
-            for key, value in out.items()
-            if key.startswith(f"{side}-")
-            and not value.get("name")
-            and float(value.get("seconds") or 0) >= RECOGNISE_SECONDS
-            for person_key, person in known.items()
-        ),
-        reverse=True,
+        ((scores[0][0], key, scores[0][1]) for key, scores in ranked.items()), reverse=True
     )
-    done: set[str] = set()
     for score, key, person_key in pairs:
         if score < SUGGEST_SIMILARITY:
             break
-        if key in done or person_key in taken:
+        scores = ranked[key]
+        if person_key in taken or (len(scores) > 1 and score == scores[1][0]):
             continue
-        done.add(key)
         taken.add(person_key)
         name = known[person_key]["name"]
-        if score >= RECOGNISE_SIMILARITY:
+        rival = max(
+            (
+                other[0][0]
+                for other_key, other in ranked.items()
+                if other_key != key and any(s == other[0][0] and p == person_key for s, p in other)
+            ),
+            default=0.0,
+        )
+        runner_up = scores[1][0] if len(scores) > 1 else 0.0
+        if score >= max(
+            RECOGNISE_SIMILARITY, runner_up + RECOGNISE_MARGIN, rival + RECOGNISE_MARGIN
+        ):
             out[key].update(name=name, named_by="voice", match=round(score, 2))
         else:
             out[key]["suggestion"] = {"name": name, "match": round(score, 2)}
