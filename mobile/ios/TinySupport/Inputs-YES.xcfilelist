@@ -1,0 +1,4 @@
+$(SRCROOT)/TinySupport/embed.sh
+$(SRCROOT)/TinySupport/Artifacts/model.tzf
+$(SRCROOT)/TinySupport/Artifacts/silero_vad.onnx
+$(SRCROOT)/TinySupport/Artifacts/LICENSE.txt
