@@ -172,8 +172,7 @@ def main() -> None:
         link.extend(["-A", main_dir / "assets"])
     run(*link)
     sources = sorted((main_dir / "java").rglob("*.java"))
-    if args.wear:
-        sources.append(PROJECT / "app/src/main/java/com/talkies/mobile/Library.java")
+    sources += sorted((PROJECT / "shared/src/main/java").rglob("*.java"))
     sources += sorted((build / "generated").rglob("*.java"))
     run(
         javac,

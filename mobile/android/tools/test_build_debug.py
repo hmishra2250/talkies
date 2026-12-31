@@ -48,6 +48,9 @@ class PackagingTests(unittest.TestCase):
                     }
                 )
             )
+            shared = root / "shared/src/main/java/com/talkies/mobile/Library.java"
+            shared.parent.mkdir(parents=True)
+            shared.touch()
             for module in ("app", "wear"):
                 main = root / module / "src/main"
                 (main / "java").mkdir(parents=True)
@@ -102,7 +105,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(signing[-3], (tools / "talkies-debug.p12").resolve())
             compilation = next(call for call in calls if "--release" in call)
             self.assertIn(root / "wear/src/main/java/Test.java", compilation)
-            self.assertIn(root / "app/src/main/java/com/talkies/mobile/Library.java", compilation)
+            self.assertIn(shared, compilation)
             self.assertNotIn(root / "app/src/main/java/Test.java", compilation)
 
     def test_native_libraries_and_resources_are_aligned_without_data_loss(self):

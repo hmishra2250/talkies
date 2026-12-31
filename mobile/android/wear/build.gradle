@@ -14,12 +14,9 @@ android {
         versionName '0.1.0'
     }
 
-    // Share the platform-independent WAV library with the phone recorder.
+    // Only the platform-independent recording library belongs to both apps.
     sourceSets {
-        main.java {
-            srcDirs = ['src/main/java', '../app/src/main/java']
-            include 'com/talkies/wear/**', 'com/talkies/mobile/Library.java'
-        }
+        main.java.srcDir rootProject.file('shared/src/main/java')
     }
 
     compileOptions {
