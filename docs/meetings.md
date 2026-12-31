@@ -642,8 +642,8 @@ the transcript stays saved. Turn the switch off to run write-ups only when you c
 **Meetings → Analyze past meetings** previews how many saved transcripts still need
 notes and which model will read them. Confirm to run one at a time, newest first. A cloud
 provider needs explicit confirmation, and the existing sending restrictions still apply.
-Private, discarded and empty meetings are excluded. Existing write-ups, hand corrections
-and titles stay in place. Open an individual meeting to choose a different template or
+Private, discarded and empty meetings are excluded. Existing write-ups, hand corrections,
+calendar titles and names you chose stay in place. Open a meeting to choose a template or
 replace its notes. **Stop remaining** lets the current meeting finish. After a restart
 or an interruption, preview again to pick up outstanding meetings. No queue is saved.
 
@@ -664,10 +664,17 @@ for a **Check recording** section with a quote and a timestamp if available. The
 out of the extracted to-dos and decisions. Check the original audio before relying on a quote
 or time, especially when a single transcript segment spans several sentences.
 
-On an untitled meeting with current, complete General notes, the meeting page can offer the
-first heading as a title. Choose **Use … as title** to accept it, or leave the name alone.
-Undo works as for a manual rename. Existing names and calendar titles take priority.
-This uses the same write-up request and does not start an extra model call.
+When General notes finish, Talkies names an untitled meeting from the first heading.
+This can also replace an imported recording's default filename in the list. The original
+file keeps its name. A local model gets one short retry on the notes if the heading is
+missing or generic. There is no extra cloud request. If a usable title is unavailable,
+the notes are still saved. Talkies skips automatic naming for private meetings, partial
+notes and transcripts changed during analysis.
+
+Open a meeting and click its name to rename it. Calendar events and titles you entered
+take priority, even during analysis. An untouched Markdown heading follows the generated
+name. A heading edited in a separate editor stays as you wrote it. Older write-ups may
+still offer **Use … as title** for a heading you can accept manually.
 
 Insights counts completed meetings with transcripts separately for each date range. It shows
 how many have notes and links back to Meetings. A saved write-up counts even if an edit has

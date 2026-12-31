@@ -308,7 +308,10 @@ function notesTab(item) {
     // for display, keeping line numbers intact for evidence, edits and checkboxes.
     if (about.summary_template === "general" && !lineDraft(item) && !S.titleEdit) {
       const shown = suggestedMeetingTitle(item) || appName(item);
-      text = text.replace(/^# +([^\n]+)/, (line, title) => title.trim() === shown ? "" : line);
+      text = text.replace(/^# +([^\n]+)/, (line, title) => {
+        const redundant = about.title && /^(?:meeting (?:notes|summary)|meeting|notes|title)\s*:?$/i.test(title.trim());
+        return title.trim() === shown || redundant ? "" : line;
+      });
     }
     return readable(text, unit, group, noteTick(item), lineEditing(item));
   };

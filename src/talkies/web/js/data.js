@@ -36,10 +36,18 @@ async function loadHealth({ refreshSetup = true } = {}) {
   }
   renderStatus();
   // A short write-up may start and finish between polls, before writing_up was observed.
-  const analyzed = S.service?.meeting_analysis?.done || 0;
-  if (analyzed && analyzed !== (previousAnalysis?.done || 0)) {
+  const analysis = S.service?.meeting_analysis;
+  const analyzed = analysis?.revision ?? analysis?.done ?? 0;
+  const earlier = previousAnalysis?.revision ?? previousAnalysis?.done ?? 0;
+  if (analyzed && analyzed !== earlier) {
     S.insights.clear();
     staleLists();
+    // The revision survives separate one-meeting runs. Refresh an open meeting too, even
+    // when writing_up was never observed, while keeping its title and notes drafts intact.
+    const ids = !onList() ? [] : analysis.completed_id && analyzed - earlier === 1 ? [analysis.completed_id]
+      : S.hist.items.filter((item) => item.mode === "meeting").map((item) => item.id);
+    if (S.page === "meeting" && S.meeting?.id) ids.push(S.meeting.id);
+    if (ids.length) await refreshWritten([...new Set(ids)]);
     S.meetings = null;
     if (["meetings", "insights", "home"].includes(S.page)) await load(S.page, { fresh: true });
   }
@@ -428,5 +436,8 @@ async function refreshWritten(ids) {
   }
   if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
   if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was
-  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
+  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) {
+    updatePage();
+    renderHeader();
+  }
 }

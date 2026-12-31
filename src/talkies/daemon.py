@@ -311,11 +311,13 @@ from .writeup import (
     SYSTEM_PROMPT,
     chat,
     command_prompt,
+    default_heading,
     find_model,
     instructions,
     is_cloud_model,
     is_loopback,
     keep_ticks,
+    meeting_name,
 )
 
 LOG = logging.getLogger(__name__)
@@ -8041,6 +8043,21 @@ class TalkiesService:
                     partial = context.truncated
                     if partial:
                         summary = PARTIAL_WRITE_UP + summary
+                # Name only complete General write-ups, never a calendar event or a user title.
+                # A local provider may need a second, short request for a specific heading.
+                old_heading = default_heading(now)
+                title = ""
+                if (
+                    old_heading
+                    and row["mode"] == "meeting"
+                    and row["status"] == "saved"
+                    and template == DEFAULT_TEMPLATE
+                    and not partial
+                    and not now.get("private")
+                ):
+                    if analysis:
+                        analysis.check_settings(self)
+                    title = meeting_name(summary, provider)
                 # Read now: a tick can come between ``row`` and the lock above, not since.
                 replaced = self.store.get(meeting_id) or {}
                 earlier = earlier_text.metadata_of(replaced)
@@ -8050,9 +8067,11 @@ class TalkiesService:
                 if analysis:
                     analysis.check_settings(self)
                     notefile.check_for_summary(row.get("note_path"))
-                updated = self.store.update_metadata(
-                    meeting_id,
-                    {
+                rename = None
+
+                def changes(current: dict[str, Any]) -> dict[str, object]:
+                    nonlocal rename
+                    result: dict[str, object] = {
                         "summary": summary,
                         "summary_template": template,
                         "summary_model": provider.summary_label,
@@ -8060,7 +8079,26 @@ class TalkiesService:
                         **({"summary_parts": len(parts)} if parts else {}),
                         # What it was made from: a correction meanwhile marks it (notefile).
                         "summary_basis": basis,
-                    },
+                    }
+                    # Check the current row inside the write transaction. A concurrent rename
+                    # wins without preventing the rest of the notes from being saved.
+                    meta = earlier_text.metadata_of(current)
+                    if (
+                        title
+                        and current["mode"] == "meeting"
+                        and current["status"] == "saved"
+                        and not meta.get("private")
+                        and current["created_at"] == row["created_at"]
+                        and default_heading(meta) == old_heading
+                        and notefile.summary_fingerprint(current, meta) == basis
+                    ):
+                        result["title"] = title
+                        rename = (old_heading, title)
+                    return result
+
+                updated = self.store.update_metadata(
+                    meeting_id,
+                    changes,
                     drop=("reworded", "corrected"),  # those of the one it replaces
                     only_if=(lambda current: analysis.eligible(current, basis))
                     if analysis
@@ -8072,10 +8110,12 @@ class TalkiesService:
                     after = earlier_text.metadata_of(self.store.get(meeting_id) or {})
                     key = self.replaced.keep_notes(meeting_id, earlier, after)
                     self.rewritten[meeting_id] = key
-                note_error = (
-                    self._sync_note(meeting_id, adding_only=True)
-                    if analysis
-                    else self._sync_note(meeting_id)
+                if rename:
+                    self._file_meeting(meeting_id)
+                note_error = self._sync_note(
+                    meeting_id,
+                    adding_only=analysis is not None,
+                    generated_title=rename,
                 )
                 if note_error:
                     if analysis:
@@ -8330,7 +8370,13 @@ class TalkiesService:
             return f"{notefile.STALE_LINE}\n\n{summary}"
         return summary
 
-    def _sync_note(self, transcript_id: int, *, adding_only: bool = False) -> str:
+    def _sync_note(
+        self,
+        transcript_id: int,
+        *,
+        adding_only: bool = False,
+        generated_title: tuple[str, str] | None = None,
+    ) -> str:
         """Bring a meeting's or voice note's Markdown file in line with its History row: its
         transcript as History shows it and its write-up, the rest of the file as it is.
 
@@ -8352,6 +8398,9 @@ class TalkiesService:
             try:
                 notefile.update(
                     path,
+                    generated_title=generated_title
+                    if generated_title and metadata.get("title") == generated_title[1]
+                    else None,
                     transcript=None if adding_only else self._labelled_transcript(row),
                     adding_only=adding_only,
                     summary=str(metadata.get("summary") or "") or None,

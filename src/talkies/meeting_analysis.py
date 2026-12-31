@@ -76,6 +76,13 @@ class Progress:
     skipped: int = 0
     failed: int = 0
     error: str = ""
+    revision: int = 0
+    completed_id: int | None = None
+
+    def completed(self, number: int) -> None:
+        self.done += 1
+        self.revision += 1
+        self.completed_id = number
 
 
 class Analysis:
@@ -162,7 +169,13 @@ class Analysis:
         if self._progress.running:
             self._progress.total += len(jobs)
             return
-        self._progress = Progress(running=True, total=len(jobs))
+        # Windows may miss the entire run between polls, even for consecutive single calls.
+        self._progress = Progress(
+            running=True,
+            total=len(jobs),
+            revision=self._progress.revision,
+            completed_id=self._progress.completed_id,
+        )
         threading.Thread(target=self._run, daemon=True, name="talkies-meeting-analysis").start()
 
     def _run(self) -> None:
@@ -189,7 +202,7 @@ class Analysis:
                         self._progress.error = str(exc)
             except SyncWarning as exc:
                 with self._lock:
-                    self._progress.done += 1
+                    self._progress.completed(job.number)
                     self._progress.error = str(exc)
             except Exception as exc:
                 LOG.warning("Analysis of meeting %d failed (%s)", job.number, type(exc).__name__)
@@ -208,4 +221,4 @@ class Analysis:
                         self._stop()
             else:
                 with self._lock:
-                    self._progress.done += 1
+                    self._progress.completed(job.number)

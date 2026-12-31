@@ -325,6 +325,32 @@ MODEL_FACT = "- Transcribed with: "
 _FACTS = re.compile(r"\A# [^\n]*\n\n((?:- [^\n]*\n)+)")
 
 
+def with_generated_title(note: str, before: str, after: str) -> str:
+    """Name an untouched Talkies heading, preserving one changed in another editor."""
+
+    if (
+        not before
+        or not after.strip()
+        or len(after) > 120
+        or any(ord(char) < 32 or ord(char) == 127 for char in before + after)
+        or len(before.splitlines()) != 1
+        or len(after.splitlines()) != 1
+    ):
+        return note
+    heading = f"# {as_words(before)}\n\n"
+    block = _FACTS.match(note)
+    if (
+        block is None
+        or not note.startswith(heading)
+        or not any(
+            fact.startswith(("- Recorded: ", "- Added: ")) for fact in block.group(1).splitlines()
+        )
+        or TRANSCRIPT_MARKER not in note
+    ):
+        return note
+    return f"# {as_words(after)}\n\n{note[len(heading) :]}"
+
+
 def with_model(note: str, model: str) -> str:
     """The note with "- Transcribed with: <model>" among the facts under its title (Recorded,
     Audio), in place of an earlier one. Only that block: a note whose facts the user took out,
@@ -422,6 +448,7 @@ def update(
     add_notes: str | None = None,
     my_notes: tuple[str, str] | None = None,
     model: str | None = None,
+    generated_title: tuple[str, str] | None = None,
     adding_only: bool = False,
 ) -> bool:
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
@@ -430,6 +457,8 @@ def update(
     ``stale``: whether the write-up is out of date; without ``summary`` only the line
     that says so goes in or out.
     ``model``: the speech model that transcribed it, named among the facts at the top.
+    ``generated_title``: the previous default heading and its generated replacement. An
+    externally edited heading or a note without Talkies' facts stays as it is.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
     Raises NoteWriteError if it can't be read or written; the note is then as it was."""
@@ -457,6 +486,8 @@ def update(
             changed = with_my_notes(changed, *my_notes)
         if model:
             changed = with_model(changed, model)
+        if generated_title:
+            changed = with_generated_title(changed, *generated_title)
         if changed != note:
             write(path, changed)
     return True

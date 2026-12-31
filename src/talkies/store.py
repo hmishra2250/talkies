@@ -1967,7 +1967,7 @@ class TranscriptStore:
     def update_metadata(
         self,
         transcript_id: int,
-        changes: dict[str, object],
+        changes: Mapping[str, object] | Callable[[dict[str, Any]], Mapping[str, object]],
         *,
         drop: tuple[str, ...] = (),
         only_if: Callable[[dict[str, Any]], bool] | None = None,
@@ -1976,20 +1976,20 @@ class TranscriptStore:
 
         Read and written in one write transaction: another writer (Private switched on while
         the voices are told apart, say) cannot slip in between and have its change undone.
-        An optional guard checks the latest row in the same transaction.
+        The optional guard and any changes computed from the latest row share that transaction.
         """
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.row_factory = sqlite3.Row
-            columns = "*" if only_if else "metadata_json"
+            columns = "*" if only_if or callable(changes) else "metadata_json"
             row = connection.execute(
                 f"SELECT {columns} FROM transcripts WHERE id = ?", (transcript_id,)
             ).fetchone()
             if row is None or (only_if and not only_if(dict(row))):
                 return None
             metadata = json.loads(row["metadata_json"] or "{}")
-            metadata.update(changes)
+            metadata.update(changes(dict(row)) if callable(changes) else changes)
             for key in drop:
                 metadata.pop(key, None)
             connection.execute(
