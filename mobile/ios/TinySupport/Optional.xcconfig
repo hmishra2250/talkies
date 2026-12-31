@@ -1,0 +1,2 @@
+// Without the optional artifacts the project uses Apple's on-device recognizer.
+#include? "Artifacts/Prepared.xcconfig"

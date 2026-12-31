@@ -1,5 +1,25 @@
 # Private mobile drafts
 
+## Native iPhone and Android engines
+
+Talkies uses the TinyASR C API directly from Swift and through JNI on Android. Both use
+the same pinned Rust sources, English/Russian/Ukrainian pack and Silero voice detector.
+Choose one language per session. There is no automatic language detection. The model and
+detector together occupy about 40.5 MB before packaging. No model download runs on a phone.
+
+Follow the [platform build steps](../README.md#developer-builds) to install the required
+targets. `--target ios` prepares an arm64 device library and a universal simulator library,
+then enables the Xcode configuration in `ios/TinySupport/Artifacts`. `--target macos` prepares
+the host library for `mobile/ios/TinySupport/test.sh`. `--target android` links 16 KiB-aligned
+arm64-v8a and x86_64 shared libraries with the Android NDK and also builds the WebView fallback.
+
+Native drafts stream a saved 16 kHz mono WAV through a single session in 100 ms frames.
+Only committed words and replacements form the saved result. The foreground preview reads
+a growing file separately and shows a short, revisable tail. It never replaces a saved draft.
+Use a synthetic or public WAV for tests because the diagnostic prints recognized speech.
+
+## Android WebView compatibility
+
 This packages TinyASR as a single-threaded SIMD128 WebAssembly module with no host imports.
 The recognition model is copied from application assets. Audio stays inside the app's isolated
 WebView. The app supplies mono 16 kHz signed 16-bit PCM in segments of at most 30 seconds.
@@ -7,10 +27,7 @@ Each segment starts a fresh streaming session with beam width 4. Segment boundar
 sentences, and this small model can mishear names. The saved recording remains available for
 higher-quality desktop processing.
 
-The language is explicit. English is the default. Russian and Ukrainian use the same bundled
-pack when selected. There is no automatic language identification.
-
-## Build
+## WebAssembly build
 
 Install a Rust toolchain with `cargo`, its `wasm32-unknown-unknown` standard library and the
 bundled `rust-lld` linker. A normal rustup installation can add the target with
@@ -44,7 +61,7 @@ published checksums. No developer directory or system Rust installation was chan
 
 Generated assets are ignored by Git under `mobile/android/app/src/main/assets/asr`.
 Run this build before packaging Android. `build.json` records their hashes and compiler.
-The module embeds Silero VAD so no fifth runtime asset is required. The bundled `LICENSE`
+WebAssembly embeds Silero VAD. The native library uses a separate detector file. The bundled `LICENSE`
 contains recognition/runtime Apache-2.0 terms, Silero's MIT notice and Rust's notice.
 
 ## JavaScript API

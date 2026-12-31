@@ -15,6 +15,7 @@ struct ClipDetail: View {
     @State private var showingLeave = false
     @State private var proposedTitle = ""
     @State private var copied = false
+    @State private var pendingEngine: TranscriptionEngine?
 
     init(clip: Clip) {
         self.clip = clip
@@ -105,15 +106,16 @@ struct ClipDetail: View {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
         }
-        .alert("Replace this transcript?", isPresented: $showingReplace) {
+        .alert("Create a replacement draft?", isPresented: $showingReplace) {
             Button("Cancel", role: .cancel) {}
-            Button("Transcribe again", role: .destructive) {
-                Task { await model.transcribe() }
+            Button("Create draft") {
+                let engine = pendingEngine ?? model.selectedEngine
+                Task { await model.transcribe(using: engine) }
             }
         } message: {
-            Text(!Nano.available && clip.duration > 60
-                 ? "Apple can stop early on longer recordings. Review the draft before saving it over your existing text."
-                 : "The new draft will replace the saved text after recognition finishes. Your audio stays available.")
+            Text(model.hasUnsavedText
+                 ? "The new result appears above your previous draft. You can restore your current edits until you save or leave this screen. Your saved transcript and audio stay unchanged until you save."
+                 : "Review the new draft before saving it over your transcript. Your saved transcript and audio stay unchanged until you save the new draft.")
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("TalkiesWillRecord"))) { _ in
             model.stopPlayback()
@@ -224,9 +226,23 @@ struct ClipDetail: View {
                     Text("Unsaved draft").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text(Nano.available
-                 ? "Cohere Nano transcribes on this iPhone. Review names, numbers and speaker changes against the recording. Share with Talkies Desktop for meeting notes."
-                 : "Apple's on-device speech recognition uses this iPhone's language setting. Availability and accuracy vary by language and device. Longer recordings can stop early. Use Talkies Desktop for full meetings.")
+            Picker("Transcription", selection: $model.selectedEngine) {
+                ForEach(TranscriptionEngine.available, id: \.self) { engine in
+                    Text(engine.title).tag(engine)
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(model.transcribing || capture.recording || capture.busy)
+            if model.selectedEngine == .tiny {
+                Picker("Recording language", selection: $model.tinyLanguage) {
+                    Text("English").tag("en")
+                    Text("Russian").tag("ru")
+                    Text("Ukrainian").tag("uk")
+                }
+                .pickerStyle(.menu)
+                .disabled(model.transcribing || capture.recording || capture.busy)
+            }
+            Text(model.selectedEngine.explanation)
                 .font(.footnote).foregroundStyle(.secondary)
             if !model.text.isEmpty || model.hasSavedText {
                 TextEditor(text: $model.text)
@@ -241,33 +257,112 @@ struct ClipDetail: View {
                     VStack(alignment: .leading) { transcriptActions }
                 }
             }
+            if let previousDraft = model.previousDraft {
+                DisclosureGroup("Previous draft") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ScrollView {
+                            Text(previousDraft.isEmpty ? "This draft was empty." : previousDraft)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 220)
+                        Button("Restore previous draft", systemImage: "arrow.uturn.backward") {
+                            model.restorePreviousDraft()
+                        }
+                        .disabled(model.transcribing || previousDraft == model.text)
+                        Text("Choose Restore to use this version. The other version stays here until you save or leave.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 12)
+                }
+                .font(.subheadline)
+            }
             if model.transcribing {
                 Button("Cancel transcription", role: .cancel) { model.cancelTranscription() }
             } else {
                 Button {
-                    if model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Task { await model.transcribe() }
-                    } else {
-                        showingReplace = true
-                    }
+                    requestDraft(using: model.selectedEngine)
                 } label: {
-                    Label(model.text.isEmpty ? (Nano.available ? "Transcribe with Nano" : "Transcribe on this iPhone") : "Transcribe again", systemImage: "text.bubble")
+                    Label(model.text.isEmpty ? model.selectedEngine.actionTitle : "Create another draft", systemImage: "text.bubble")
                 }
                 .buttonStyle(.bordered)
                 .disabled(capture.recording || capture.busy)
+                if model.canRefineWithNano {
+                    Button("Refine with Nano", systemImage: "wand.and.stars") {
+                        requestDraft(using: .nano)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(capture.recording || capture.busy)
+                    Text("Create another English draft from the original audio, then compare it before saving.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
+        }
+    }
+
+    private func requestDraft(using engine: TranscriptionEngine) {
+        pendingEngine = engine
+        if !model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.hasUnsavedText {
+            showingReplace = true
+        } else {
+            Task { await model.transcribe(using: engine) }
         }
     }
 
     @ViewBuilder
     private var transcriptActions: some View {
         Button("Save changes", systemImage: "checkmark") { model.saveText() }
-            .disabled(!model.hasUnsavedText || model.transcribing)
+            .disabled((!model.hasUnsavedText && model.previousDraft == nil) || model.transcribing)
         Button(copied ? "Copied" : "Copy text", systemImage: copied ? "checkmark" : "doc.on.doc") {
             UIPasteboard.general.setItems([["public.utf8-plain-text": model.text]], options: [.localOnly: true])
             copied = true
         }
         ShareLink(item: model.text) { Label("Share text", systemImage: "square.and.arrow.up") }
+    }
+}
+
+private enum TranscriptionEngine: String, CaseIterable {
+    case tiny, nano, apple
+
+    @MainActor static var available: [Self] {
+        allCases.filter {
+            switch $0 {
+            case .tiny: return TinyASR.available
+            case .nano: return Nano.available
+            case .apple: return true
+            }
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .tiny: return "TinyASR · Quick draft"
+        case .nano: return "Cohere Nano · Higher accuracy"
+        case .apple: return "Apple · Device language"
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .tiny: return "Make a quick draft"
+        case .nano: return "Transcribe with Nano"
+        case .apple: return "Transcribe with Apple"
+        }
+    }
+
+    @MainActor var explanation: String {
+        switch self {
+        case .tiny:
+            return "TinyASR makes a lightweight draft on this iPhone. Choose the language spoken in the recording. Check names, numbers and decisions against the audio."
+        case .nano:
+            return "Cohere Nano runs on this iPhone and detects 14 supported languages, including English. "
+                + (TinyASR.available
+                   ? "Choose TinyASR for Russian or Ukrainian. "
+                   : "Russian and Ukrainian are unsupported. Use Apple where available or export to Talkies Desktop. ")
+                + "Check important details against the audio."
+        case .apple:
+            return "Apple uses this iPhone's language setting and requires Speech Recognition access. On-device availability varies. Longer recordings can stop early. Check the ending before saving."
+        }
     }
 }
 
@@ -281,6 +376,9 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
     @Published private(set) var transcribing = false
     @Published private(set) var message: String?
     @Published private(set) var needsSpeechSettings = false
+    @Published var selectedEngine: TranscriptionEngine
+    @Published var tinyLanguage: String
+    @Published private(set) var previousDraft: String?
     private let clip: Clip
     private var savedText: String
     private var player: AVAudioPlayer?
@@ -291,10 +389,16 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
     private var operation = UUID()
     private var timeout: Task<Void, Never>?
     private var nano: Nano?
+    private var tiny: TinyASR?
     private var receivedSpeech = false
+    private var capturedPreviousDraft = false
 
     var hasUnsavedText: Bool { text != savedText }
     var hasSavedText: Bool { !savedText.isEmpty }
+    var canRefineWithNano: Bool {
+        selectedEngine == .tiny && tinyLanguage == "en" && Nano.available
+            && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     init(clip: Clip) {
         self.clip = clip
@@ -302,6 +406,9 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
         text = clip.transcript
         savedText = clip.transcript
         duration = clip.duration
+        let language = Locale.current.language.languageCode?.identifier ?? "en"
+        tinyLanguage = ["en", "ru", "uk"].contains(language) ? language : "en"
+        selectedEngine = TinyASR.available && ["en", "ru", "uk"].contains(language) ? .tiny : .apple
         super.init()
     }
 
@@ -386,12 +493,20 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
         do {
             try Library.saveTranscript(clip, text: text)
             savedText = text
+            previousDraft = nil
             message = "Transcript saved on this iPhone. Check names, numbers and decisions against the audio."
             return true
         } catch {
             message = "Couldn't save the transcript. Your edits are still here. \(error.localizedDescription)"
             return false
         }
+    }
+
+    func restorePreviousDraft() {
+        guard !transcribing, let previousDraft else { return }
+        self.previousDraft = text
+        text = previousDraft
+        message = "Previous draft restored. Review the text, then choose Save changes to keep it."
     }
 
     func delete() -> Bool {
@@ -401,8 +516,13 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
         catch { message = "Couldn't delete this recording. \(error.localizedDescription)"; return false }
     }
 
-    func transcribe() async {
+    func transcribe(using engine: TranscriptionEngine) async {
         guard !transcribing, !Capture.shared.recording, !Capture.shared.busy else { return }
+        guard TranscriptionEngine.available.contains(engine) else {
+            message = "This transcription option is unavailable in this build. Choose another option."
+            return
+        }
+        selectedEngine = engine
         stopPlayback()
         message = nil
         needsSpeechSettings = false
@@ -410,7 +530,12 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
         operation = token
         transcribing = true
         receivedSpeech = false
-        if Nano.available {
+        capturedPreviousDraft = false
+        if engine == .tiny {
+            transcribeWithTiny(token: token)
+            return
+        }
+        if engine == .nano {
             transcribeWithNano(token: token)
             return
         }
@@ -453,7 +578,7 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
                 if let result {
                     let recognized = result.bestTranscription.formattedString
                     if !recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.text = recognized
+                        self.applyDraft(recognized)
                         self.receivedSpeech = true
                     }
                     if result.isFinal {
@@ -463,7 +588,7 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
                                 // An Apple task can finish after only the first minute of a meeting.
                                 self.message = "This draft may end early. Check the ending against the audio before saving. Your saved transcript is unchanged."
                             } else {
-                                self.saveText()
+                                self.message = "Draft ready. Review it against the audio, then choose Save changes."
                             }
                         } else {
                             self.message = "No speech was recognized. Your audio and previous transcript are still available."
@@ -491,8 +616,10 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
         task?.cancel()
         nano?.cancel()
         nano = nil
+        tiny?.cancel()
+        tiny = nil
         endTranscription()
-        message = hasUnsavedText ? "Transcription cancelled. Save the partial draft to keep it." : "Transcription cancelled. Your recording is saved."
+        message = hasUnsavedText ? "Transcription cancelled. Your edits are still here. Save changes to keep them." : "Transcription cancelled. Your recording is saved."
     }
 
     private func transcribeWithNano(token: UUID) {
@@ -508,12 +635,42 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
                     self.message = "No speech was recognized. Your audio and previous transcript are still available."
                     return
                 }
-                self.text = recognized
-                self.saveText()
+                self.applyDraft(recognized)
+                self.message = "Nano draft ready. Review it against the audio, then choose Save changes."
             case .failure(let error):
                 self.message = "Nano couldn't finish. \(error.localizedDescription) Your audio and previous transcript are still available."
             }
         }
+    }
+
+    private func transcribeWithTiny(token: UUID) {
+        let engine = TinyASR()
+        tiny = engine
+        engine.transcribe(clip.url, language: tinyLanguage) { [weak self] result in
+            guard let self, self.operation == token, self.transcribing else { return }
+            self.endTranscription()
+            self.tiny = nil
+            switch result {
+            case .success(let recognized):
+                guard !recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    self.message = "No speech was recognized. Your audio and previous transcript are still available."
+                    return
+                }
+                self.applyDraft(recognized)
+                self.message = "Quick draft ready. Review it against the audio, then choose Save changes."
+            case .failure(let error):
+                self.message = "TinyASR couldn't finish. \(error.localizedDescription) Your audio and previous transcript are still available."
+            }
+        }
+    }
+
+    private func applyDraft(_ recognized: String) {
+        guard recognized != text else { return }
+        if !capturedPreviousDraft {
+            previousDraft = text
+            capturedPreviousDraft = true
+        }
+        text = recognized
     }
 
     private func endTranscription() {
@@ -527,6 +684,7 @@ private final class ClipDetailModel: NSObject, ObservableObject, AVAudioPlayerDe
     func leave() {
         stopPlayback()
         cancelTranscription()
+        previousDraft = nil
     }
 
     private enum DetailError: LocalizedError {

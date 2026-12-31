@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build pinned offline speech assets using Rust with the wasm32 target installed."""
+"""Build pinned offline TinyASR runtimes and language assets for Talkies."""
 
 from __future__ import annotations
 
@@ -59,6 +59,13 @@ def main() -> None:
     parser.add_argument("--models", type=Path, help="Optional existing expanded model directory")
     parser.add_argument("--rustc", default=os.environ.get("RUSTC", "rustc"))
     parser.add_argument("--cargo", default=os.environ.get("CARGO", "cargo"))
+    parser.add_argument(
+        "--target",
+        choices=("ios", "macos", "android", "web"),
+        default="web",
+        help="Android includes the WebAssembly fallback. macOS builds the Swift host test library.",
+    )
+    parser.add_argument("--ndk", type=Path, default=os.environ.get("ANDROID_NDK_HOME"))
     args = parser.parse_args()
     cache = args.cache.expanduser().resolve()
     runtime = args.runtime.resolve() if args.runtime else cache / "tinyasr"
@@ -100,6 +107,13 @@ def main() -> None:
                 raise ValueError(f"Expanded checksum mismatch: {name}")
             partial.replace(target)
 
+    if args.target != "web":
+        from native import build_native
+
+        build_native(args, runtime, models, cache)
+        if args.target != "android":
+            return
+
     bridge = cache / "bridge"
     (bridge / "src").mkdir(parents=True, exist_ok=True)
     manifest = (
@@ -139,6 +153,8 @@ def main() -> None:
         (HERE / "THIRD_PARTY_NOTICES.txt", "LICENSE"),
     ):
         shutil.copyfile(source_path, assets / name)
+    if args.target == "android":
+        shutil.copyfile(models / "silero_vad.onnx", assets / "silero_vad.onnx")
     record = {
         "source": sources["revision"],
         "weights": REVISION,

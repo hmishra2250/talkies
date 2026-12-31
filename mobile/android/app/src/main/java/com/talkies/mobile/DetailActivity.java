@@ -25,6 +25,7 @@ public final class DetailActivity extends Activity {
     private Library library;
     private Library.Clip clip;
     private Draft draft;
+    private AlertDialog draftReview;
     private MediaPlayer player;
     private AudioManager audioManager;
     private AudioFocusRequest focus;
@@ -130,15 +131,12 @@ public final class DetailActivity extends Activity {
         TextView label = text("Transcript draft", 20, ink); label.setTypeface(null, Typeface.BOLD); add(notes, label, 0);
         add(notes, text("TinyASR runs on this phone for English, Russian and Ukrainian. Review names, amounts and decisions against the recording.", 14, muted), 8);
         transcript = text("Make a local draft or export your recording to Talkies Desktop for transcription and meeting notes.", 17, ink);
+        transcript.setSaveEnabled(false);
         transcript.setTextIsSelectable(true); transcript.setLineSpacing(dp(3), 1f); add(notes, transcript, 20);
         transcribe = button("Make local draft", false);
         transcribe.setOnClickListener(view -> {
             if (drafting) { cancelDraft(); notice = "Draft generation stopped. Your recording stays saved."; controls(); }
-            else if (clip != null && !clip.transcript.isEmpty()) {
-                new AlertDialog.Builder(this).setTitle("Replace this draft?")
-                    .setMessage("The saved draft is replaced only after a new one succeeds. Your audio stays saved.")
-                    .setNegativeButton("Keep draft", null).setPositiveButton("Make new draft", (dialog, which) -> chooseLanguage()).show();
-            } else chooseLanguage();
+            else chooseLanguage();
         });
         add(notes, transcribe, 16);
         edit = button("Edit draft", false);
@@ -285,19 +283,8 @@ public final class DetailActivity extends Activity {
                     notice = error != null ? error : "No words were returned. Try again or export the recording to Talkies Desktop.";
                     controls(); return;
                 }
-                working = true; controls();
-                disk.execute(() -> {
-                    String failure = null;
-                    try { library.saveTranscript(original, text.trim()); }
-                    catch (IOException exception) { failure = "The draft could not be saved. Your recording is still available. Try again."; }
-                    final String result = failure;
-                    main.post(() -> {
-                        if (!alive) return;
-                        working = false;
-                        notice = result == null ? "Draft saved on this phone. Review it against the recording before using it." : result;
-                        reload();
-                    });
-                });
+                if (!original.transcript.isEmpty()) reviewDraft(original, text.trim());
+                else saveDraft(original, text.trim());
             });
         } catch (RuntimeException exception) {
             cancelDraft(); notice = "Local draft generation is unavailable. Export the recording to Talkies Desktop or try again."; controls();
@@ -306,6 +293,77 @@ public final class DetailActivity extends Activity {
     private void cancelDraft() {
         generation++; Draft old = draft; draft = null; drafting = false;
         if (old != null) old.cancel();
+        if (draftReview != null) draftReview.dismiss();
+    }
+    private void saveDraft(Library.Clip original, String text) {
+        working = true; controls();
+        disk.execute(() -> {
+            String failure = null;
+            try { library.saveTranscript(original, text); }
+            catch (IOException exception) { failure = "The draft could not be saved. Your previous draft and recording are still available. Try again."; }
+            final String result = failure;
+            main.post(() -> {
+                if (!alive) return;
+                working = false;
+                notice = result == null ? "Draft saved on this phone. Review it against the recording before using it." : result;
+                reload();
+            });
+        });
+    }
+    private void reviewDraft(Library.Clip original, String proposed) {
+        if (!alive || !visible || capturing()) return;
+        if (proposed.equals(original.transcript)) {
+            notice = "The new draft matches your saved draft."; controls(); return;
+        }
+        final int token = generation;
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), dp(8), dp(24), dp(16));
+        add(content, text("Your saved draft stays unchanged until you choose Use new draft. Check names, numbers and decisions against the recording.", 15, muted), 0);
+        TextView label = text("New draft", 17, ink);
+        label.setTypeface(null, Typeface.BOLD); add(content, label, 20);
+        add(content, draftPreview(proposed), 8);
+        Button copyNew = button("Copy new draft", false);
+        copyNew.setOnClickListener(v -> copyText(proposed, "New draft copied. Your previous draft is still saved."));
+        add(content, copyNew, 12);
+        TextView previous = draftPreview(original.transcript);
+        previous.setVisibility(View.GONE);
+        Button compare = button("Show previous draft", false);
+        compare.setOnClickListener(v -> {
+            boolean showing = previous.getVisibility() == View.VISIBLE;
+            previous.setVisibility(showing ? View.GONE : View.VISIBLE);
+            compare.setText(showing ? "Show previous draft" : "Hide previous draft");
+        });
+        add(content, compare, 16); add(content, previous, 8);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setSaveEnabled(false); scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Review new draft")
+                .setView(scroll).setNegativeButton("Keep previous", null)
+                .setPositiveButton("Use new draft", null).create();
+        draftReview = dialog;
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnDismissListener(ignored -> {
+            if (draftReview != dialog) return;
+            draftReview = null;
+            if (!working) notice = "Previous draft kept. Your recording is saved.";
+            controls();
+        });
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!alive || !visible || token != generation || capturing() || working) return;
+            saveDraft(original, proposed);
+            dialog.dismiss();
+        }));
+        dialog.show();
+        controls();
+    }
+    private TextView draftPreview(String text) {
+        final int maximum = 12000;
+        TextView preview = text(text.length() <= maximum ? text
+                : text.substring(0, maximum) + "\n\nPreview shortened. Check the full transcript before replacing your saved draft.", 16, ink);
+        preview.setTextIsSelectable(true);
+        preview.setSaveEnabled(false);
+        preview.setLineSpacing(dp(3), 1f);
+        return preview;
     }
     private void editDraft() {
         if (clip == null || working || drafting) return;
@@ -356,14 +414,23 @@ public final class DetailActivity extends Activity {
     }
     private void copyDraft() {
         if (clip == null || clip.transcript.isEmpty()) return;
+        copyText(clip.transcript, "Draft copied to the clipboard.");
+    }
+    private void copyText(String text, String message) {
         ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (clipboard == null) return;
-        ClipData data = ClipData.newPlainText("Talkies transcript", clip.transcript);
+        ClipData data = ClipData.newPlainText("Talkies transcript", text);
         if (Build.VERSION.SDK_INT >= 33) {
             PersistableBundle flags = new PersistableBundle(); flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
             data.getDescription().setExtras(flags);
         }
-        clipboard.setPrimaryClip(data); notice = "Draft copied to the clipboard."; controls();
+        try {
+            clipboard.setPrimaryClip(data); notice = message;
+        } catch (RuntimeException exception) {
+            notice = "This draft could not be copied. Your recording and saved draft are unchanged.";
+            Toast.makeText(this, "Could not copy this draft.", Toast.LENGTH_SHORT).show();
+        }
+        controls();
     }
     private void chooseExport() {
         if (clip == null || working || drafting) return;

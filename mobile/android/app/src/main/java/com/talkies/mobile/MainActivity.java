@@ -47,10 +47,13 @@ public final class MainActivity extends Activity {
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private final List<Library.Clip> clips = new ArrayList<>();
     private Library library;
-    private LinearLayout access, intro, rows, libraryProblem;
+    private LinearLayout access, intro, rows, libraryProblem, captionPanel;
     private ScrollView scroll;
-    private TextView state, timer, feedback, count, libraryError;
-    private Button record;
+    private TextView state, timer, feedback, count, libraryError, privacy;
+    private Button record, captionControl;
+    private TextView captionText, captionStatus;
+    private LiveCaptions liveCaptions;
+    private java.io.File captionSource;
     private EditText search;
     private Meter meter;
     private int ink, secondary, page, surface, line, accent, accentInk, warning;
@@ -77,6 +80,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         library = new Library(getNoBackupFilesDir());
+        liveCaptions = new LiveCaptions(this);
         boolean dark = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         ink = Color.parseColor(dark ? "#EDF4F1" : "#182324");
@@ -161,9 +165,51 @@ public final class MainActivity extends Activity {
         meter.setContentDescription("Microphone input level");
         meter.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         captureCard.addView(meter, new LinearLayout.LayoutParams(-1, dp(46)));
-        TextView privacy = text("Audio stays on this phone until you share it.", 14, secondary, false);
+        privacy = text("Audio stays on this phone until you share it.", 14, secondary, false);
         captureCard.addView(privacy, spaced(-1, -2, 0, 10, 0, 0));
         body.addView(captureCard, spaced(-1, -2, 0, 0, 0, 24));
+
+        captionPanel = card();
+        captionControl = quietButton("Try live captions");
+        captionControl.setOnClickListener(v -> {
+            if (liveCaptions.running()) {
+                stopCaptions();
+            } else {
+                new AlertDialog.Builder(this).setTitle("Live caption language")
+                        .setItems(new String[] {"English", "Русский", "Українська"}, (dialog, which) -> {
+                            java.io.File source = CaptureService.captionSource();
+                            if (!visible || !CaptureService.recording || source == null) return;
+                            captionSource = source;
+                            liveCaptions.start(source, new String[] {"en", "ru", "uk"}[which], (value, status) -> {
+                                if (!visible || !CaptureService.recording || !source.equals(CaptureService.captionSource())) return;
+                                captionText.setText(value);
+                                captionText.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
+                                captionText.post(() -> {
+                                    if (visible && liveCaptions.running() && captionText.getLayout() != null) {
+                                        int content = captionText.getHeight() - captionText.getCompoundPaddingTop()
+                                                - captionText.getCompoundPaddingBottom();
+                                        captionText.scrollTo(0, Math.max(0, captionText.getLayout().getHeight() - content));
+                                    }
+                                });
+                                captionStatus.setText(status);
+                                captionControl.setText(liveCaptions.running() ? "Stop captions" : "Try live captions");
+                            });
+                            scroll.post(() -> {
+                                if (visible && liveCaptions.running()) scroll.smoothScrollTo(0, captionPanel.getTop());
+                            });
+                        }).setNegativeButton("Cancel", null).show();
+            }
+        });
+        captionPanel.addView(captionControl);
+        captionStatus = text("Experimental · visible only here · not saved", 13, secondary, false);
+        captionPanel.addView(captionStatus, spaced(-1, -2, 0, 8, 0, 0));
+        captionText = text("", 17, ink, false);
+        captionText.setSaveEnabled(false);
+        captionText.setMaxLines(6);
+        captionText.setVisibility(View.GONE);
+        captionPanel.addView(captionText, spaced(-1, -2, 0, 12, 0, 0));
+        captionPanel.setVisibility(View.GONE);
+        body.addView(captionPanel, spaced(-1, -2, 0, 0, 0, 24));
 
         LinearLayout libraryHeader = new LinearLayout(this);
         libraryHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -240,11 +286,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         visible = false;
+        stopCaptions();
         handler.removeCallbacks(poll);
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        stopCaptions();
         requestGeneration++;
         files.shutdown();
         handler.removeCallbacksAndMessages(null);
@@ -344,9 +392,12 @@ public final class MainActivity extends Activity {
     private void updateCapture() {
         boolean active = CaptureService.recording;
         boolean busy = CaptureService.busy;
+        if (captionSource != null && (!active || !captionSource.equals(CaptureService.captionSource()))) stopCaptions();
+        captionPanel.setVisibility(active && LiveCaptions.available() ? View.VISIBLE : View.GONE);
         if (inSession != (active || busy)) {
             inSession = active || busy;
             intro.setVisibility(inSession ? View.GONE : View.VISIBLE);
+            privacy.setVisibility(inSession ? View.GONE : View.VISIBLE);
             updateAccess();
             if (inSession) {
                 if (search.hasFocus()) {
@@ -358,9 +409,10 @@ public final class MainActivity extends Activity {
             }
         }
         boolean preparing = busy && !active && CaptureService.elapsedMs == 0;
-        String label = active ? "Recording on this phone" : preparing ? "Preparing the microphone…" : busy ? "Saving your recording…" : "Ready when you are";
+        String label = active ? "Recording" : preparing ? "Preparing the microphone…" : busy ? "Saving your recording…" : "Ready when you are";
         if (!label.contentEquals(state.getText())) state.setText(label);
-        timer.setText(duration(active || busy ? CaptureService.elapsedMs : 0));
+        String elapsed = duration(active || busy ? CaptureService.elapsedMs : 0);
+        if (!elapsed.contentEquals(timer.getText())) timer.setText(elapsed);
         record.setText(active ? "Stop recording" : preparing ? "Cancel" : busy ? "Saving…" : "Record");
         record.setEnabled(active || preparing || !busy);
         record.setAlpha(record.isEnabled() ? 1f : 0.6f);
@@ -378,6 +430,14 @@ public final class MainActivity extends Activity {
             if (!message.contentEquals(feedback.getText())) feedback.setText(message);
             feedback.setVisibility(View.VISIBLE);
         }
+    }
+
+    private void stopCaptions() {
+        if (liveCaptions != null) liveCaptions.stop();
+        captionSource = null;
+        if (captionControl != null) captionControl.setText("Try live captions");
+        if (captionText != null) { captionText.setText(""); captionText.setVisibility(View.GONE); }
+        if (captionStatus != null) captionStatus.setText("Experimental · visible only here · not saved");
     }
 
     private void loadLibrary() {

@@ -146,7 +146,7 @@ private enum NanoEngine {
 }
 
 /// Reads the recording's real data chunk, including AVAudioRecorder's optional WAV chunks.
-private struct NanoWav {
+struct NanoWav {
     let file: FileHandle
     let offset: UInt64
     let samples: Int
@@ -159,7 +159,7 @@ private struct NanoWav {
             let head = try handle.read(upToCount: 12) ?? Data()
             guard head.count == 12, String(data: head[0..<4], encoding: .ascii) == "RIFF",
                   String(data: head[8..<12], encoding: .ascii) == "WAVE" else {
-                throw NanoFailure("Nano needs a WAV recording made by Talkies.")
+                throw NanoFailure("Transcription needs a WAV recording made by Talkies.")
             }
             var position: UInt64 = 12
             var valid = false
@@ -185,7 +185,7 @@ private struct NanoWav {
                 position = start + length + (length % 2)
             }
             guard valid, let found, found.1 > 0 else {
-                throw NanoFailure("Nano needs a 16 kHz mono PCM recording. Export this file to Talkies Desktop to transcribe it.")
+                throw NanoFailure("Transcription needs a 16 kHz mono PCM recording. Export this file to Talkies Desktop to transcribe it.")
             }
             file = handle; offset = found.0; samples = found.1
         } catch {

@@ -16,6 +16,9 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var needsSaveRetry = false
     @Published var message: String?
 
+    /// Read-only access to the audio already being written by our single recorder.
+    var currentRecordingURL: URL? { recording ? pendingURL : nil }
+
     var permissionDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
 
     var needsPermission: Bool {

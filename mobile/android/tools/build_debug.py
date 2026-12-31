@@ -96,6 +96,9 @@ def main() -> None:
         action="store_true",
         help="Download checksum-pinned macOS Apple Silicon tools",
     )
+    parser.add_argument(
+        "--web-only", action="store_true", help="Build a portable APK without native libraries"
+    )
     args = parser.parse_args()
     tools = args.tools_dir.expanduser().resolve()
     lock = json.loads(LOCK.read_text())
@@ -186,7 +189,10 @@ def main() -> None:
         build / "classes.jar",
     )
     aligned_apk(
-        build / "resources.apk", build / "dex", main_dir / "jniLibs", build / "unsigned.apk"
+        build / "resources.apk",
+        build / "dex",
+        (build / "no-native" if args.web_only else main_dir / "jniLibs"),
+        build / "unsigned.apk",
     )
     key = tools / "talkies-debug.p12"
     if not key.exists():
@@ -214,7 +220,8 @@ def main() -> None:
         )
         key.chmod(0o600)
     run(javac, "-cp", tools / "apksig.jar", "-d", build / "signer", PROJECT / "tools/SignApk.java")
-    output = PROJECT / "app/build/outputs/apk/debug/talkies-debug.apk"
+    filename = "talkies-web-debug.apk" if args.web_only else "talkies-debug.apk"
+    output = PROJECT / "app/build/outputs/apk/debug" / filename
     output.parent.mkdir(parents=True, exist_ok=True)
     run(
         java,

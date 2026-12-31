@@ -16,6 +16,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -27,6 +29,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Local, cancellable TinyASR drafts of saved PCM audio. The original always remains intact. */
 public final class Draft {
@@ -36,12 +43,21 @@ public final class Draft {
     private static final String PAGE = ORIGIN + "/asr/index.html";
     private static final int MAX_SECONDS = 3600;
     private static final int MAX_SAMPLES = 30 * 16000;
+    // Keep at most one draft model in memory, including across rapid screen changes.
+    private static final ThreadPoolExecutor NATIVE_WORKER = new ThreadPoolExecutor(1, 1, 15,
+            TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), runnable -> {
+                Thread thread = new Thread(runnable, "Talkies native draft");
+                thread.setDaemon(true);
+                return thread;
+            });
+    static { NATIVE_WORKER.allowCoreThreadTimeOut(true); }
     private final Activity activity;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile int generation;
     private Listener listener;
     private WebView web;
     private ExecutorService io;
+    private Future<?> nativeJob;
     private File file;
     private long length;
     private long modified;
@@ -92,7 +108,8 @@ public final class Draft {
                 else {
                     length = metadata[0];
                     modified = metadata[1];
-                    createRuntime(token);
+                    if (NativeDraft.available()) startNativeRuntime(token);
+                    else createRuntime(token);
                 }
             });
         });
@@ -143,6 +160,97 @@ public final class Draft {
         long value = 0;
         for (int i = 0; i < count; i++) value |= (bytes[at + i] & 255L) << (8 * i);
         return value;
+    }
+
+    private void startNativeRuntime(final int token) {
+        final File source = file;
+        final long expectedLength = length;
+        final long expectedModified = modified;
+        final String selectedLanguage = language;
+        final File modelDirectory = new File(activity.getNoBackupFilesDir(), "speech-models");
+        final android.content.res.AssetManager assets = activity.getAssets();
+        armTimeout(token, 120000, "The local speech engine took too long to load. Your recording is saved. Try again or use Talkies Desktop.");
+        try {
+            nativeJob = NATIVE_WORKER.submit(() -> {
+                long session = 0;
+                try {
+                    NativeDraft.Cancellation cancelled = () -> {
+                        if (token != generation || Thread.currentThread().isInterrupted())
+                            throw new IOException("Transcription cancelled.");
+                    };
+                    File model = NativeDraft.install(modelDirectory, "model.tzf", NativeDraft.MODEL_SHA,
+                            () -> assets.open("asr/model.tzf"), cancelled);
+                    File vad = NativeDraft.install(modelDirectory, "silero_vad.onnx", NativeDraft.VAD_SHA,
+                            () -> assets.open("asr/silero_vad.onnx"), cancelled);
+                    cancelled.check();
+                    session = NativeDraft.open(model.getAbsolutePath(), vad.getAbsolutePath(), selectedLanguage);
+                    if (session == 0) throw new IOException("The local speech model could not start.");
+                    StringBuilder recognized = new StringBuilder();
+                    try (RandomAccessFile input = new RandomAccessFile(source, "r")) {
+                        input.seek(44);
+                        byte[] frame = new byte[3200];
+                        long remaining = expectedLength - 44;
+                        long nextHeartbeat = 0;
+                        while (remaining > 0) {
+                            cancelled.check();
+                            int count = (int) Math.min(frame.length, remaining);
+                            input.readFully(frame, 0, count);
+                            collectEvents(recognized, NativeDraft.push(session, frame, count));
+                            remaining -= count;
+                            long now = System.nanoTime();
+                            if (now >= nextHeartbeat) {
+                                requireUnchanged(source, expectedLength, expectedModified);
+                                nextHeartbeat = now + 1000000000L;
+                                main.post(() -> {
+                                    if (current(token)) armTimeout(token, 90000,
+                                            "Local transcription took too long. Your recording is saved. Try again or use Talkies Desktop.");
+                                });
+                            }
+                        }
+                        cancelled.check();
+                        requireUnchanged(source, expectedLength, expectedModified);
+                        collectEvents(recognized, NativeDraft.finish(session));
+                        cancelled.check();
+                    }
+                    String result = recognized.toString().trim();
+                    main.post(() -> finish(token, result.isEmpty() ? null : result,
+                            result.isEmpty() ? "No speech was recognized. Choose the recording's language and try again. Your audio and previous draft are saved." : null));
+                } catch (IOException | JSONException | RuntimeException | LinkageError error) {
+                    main.post(() -> finish(token, null,
+                            "The local speech engine could not finish. Your recording and previous draft are saved. Try again or export to Talkies Desktop."));
+                } finally {
+                    if (session != 0) NativeDraft.close(session);
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            finish(token, null, "The previous draft is still stopping. Wait a moment and try again. Your recording is saved.");
+        }
+    }
+
+    private static void requireUnchanged(File source, long length, long modified) throws IOException {
+        if (!source.isFile() || source.length() != length || source.lastModified() != modified)
+            throw new IOException("The recording changed during transcription.");
+    }
+
+    /** Partials are provisional. Only committed words and final replacements become a saved draft. */
+    static void collectEvents(StringBuilder result, String json) throws JSONException {
+        JSONArray events = new JSONArray(json);
+        for (int at = 0; at < events.length(); at++) {
+            JSONObject event = events.getJSONObject(at);
+            String type = event.getString("type");
+            if (!"commit".equals(type) && !"replace".equals(type)) continue;
+            if ("replace".equals(type)) result.setLength(0);
+            JSONArray words = event.getJSONArray("words");
+            for (int index = 0; index < words.length(); index++) {
+                JSONObject word = words.getJSONObject(index);
+                String value = word.getString("text");
+                if (value.isEmpty()) continue;
+                if (result.length() > 0 && !word.optBoolean("join") && result.charAt(result.length() - 1) != '\n')
+                    result.append(' ');
+                result.append(value);
+                if (result.length() > 1000000) throw new JSONException("The draft is too long.");
+            }
+        }
     }
 
     private void createRuntime(final int token) {
@@ -352,6 +460,11 @@ public final class Draft {
 
     private void clearResources() {
         clearTimeout();
+        if (nativeJob != null) {
+            nativeJob.cancel(true);
+            if (nativeJob instanceof Runnable) NATIVE_WORKER.remove((Runnable) nativeJob);
+            nativeJob = null;
+        }
         if (io != null) { io.shutdownNow(); io = null; }
         if (web != null) {
             WebView old = web;

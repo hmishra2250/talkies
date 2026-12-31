@@ -51,6 +51,10 @@ public final class CaptureService extends Service {
     private static final Object GATE = new Object();
     private static volatile CaptureService instance;
     private static volatile boolean stopRequested;
+    private static volatile File pendingAudio;
+
+    /** Read-only preview source. Captions never acquire or change the microphone. */
+    static File captionSource() { return recording ? pendingAudio : null; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile AudioRecord recorder;
@@ -80,6 +84,7 @@ public final class CaptureService extends Service {
             elapsedMs = 0;
             level = 0;
             message = null;
+            pendingAudio = null;
             stopRequested = false;
             try {
                 if (context.startForegroundService(new Intent(context, CaptureService.class)
@@ -194,6 +199,7 @@ public final class CaptureService extends Service {
             pending = library.begin();
             output = new FileOutputStream(pending);
             output.write(new byte[44]);
+            pendingAudio = pending;
             if (stopRequested) return;
             localRecorder.startRecording();
             if (localRecorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
@@ -273,6 +279,7 @@ public final class CaptureService extends Service {
             Thread.currentThread().interrupt();
             failure = "Recording was interrupted.";
         } finally {
+            pendingAudio = null;
             if (localRecorder != null) {
                 try { localRecorder.stop(); } catch (RuntimeException ignored) { }
                 try { localRecorder.release(); } catch (RuntimeException ignored) { }
@@ -396,6 +403,7 @@ public final class CaptureService extends Service {
     }
 
     private void finishState(String result, boolean wasReady) {
+        pendingAudio = null;
         monitoring = false;
         main.removeCallbacks(monitor);
         if (wakeLock != null) {

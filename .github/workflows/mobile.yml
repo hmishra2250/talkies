@@ -24,6 +24,19 @@ jobs:
           "$RUNNER_TEMP/test-recordings"
       - name: Build iPhone app with system speech
         run: mobile/ios/build.sh
+      - name: Prepare native TinyASR, test streaming and build the iPhone app
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          python3 mobile/asr/build.py --target macos --cache "$RUNNER_TEMP/tinyasr"
+          mobile/ios/TinySupport/test.sh
+          python3 mobile/asr/build.py --target ios --cache "$RUNNER_TEMP/tinyasr"
+          mobile/ios/build.sh clean
+          app=mobile/ios/build/Build/Products/Debug-iphonesimulator/Talkies.app
+          test -s "$app/model.tzf"
+          test -s "$app/silero_vad.onnx"
+          executable="$app/Talkies"
+          if test -f "$app/Talkies.debug.dylib"; then executable="$app/Talkies.debug.dylib"; fi
+          nm --no-llvm-bc "$executable" | grep '_tinyasr_session_push' > /dev/null
       - name: Check the simulator launch
         run: |
           target=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime, devices in json.load(sys.stdin)["devices"].items() if "iOS" in runtime for d in devices if d["name"].startswith("iPhone")))')
@@ -41,6 +54,7 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nano-build" \
             -xcconfig "$PWD/mobile/ios/NanoSupport/Nano.xcconfig" CODE_SIGNING_ALLOWED=NO build
           test -s "$RUNNER_TEMP/nano-build/Build/Products/Release-iphoneos/Talkies.app/nano.gguf"
+          test -s "$RUNNER_TEMP/nano-build/Build/Products/Release-iphoneos/Talkies.app/model.tzf"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -64,8 +78,8 @@ jobs:
           python3 mobile/android/tools/test_build_debug.py
       - name: Compile and test the offline recognizer
         run: |
-          rustup target add wasm32-unknown-unknown
-          python3 mobile/asr/build.py --cache "$RUNNER_TEMP/tinyasr"
+          rustup target add wasm32-unknown-unknown aarch64-linux-android x86_64-linux-android
+          python3 mobile/asr/build.py --target android --ndk "$ANDROID_NDK_HOME" --cache "$RUNNER_TEMP/tinyasr"
           node mobile/asr/test-engine.cjs
       - name: Build Android with Gradle and verify its signature
         run: |
@@ -78,4 +92,6 @@ jobs:
           "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon -p mobile/android assembleDebug
           apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
-          unzip -t "$apk" assets/asr/tiny.wasm assets/asr/model.tzf assets/asr/engine.js
+          for entry in assets/asr/{tiny.wasm,model.tzf,silero_vad.onnx,engine.js} lib/{arm64-v8a,x86_64}/libtalkies_tinyasr.so; do
+            unzip -t "$apk" "$entry"
+          done

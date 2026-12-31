@@ -7,9 +7,10 @@
   A10000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Talkies.app; sourceTree = BUILT_PRODUCTS_DIR; };
   A10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
   A10000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Talkies.entitlements; sourceTree = "<group>"; };
+  A10000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = TinySupport/Optional.xcconfig; sourceTree = "<group>"; };
   A20000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = Talkies; sourceTree = "<group>"; };
   A30000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-  A40000000000000000000001 = {isa = PBXGroup; children = (A20000000000000000000001,A10000000000000000000002,A10000000000000000000003,A40000000000000000000002,); sourceTree = "<group>"; };
+  A40000000000000000000001 = {isa = PBXGroup; children = (A20000000000000000000001,A10000000000000000000002,A10000000000000000000003,A10000000000000000000004,A40000000000000000000002,); sourceTree = "<group>"; };
   A40000000000000000000002 = {isa = PBXGroup; children = (A10000000000000000000001,); name = Products; sourceTree = "<group>"; };
   A60000000000000000000001 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   A70000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -25,10 +26,15 @@
   };
   A70000000000000000000002 = {
    isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647;
-   alwaysOutOfDate = 1; files = (); inputPaths = (); outputPaths = ();
-   name = "Embed optional Nano runtime";
+   alwaysOutOfDate = 1; files = (); inputPaths = ("$(SRCROOT)/TinySupport",);
+   outputPaths = (
+    "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/model.tzf",
+    "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/silero_vad.onnx",
+    "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TinyASR-LICENSE.txt",
+   );
+   name = "Embed optional offline speech engines";
    runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh;
-   shellScript = "if [ \"${NANO_ENABLED:-NO}\" = YES ]; then\n  /bin/sh \"$SRCROOT/NanoSupport/embed.sh\"\nfi\n";
+   shellScript = "set -e\nif [ \"${TINY_ENABLED:-NO}\" = YES ]; then\n  /bin/sh \"$SRCROOT/TinySupport/embed.sh\"\nfi\nif [ \"${NANO_ENABLED:-NO}\" = YES ]; then\n  /bin/sh \"$SRCROOT/NanoSupport/embed.sh\"\nfi\n";
   };
   A80000000000000000000001 = {
    isa = PBXProject;
@@ -91,6 +97,7 @@
   };
   B20000000000000000000001 = {
    isa = XCBuildConfiguration;
+   baseConfigurationReference = A10000000000000000000004;
    buildSettings = {
     ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -110,6 +117,7 @@
   };
   B20000000000000000000002 = {
    isa = XCBuildConfiguration;
+   baseConfigurationReference = A10000000000000000000004;
    buildSettings = {
     ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;

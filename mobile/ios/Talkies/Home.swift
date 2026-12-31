@@ -13,6 +13,8 @@ struct Home: View {
     @State private var libraryError: String?
     @State private var showingHelp = false
     @State private var meter: [Float] = Array(repeating: 0, count: 32)
+    @StateObject private var captions = LiveCaptions()
+    @State private var previewLanguage = "en"
 
     private var accent: Color {
         colorScheme == .dark
@@ -77,6 +79,8 @@ struct Home: View {
                 help
             }
             .task {
+                let deviceLanguage = Locale.current.language.languageCode?.identifier ?? "en"
+                if ["en", "ru", "uk"].contains(deviceLanguage) { previewLanguage = deviceLanguage }
                 reload()
             }
             .onChange(of: capture.revision) { _, _ in
@@ -84,6 +88,7 @@ struct Home: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { reload() }
+                else { captions.stop() }
             }
             .onChange(of: capture.level) { _, level in
                 guard capture.recording else { return }
@@ -96,9 +101,11 @@ struct Home: View {
                     hasSeenIntroduction = true
                     meter = Array(repeating: 0, count: 32)
                 } else {
+                    captions.stop()
                     reload()
                 }
             }
+            .onDisappear { captions.stop() }
             .tint(accent)
         }
     }
@@ -201,10 +208,55 @@ struct Home: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            if TinyASR.available {
+                livePreview
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private var livePreview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            Text("Live preview").font(.subheadline.weight(.semibold))
+            Button(captions.running ? "Stop preview" : "Start live preview") {
+                if captions.running { captions.stop() }
+                else if scenePhase == .active, let url = capture.currentRecordingURL {
+                    captions.start(url, language: previewLanguage)
+                }
+            }
+            .buttonStyle(.bordered)
+            Text("Experimental · new speech only. Preview text is not saved and clears when you leave this screen or lock the phone.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !captions.running {
+                Picker("Preview language", selection: $previewLanguage) {
+                    Text("English").tag("en")
+                    Text("Russian").tag("ru")
+                    Text("Ukrainian").tag("uk")
+                }
+                .pickerStyle(.menu)
+            }
+            if !captions.text.isEmpty {
+                Text(captions.text)
+                    .font(.body)
+                    .lineLimit(6)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Live transcript preview")
+                    .accessibilityValue(captions.text)
+            }
+            if let message = captions.message {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var library: some View {
@@ -394,6 +446,12 @@ struct Home: View {
                 Section("Start from Shortcuts") {
                     Text("In Apple’s Shortcuts app, add a Talkies recording action. You can assign your shortcut to the Action Button on a supported iPhone.")
                     Text("Try it with your phone unlocked first. Microphone permission must be allowed before a shortcut can record.")
+                }
+                if TinyASR.available {
+                    Section("Live preview") {
+                        Text("During recording, choose a preview language and tap Start live preview. TinyASR reads the audio already being recorded, so it does not open another microphone. Preview uses extra power and only runs while Talkies is visible.")
+                        Text("Preview words may change. They are cleared when you stop, leave the screen or lock the phone. The saved audio remains available for a full transcript afterwards.")
+                    }
                 }
                 Section("Pick it up on your computer") {
                     Text("Open a saved recording and choose Share audio. AirDrop it to your Mac, or save it to a folder you can access on your computer.")

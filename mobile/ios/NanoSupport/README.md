@@ -1,6 +1,8 @@
 # Optional native Nano build
 
-The normal Talkies app uses Apple's installed on-device speech recognizer for short drafts.
+Apple on-device speech is available in a clean checkout. The prepared project also offers
+native TinyASR. Adding Nano keeps both options and lets you refine an English draft using
+the original WAV. Review the result before saving over an existing transcript.
 This profile bundles Cohere Nano Q4_K_M and transcribe.cpp 0.6.0. It adds about 335 MB of
 model data and needs physical iPhone testing for memory, battery and transcription quality.
 The runtime uses CPU inference so a requested draft does not depend on a foreground Metal
