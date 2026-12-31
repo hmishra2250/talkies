@@ -242,7 +242,7 @@ function meetingHead(item) {
   }
   const title = suggestedMeetingTitle(item);
   const offer = title ? `<button type="button" class="link mt-suggestion" data-action="mt-use-title" data-id="${item.id}" data-value="${esc(title)}">Use “${esc(title)}” as title</button>` : "";
-  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button></h2>${offer}`;
+  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button>${meetingTime(item)}</h2>${offer}`;
 }
 
 // "Priya, Leo and 2 more"; "3 voices" while nobody has a name.
@@ -256,7 +256,7 @@ function meetingFacts(item) {
   const seconds = item.duration_seconds;
   const folder = item.folder || "";
   const facts = [
-    esc(whenLong(item.created_at)),
+    item.meeting_stamp ? "" : esc(whenLong(item.created_at)),
     seconds ? (seconds >= 600 ? fmtMin(seconds / 60) : fmtSeconds(seconds)) : "",
     whoWasThere(item),
     `<label class="mt-folder" title="Folder">${folder ? esc(folder) : "Add to a folder"}${svg("down")}<select data-input="item-folder" aria-label="Folder">${folderOptions(item.folder_id ?? null)}</select></label>`,

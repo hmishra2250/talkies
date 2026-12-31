@@ -160,7 +160,9 @@ function foldedAway(gone, row, { all = true, role = "" } = {}) {
 function byDays(items, row) {
   const groups = [];
   for (const item of items) {
-    const label = dayLabel(item.created_at);
+    const label = item.meeting_day && item.meeting_today
+      ? dayLabel(parseDay(item.meeting_day), parseDay(item.meeting_today))
+      : dayLabel(item.created_at);
     if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
     groups[groups.length - 1][1].push(item);
   }

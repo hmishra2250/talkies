@@ -288,7 +288,7 @@ function wholeHtml(item) {
   const words = Number(item.words) || 0;
   const facts = [
     item.mode === "dictation" ? appLabel(item.app_name) : appName(item),
-    whenLong(item.created_at),
+    item.meeting_stamp || whenLong(item.created_at),
     words ? `${fmt(words)} ${plural(words, "word")}` : "",
     item.duration_seconds ? fmtSeconds(item.duration_seconds) : "",
     item.metadata?.dictation_mode ? `${item.metadata.dictation_mode} mode` : "",

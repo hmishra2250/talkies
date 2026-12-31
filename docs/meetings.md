@@ -671,6 +671,16 @@ missing or generic. There is no extra cloud request. If a usable title is unavai
 the notes are still saved. Talkies skips automatic naming for private meetings, partial
 notes and transcripts changed during analysis.
 
+Meeting titles include the date, start time and time zone, as in
+**Release review · Dec 22, 2026, 9:03 AM EST**. Choose **Settings → Meetings → Dates and times**
+to change the time zone for past and future meetings. The default is fixed EST (UTC−05:00).
+Choose **America/New York** to follow daylight saving. Imported files without a known
+recording date use their saved date. For older recordings, Talkies uses the start in its
+original Markdown note when available and the saved time otherwise.
+
+The time is separate from the editable name. Changing the time zone refreshes the app and
+new exports. Existing Markdown files keep their date until Talkies next updates the note.
+
 Open a meeting and click its name to rename it. Calendar events and titles you entered
 take priority, even during analysis. An untouched Markdown heading follows the generated
 name. A heading edited in a separate editor stays as you wrote it. Older write-ups may

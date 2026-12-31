@@ -204,6 +204,7 @@ from .llm.cli import find_cli
 from .llm.gguf import file_provider
 from .look_over import LookOver, used
 from .media import Speakers, can_play
+from .meeting_time import meeting_start, valid_zone
 from .meetings import (
     ASK_FIRST,
     NAMED,
@@ -4485,6 +4486,9 @@ class TalkiesService:
         with self._saving_lock:
             if active.private:
                 metadata = {**metadata, "private": True}
+            if active.mode == "meeting":
+                # History is ordered by the time it was saved. The title names the start.
+                metadata = {**metadata, "meeting_started_at": active.started_at.isoformat()}
             transcript_id = self.store.save(
                 mode=active.mode, metadata=metadata, app_name=active.app_name, **row
             )
@@ -6001,8 +6005,8 @@ class TalkiesService:
         text = roman.romanized(text, names=(*words, *(context or ())))
         return apply_style(text, style) if style else text
 
-    @staticmethod
     def _write_transcript_note(
+        self,
         mode: str,
         text: str,
         metadata: dict[str, Any],
@@ -6025,6 +6029,7 @@ class TalkiesService:
             notes=notes,
             calendar=calendar,
             model=_model_label(metadata.get("model")),
+            meeting_timezone=self.config.behavior.meeting_timezone,
         )
 
     def _save_retranscription(
@@ -8401,6 +8406,13 @@ class TalkiesService:
                     generated_title=generated_title
                     if generated_title and metadata.get("title") == generated_title[1]
                     else None,
+                    meeting_heading=(
+                        default_heading(metadata) or meeting_title(row),
+                        meeting_start(row, metadata),
+                        self.config.behavior.meeting_timezone,
+                    )
+                    if row.get("mode") == "meeting"
+                    else None,
                     transcript=None if adding_only else self._labelled_transcript(row),
                     adding_only=adding_only,
                     summary=str(metadata.get("summary") or "") or None,
@@ -9759,6 +9771,11 @@ class TalkiesService:
             ):
                 raise ValueError(f"{key}: one line, at most {TEXTS[key]} characters")
             value = value.strip()
+            if key == "meeting_timezone" and not valid_zone(value):
+                raise ValueError(
+                    "Choose a valid meeting time zone, such as America/New_York, "
+                    "Asia/Kolkata or UTC. Leave it empty for EST."
+                )
             if key == "notes_model_url" and value:
                 # As writeup's requests allow: plain HTTP on the loopback interface only.
                 if not value.startswith("http://") or not is_loopback(value):

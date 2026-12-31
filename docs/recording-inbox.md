@@ -41,7 +41,11 @@ not to clear the folder.
 
 Imports are private by default and no summary or integration is sent automatically. Review an
 import in History, give it a title and change its privacy there when you choose to share it.
-It has the date of the recording's file, so History lists it on the day it was made.
+Talkies prefers an embedded recording date with an explicit time zone, including M4A and
+QuickTime creation dates. Missing, invalid, future or pre-2000 dates fall back to the file's
+modification time. A phone export that removes its recording date and resets the file time
+can therefore show its transfer date in History. Files added manually keep their usual import
+date.
 Talkies' normal meeting-audio retention preference applies to its copy, counted from that day. Your source remains in
 the inbox regardless of that preference.
 

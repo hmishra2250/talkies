@@ -142,3 +142,36 @@ return {header:html("mt-title"), rendered:notesTab(item), raw:item.metadata.summ
     assert "Meeting Notes" not in result["rendered"]
     assert "The launch is Monday" in result["rendered"]
     assert result["raw"].startswith("# Meeting Notes")
+
+
+def test_meeting_stamp_is_visible_once_and_stays_out_of_rename(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + r"""
+const item = talk({title:"Atlas review"}, {
+  created_at: "2026-01-01T05:10:00Z", meeting_day:"2025-12-31", meeting_today:"2026-01-01",
+  meeting_stamp:"Dec 31, 2025, 11:55 PM EST"
+});
+S.meetings = [item];
+const rows = pastMeetings(), history = histRow(item);
+await open(item);
+const title = html("mt-title"), facts = meetingFacts(item), win = document.title;
+await press({action:"title-edit"});
+const draft = S.titleEdit.text;
+S.titleEdit = null;
+H.routes["/api/options"] = () => ({ok:true, settings:{options:{meeting_timezone:"UTC"}}});
+await saveOption("meeting_timezone", "UTC");
+return {rows, history, title, facts, win, draft, stale:S.lists.history.stale,
+  invalidated:S.meetings === null};
+""",
+    )
+    stamp = "Dec 31, 2025, 11:55 PM EST"
+    for name in ("rows", "history", "title", "win"):
+        assert result[name].count(stamp) == 1
+        assert "Atlas review" in result[name]
+    assert "Yesterday" in result["rows"] and 'class="tm"' not in result["rows"]
+    assert "2025" not in result["facts"] and "2026" not in result["facts"]
+    assert result["draft"] == "Atlas review"
+    assert result["stale"] and result["invalidated"]

@@ -448,6 +448,7 @@ class _Writer:
                 title=title,
                 facts=filter(None, (about, link)),
                 unheard=UNHEARD if sound else "",
+                meeting_timezone=self._service.config.behavior.meeting_timezone,
             )
         except exports.ExportError:  # no words, and its sound is gone or was left out
             return None

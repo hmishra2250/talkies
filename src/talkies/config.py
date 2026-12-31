@@ -169,6 +169,8 @@ class BehaviorConfig:
     # New meetings get notes from a model on this computer once their transcript and speakers
     # are ready. Past meetings are only analysed when asked; cloud providers stay manual.
     auto_analyze_meetings: bool = True
+    # Dates in meeting titles: an IANA time zone, or empty for fixed EST (UTC-05:00).
+    meeting_timezone: str = ""
     # Name meetings after the calendar event they are, and keep who was invited (offered as
     # speaker names). Off by default. Read on this computer: "system" is Calendar on a Mac
     # (EventKit; macOS asks once) or GNOME Calendar on Linux (Evolution Data Server); "ics" is
@@ -489,6 +491,7 @@ TEXTS: dict[str, int] = {
     "system_audio_app": 200,
     "app_aliases": 500,
     "always_record": 200,
+    "meeting_timezone": 100,
     "your_name": 60,
     "notes_model_url": 300,
     "notes_model": 200,
@@ -729,6 +732,9 @@ notes_provider_model = ""
 # Analyse new meetings automatically with a model on this computer. Older meetings are only
 # analysed when asked. Cloud note providers are used only when you ask for notes.
 auto_analyze_meetings = true
+# Dates in meeting titles. Empty means EST (UTC-05:00 all year). A region such as
+# "America/New_York" follows its daylight-saving rules; "Asia/Kolkata" and "UTC" work too.
+meeting_timezone = ""
 # Name meetings after your calendar's events, and offer who was invited as speaker names.
 # Read on this computer: "system" (Calendar on a Mac, GNOME Calendar on Linux) or "ics" (the
 # https address or .ics file in calendar_ics, fetched by Talkies at most every 15 minutes).
@@ -1017,6 +1023,10 @@ def _fits(key: str, value: object, default: object) -> bool:
         if not isinstance(value, int | float) or not low <= value <= high:
             return False  # (nan is neither)
         return kind is float or value == int(value)
+    if key == "meeting_timezone":
+        from .meeting_time import valid_zone
+
+        return isinstance(value, str) and valid_zone(value)
     return isinstance(value, str)  # the rest is text
 
 

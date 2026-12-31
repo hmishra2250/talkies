@@ -111,6 +111,16 @@ function landingRows(switches, options) {
 
 const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
 const RETENTION_DAYS = [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]];
+
+function meetingTimezoneChoices() {
+  // Older webviews still offer the common zones. The service validates the saved name.
+  let supported = [];
+  try { supported = Intl.supportedValuesOf?.("timeZone") || []; } catch { /* use the common zones */ }
+  const common = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Toronto", "America/Sao_Paulo", "Europe/London", "Europe/Paris", "Europe/Berlin", "Africa/Johannesburg", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Shanghai", "Asia/Tokyo", "Australia/Sydney", "Pacific/Auckland"];
+  const zones = [...new Set([...common, ...supported])].sort();
+  return [["", "EST · UTC−05:00 (default)"], ["UTC", "UTC"], ...zones.map((zone) => [zone, zone.replaceAll("_", " ")])];
+}
+
 // Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
 // field's placeholder, what goes behind its "i"]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
@@ -145,6 +155,7 @@ const OPTIONS = {
   left_retention_days: ["Keeps each line for", "Older lines are removed for good. A new choice takes effect within the hour", [[0, "Always"], [365, "1 year"], [90, "90 days"], [30, "30 days"]]],
   meeting_detection: ["When a call starts", "Automatic recording starts without asking you. Talkies doesn’t notify others. Tell them first and get any permission you need", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all calls, ask for FaceTime"], ["off", "Do nothing"]]],
   always_record: ["Always record these calls", "Apps by name, with commas between", "Zoom, Google Meet", "Recorded whatever the choice above, unless that is Do nothing. Leave it empty for none."],
+  meeting_timezone: ["Meeting time zone", "The date and time shown with each meeting title", meetingTimezoneChoices(), "EST stays at UTC−05:00 all year. Choose America/New_York for Eastern Time with daylight saving. The choice applies to past and future meetings."],
   speaker_separation: ["How voices are told apart", "Two ways to work out who spoke when. Automatic takes the better one you have", [["auto", "Automatic"], ["nemotron", "Newer (Nemotron)"], ["classic", "Older (pyannote)"]], "Both run on this computer. The newer one is a separate download."],
   transform_timeout_seconds: ["Waits for a rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
   cloud_edit_timeout_seconds: ["Waits for a rewrite", "Then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],
@@ -269,6 +280,12 @@ async function saveOption(key, value, { within = 0 } = {}) {
   S.settings = response.settings || S.settings;
   delete S.optDraft[key];
   if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+  if (key === "meeting_timezone") {
+    // Re-read dated titles on the next visit, including a previously selected folder.
+    S.lists.history.stale = true;
+    S.meetings = null;
+    S.mtgIn.items = null;
+  }
   if (key === "typing_wpm") {
     S.insights.clear(); // time saved is counted again at the new speed
     await load(S.page);

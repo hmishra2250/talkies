@@ -6,6 +6,7 @@ from test_note_integrity import _local_writer, _note, _plain_meeting, _wait_for_
 from test_service import service
 
 from talkies import notefile
+from talkies.meeting_time import dated_title, meeting_start
 from talkies.store import meeting_title
 
 NOTES = "## Summary\nThe team postponed the Atlas launch until Monday."
@@ -29,7 +30,8 @@ def test_backlog_and_post_call_title_reach_the_list_and_markdown(tmp_path, monke
         row = s.store.get(key)
         assert meeting_title(row) == TITLE
         assert not notefile.summary_is_stale(row)
-        assert _note(s, key).startswith(f"# {TITLE}\n")
+        heading = dated_title(TITLE, meeting_start(row, _meta(s, key)))
+        assert _note(s, key).startswith(f"# {heading}\n")
         assert _meta(s, key)["summary"] == WRITE_UP
 
 
@@ -109,7 +111,7 @@ def test_rename_at_commit_wins_but_notes_still_save(tmp_path, monkeypatch):
     assert _wait(s)["done"] == 1
     assert _meta(s, key)["title"] == "My title"
     assert _meta(s, key)["summary"] == WRITE_UP
-    assert _note(s, key).startswith("# Meeting transcript\n")
+    assert _note(s, key).startswith("# Meeting transcript · ")
 
 
 def test_changed_transcript_is_never_named_from_old_text(tmp_path, monkeypatch):

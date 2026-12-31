@@ -454,7 +454,7 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}"${name} draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
     : `data-action="open-item" data-id="${item.id}"`;
-  return `<button type="button" class="row it${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${itemIcon(item)}<span>${words}</span><span class="tm">${esc(when)}</span></button>`;
+  return `<button type="button" class="row it${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${itemIcon(item)}<span>${words}</span>${item.meeting_stamp ? "" : `<span class="tm">${esc(when)}</span>`}</button>`;
 }
 
 /* A meeting in a list, alike in History, on Home and under Past meetings. Its title comes first,
@@ -484,7 +484,11 @@ function meetingWords(item, said, line = "") {
   const words = title && !failed && where === "words" ? said : line;
   const begins = title && !failed ? esc(notesBegin(meta.summary)) || said : "";
   const third = words ? `<span class="begins found">${words}</span>` : begins ? `<span class="begins">${begins}</span>` : "";
-  return `<span class="say">${where === "title" ? markFound(passage) : title ? esc(title) : said}</span><span class="app-n">${small}</span>${third}`;
+  const subject = where === "title" ? markFound(passage) : title ? esc(title) : said;
+  const name = item.meeting_stamp
+    ? `<span class="mt-name"><span class="say">${subject}</span>${meetingTime(item)}</span>`
+    : `<span class="say">${subject}</span>`;
+  return `${name}<span class="app-n">${small}</span>${third}`;
 }
 
 // "with Priya, Ana and 2 more", as HTML: only once somebody has a name. ``found``: the name a
@@ -579,7 +583,7 @@ function detailCard(item) {
   const renaming = titled && S.titleEdit?.id === item.id;
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
-    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span>${pinButton(item)}</div>`;
+    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(item.meeting_stamp || whenLong(item.created_at))}</span>${pinButton(item)}</div>`;
   const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${partialHistoryNote(item)}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `${S.hist.filter === DISCARDED ? "" : '<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>'}${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);

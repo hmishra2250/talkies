@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from .live import format_segments, speaker_label
+from .meeting_time import dated_title, meeting_start
 from .notefile import as_words, without_pictures
 from .store import meeting_title
 from .subtitles import Cue, cues, to_srt, to_text, to_vtt
@@ -33,6 +34,7 @@ def export(
     title: str = "",
     facts: Iterable[str] = (),
     unheard: str = "",
+    meeting_timezone: str = "",
 ) -> str:
     """``row`` of History as ``fmt``. ``lines``: its timed lines as they are shown, none once
     the user has edited its text; ``notes``: its write-up. For the folder of everything
@@ -60,8 +62,14 @@ def export(
             return _turns(lines, voices)
         return to_text([Cue(s["start"], s["end"], s["text"]) for s in lines]) or f"{text}\n"
     title = title or meeting_title(row)
-    when = datetime.fromisoformat(str(row["created_at"])).strftime("%d %B %Y, %H:%M").lstrip("0")
-    parts = [f"# {as_words(title)}", when, *facts]
+    if row.get("mode") == "meeting":
+        title = dated_title(title, meeting_start(row, metadata), meeting_timezone)
+        parts = [f"# {as_words(title)}", *facts]
+    else:
+        when = (
+            datetime.fromisoformat(str(row["created_at"])).strftime("%d %B %Y, %H:%M").lstrip("0")
+        )
+        parts = [f"# {as_words(title)}", when, *facts]
     said_first = len(parts)
     if notes.strip():
         parts += ["## Notes", _under(without_pictures(notes.strip()))]
@@ -81,7 +89,13 @@ def for_window(service: Any, row: dict[str, Any], fmt: str) -> str:
 
     metadata = json.loads(str(row.get("metadata_json") or "{}"))
     lines = service._shown_segments(row, metadata)
-    return export(row, fmt, lines=lines, notes=service._summary_as_kept(row))
+    return export(
+        row,
+        fmt,
+        lines=lines,
+        notes=service._summary_as_kept(row),
+        meeting_timezone=service.config.behavior.meeting_timezone,
+    )
 
 
 def file_name(row: dict[str, Any], fmt: str) -> str:

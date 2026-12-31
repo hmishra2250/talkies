@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,7 @@ def to_wav(
     max_seconds: float,
     progress: Callable[[float, float | None], None] | None = None,
     started: Callable[[Callable[[], None]], None] | None = None,
+    recorded: Callable[[datetime], None] | None = None,
 ) -> float:
     """Write ``source``'s sound to ``target``; how many seconds it is.
 
@@ -83,6 +85,9 @@ def to_wav(
                 continue
             if "seconds" in message:
                 seconds = float(message["seconds"])
+            elif "recorded" in message:
+                if recorded is not None and (made := recording_time(message["recorded"])):
+                    recorded(made)
             elif "error" in message:
                 problem = str(message["error"])
             elif progress is not None:
@@ -109,6 +114,7 @@ def write_wav(
     *,
     max_seconds: float,
     progress: Callable[[float, float | None], None] | None = None,
+    recorded: Callable[[datetime], None] | None = None,
 ) -> float:
     """The work itself, in this process."""
 
@@ -126,6 +132,11 @@ def write_wav(
         stream = container.streams.best("audio")
         if stream is None:
             raise DecodeError(SILENT)
+        if recorded is not None:
+            for key in ("com.apple.quicktime.creationdate", "creation_time"):
+                if made := recording_time(container.metadata.get(key)):
+                    recorded(made)
+                    break
         total = container.duration / 1_000_000 if container.duration else None
         if total and total > max_seconds:
             raise DecodeError(too_long(max_seconds))
@@ -138,6 +149,20 @@ def write_wav(
     if not written:
         raise DecodeError(SILENT)
     return written / SAMPLE_RATE
+
+
+def recording_time(value: object) -> datetime | None:
+    """An explicit recording date with an offset, plausible for a phone recording."""
+
+    if not isinstance(value, str):
+        return None
+    try:
+        made = datetime.fromisoformat(value)
+        if made.tzinfo is not None and made.year >= 2000 and made <= datetime.now().astimezone():
+            return made
+    except (ValueError, OverflowError):
+        pass
+    return None
 
 
 def _copy(
@@ -215,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(target),
             max_seconds=float(max_seconds),
             progress=lambda done, total: say(done=round(done, 1), total=total),
+            recorded=lambda made: say(recorded=made.isoformat()),
         )
     except DecodeError as exc:
         say(error=str(exc))

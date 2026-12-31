@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 import time
@@ -279,3 +280,50 @@ def test_a_watch_never_starts_talkies_again(inbox, monkeypatch, capsys):
     assert cli.main(["inbox", "scan", str(folder), "--apply", "--watch"]) == 1
     assert len(started) == 1
     assert capsys.readouterr().err == "Talkies isn't running.\n"
+
+
+def test_inbox_prefers_embedded_date_over_copy_time(inbox, monkeypatch):
+    t, folder = inbox
+    path = folder / "memo.m4a"
+    path.write_bytes(b"sound from a phone")
+    made = datetime.fromisoformat("2026-03-05T11:10:00+00:00")
+    decode = recording_inbox.files.decode.to_wav
+
+    def dated(source, target, **kwargs):
+        kwargs["recorded"](made)
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", dated)
+    result = scan(t, folder, True)
+    row = t.store.get(result["items"][0]["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == made
+    assert "Mar 5, 2026, 6:10 AM EST" in Path(row["note_path"]).read_text().splitlines()[0]
+
+
+def test_manual_file_import_keeps_import_date(inbox, monkeypatch):
+    t, _folder = inbox
+    decode = recording_inbox.files.decode.to_wav
+
+    def manual(source, target, **kwargs):
+        assert kwargs.get("recorded") is None
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", manual)
+    contents = b"sound from a phone"
+    before = datetime.now().astimezone().replace(microsecond=0)
+    key = t.files.add("memo.m4a", len(contents))["file"]["id"]
+    t.files.receive(key, io.BytesIO(contents), len(contents))
+    done = wait(
+        lambda: next(
+            (
+                j
+                for j in t.files.listing()["files"]
+                if j["id"] == key and j["state"] in ("done", "failed")
+            ),
+            None,
+        )
+    )
+    assert done["state"] == "done", done
+    row = t.store.get(done["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) >= before
+    assert "- Added: " in Path(row["note_path"]).read_text()

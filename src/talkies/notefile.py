@@ -23,6 +23,8 @@ from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
+from .meeting_time import dated_title
+
 SUMMARY_HEADING = "## Summary\n"
 TRANSCRIPT_MARKER = "## Transcript\n\n"
 MY_NOTES_HEADING = "## My notes\n"
@@ -323,6 +325,47 @@ def with_my_notes(note: str, before: str, after: str) -> str:
 MODEL_FACT = "- Transcribed with: "
 # The facts Talkies writes under a note's title: "# Title", a blank line, then "- " lines.
 _FACTS = re.compile(r"\A# [^\n]*\n\n((?:- [^\n]*\n)+)")
+_DATED_HEADING = re.compile(
+    r" · (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"(?:[1-9]|[12][0-9]|3[01]), [0-9]{4}, (?:[1-9]|1[0-2]):[0-5][0-9] [AP]M [^\s]+\Z"
+)
+
+
+def _heading_suffix(note: str, subject: str) -> str | None:
+    """The date on a matching Talkies heading, or an empty suffix on a legacy heading."""
+
+    if not subject.strip() or len(subject.splitlines()) != 1:
+        return None
+    block = _FACTS.match(note)
+    if (
+        block is None
+        or not any(
+            fact.startswith(("- Recorded: ", "- Added: ")) for fact in block.group(1).splitlines()
+        )
+        or TRANSCRIPT_MARKER not in note
+    ):
+        return None
+    heading = note.split("\n", 1)[0]
+    expected = f"# {as_words(subject)}"
+    if heading == expected:
+        return ""
+    if heading.startswith(expected):
+        suffix = heading[len(expected) :]
+        if _DATED_HEADING.fullmatch(suffix):
+            return suffix
+    return None
+
+
+def with_meeting_heading(note: str, subject: str, created_at: object, zone: str = "") -> str:
+    """Date a matching meeting heading while keeping externally renamed headings and bodies."""
+
+    if _heading_suffix(note, subject) is None:
+        return note
+    title = dated_title(subject, created_at, zone)
+    if title == subject:
+        return note
+    _, body = note.split("\n", 1)
+    return f"# {as_words(title)}\n{body}"
 
 
 def with_generated_title(note: str, before: str, after: str) -> str:
@@ -337,18 +380,11 @@ def with_generated_title(note: str, before: str, after: str) -> str:
         or len(after.splitlines()) != 1
     ):
         return note
-    heading = f"# {as_words(before)}\n\n"
-    block = _FACTS.match(note)
-    if (
-        block is None
-        or not note.startswith(heading)
-        or not any(
-            fact.startswith(("- Recorded: ", "- Added: ")) for fact in block.group(1).splitlines()
-        )
-        or TRANSCRIPT_MARKER not in note
-    ):
+    suffix = _heading_suffix(note, before)
+    if suffix is None:
         return note
-    return f"# {as_words(after)}\n\n{note[len(heading) :]}"
+    _, body = note.split("\n", 1)
+    return f"# {as_words(after)}{suffix}\n{body}"
 
 
 def with_model(note: str, model: str) -> str:
@@ -449,6 +485,7 @@ def update(
     my_notes: tuple[str, str] | None = None,
     model: str | None = None,
     generated_title: tuple[str, str] | None = None,
+    meeting_heading: tuple[str, object, str] | None = None,
     adding_only: bool = False,
 ) -> bool:
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
@@ -459,6 +496,8 @@ def update(
     ``model``: the speech model that transcribed it, named among the facts at the top.
     ``generated_title``: the previous default heading and its generated replacement. An
     externally edited heading or a note without Talkies' facts stays as it is.
+    ``meeting_heading``: the subject, start time and chosen time zone of a meeting. Dates
+    are added to matching legacy headings and refreshed when their time zone changes.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
     Raises NoteWriteError if it can't be read or written; the note is then as it was."""
@@ -488,6 +527,8 @@ def update(
             changed = with_model(changed, model)
         if generated_title:
             changed = with_generated_title(changed, *generated_title)
+        if meeting_heading:
+            changed = with_meeting_heading(changed, *meeting_heading)
         if changed != note:
             write(path, changed)
     return True

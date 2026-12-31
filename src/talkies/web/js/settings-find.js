@@ -26,6 +26,7 @@ const SETTING_WORDS = {
   sound_cues: "beep chime noise sound feedback effects",
   spoken_cues: "voice announcement start stop recording nudges dictation notes hands free",
   auto_analyze_meetings: "proactive automatic post-call summary summaries insights analysis notes decisions actions",
+  meeting_timezone: "timezone date time title EST Eastern UTC daylight saving New York Kolkata",
   meeting_prompts: "voice announcement speak aloud start stop recording nudges",
   other_sound: "music volume mute duck spotify pause",
   max_dictation_minutes: "limit length maximum timeout",

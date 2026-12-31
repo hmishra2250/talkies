@@ -341,6 +341,30 @@ def test_existing_settings_enable_automatic_analysis_without_a_migration(tmp_pat
     assert "auto_analyze_meetings" not in settings.MODE_SWITCHES
 
 
+def test_meeting_timezone_defaults_to_est_and_saves_named_zones(tmp_path, monkeypatch) -> None:
+    import tomllib
+
+    assert settings.Config().behavior.meeting_timezone == ""
+    assert tomllib.loads(settings.DEFAULT_CONFIG)["behavior"]["meeting_timezone"] == ""
+    instance = service(tmp_path, monkeypatch)
+    for zone in ("America/New_York", "Asia/Kolkata", "UTC", "EST", ""):
+        result = instance.set_option("meeting_timezone", zone)
+        assert result["ok"] and instance.config.behavior.meeting_timezone == zone
+        assert load_config().behavior.meeting_timezone == zone
+        assert settings.option_values(instance.config)["meeting_timezone"] == zone
+
+
+@pytest.mark.parametrize("zone", ["Mars/Olympus", "/etc/localtime", "../UTC", "Asia/../UTC"])
+def test_invalid_meeting_timezone_keeps_the_previous_setting(tmp_path, monkeypatch, zone) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.set_option("meeting_timezone", "Asia/Kolkata")
+    before = (settings.config_dir() / "config.toml").read_bytes()
+    with pytest.raises(ValueError, match="valid meeting time zone"):
+        instance.set_option("meeting_timezone", zone)
+    assert instance.config.behavior.meeting_timezone == "Asia/Kolkata"
+    assert (settings.config_dir() / "config.toml").read_bytes() == before
+
+
 @pytest.mark.parametrize("writers", ["the service's", "a command's in the terminal too"])
 def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch, writers) -> None:
     """Each save writes the whole file: one that began earlier must not undo the other."""
@@ -506,3 +530,11 @@ def test_fresh_install_has_recording_tones_and_keeps_voice_prompts_optional(tmp_
     saved = load_config()
     assert saved.behavior.sound_cues
     assert not saved.behavior.spoken_cues and not saved.behavior.meeting_prompts
+
+
+def test_invalid_timezone_in_file_reports_the_problem_and_falls_back_to_est(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[behavior]\nmeeting_timezone = "America/New_Yrok"\n')
+    cfg = load_config(path)
+    assert cfg.behavior.meeting_timezone == ""
+    assert len(cfg.troubles) == 1 and "meeting_timezone" in str(cfg.troubles[0])

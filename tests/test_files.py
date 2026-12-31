@@ -16,6 +16,7 @@ import pytest
 from test_service import service
 
 from talkies import daemon, decode, files
+from talkies.meeting_time import dated_title
 
 RATE = 16000
 
@@ -56,7 +57,9 @@ def talkies(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(instance, "model_ready", lambda: True)
     instance.length = 50.0
 
-    def to_wav(source: Path, target: Path, *, max_seconds, progress, started) -> float:
+    def to_wav(
+        source: Path, target: Path, *, max_seconds, progress, started, recorded=None
+    ) -> float:
         assert source.read_bytes().startswith(b"sound")
         started(lambda: None)
         progress(1.0, 2.0)
@@ -108,7 +111,8 @@ def test_a_file_joins_history_under_its_name(talkies) -> None:
     # Nobody's side of a call.
     assert {line["speaker"] for line in metadata["segments"]} == {None}
     note = Path(row["note_path"]).read_text()
-    assert note.startswith("# Interview with Asha\n\n- Added: ")
+    heading = dated_title("Interview with Asha", row["created_at"])
+    assert note.startswith(f"# {heading}\n\n- Added: ")
     assert "- File: Interview with Asha.mp4\n" in note
     assert "[00:00] This is piece 1." in note
     # Pieces of at most 25 s, together the whole file.

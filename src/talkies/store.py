@@ -22,6 +22,7 @@ from . import fixed_lines, notefile
 from .config import data_dir, state_dir
 from .fold import fold, plain_lines
 from .looking import Looking
+from .meeting_time import dated_title
 from .recording_health import inspect_audio
 
 LOG = logging.getLogger(__name__)
@@ -3339,6 +3340,7 @@ def write_note(
     title: str = "",
     file: str = "",
     recorded: bool = True,
+    meeting_timezone: str = "",
 ) -> Path:
     """``title`` and ``file``: those of a file added in the window. ``recorded``: whether
     ``started_at`` is when it was recorded, rather than when it was added."""
@@ -3349,6 +3351,8 @@ def write_note(
     event_title = " ".join(str((calendar or {}).get("title") or "").split())
     if mode == "meeting" and event_title:
         title = event_title  # named after the calendar event it was
+    if mode == "meeting":
+        title = dated_title(title, started_at, meeting_timezone)
     invited = [
         " ".join(str(person.get("name") or "").split())
         for person in (calendar or {}).get("attendees") or []

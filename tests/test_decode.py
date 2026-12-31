@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import wave
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -18,10 +19,18 @@ def tone(seconds: float, rate: int = 48000) -> np.ndarray:
     return (np.sin(2 * np.pi * 440 * np.arange(int(seconds * rate)) / rate) * 12000).astype("<i2")
 
 
-def media(path: Path, seconds: float = 2.0, *, late: float = 0.0, picture: bool = False) -> Path:
+def media(
+    path: Path,
+    seconds: float = 2.0,
+    *,
+    late: float = 0.0,
+    picture: bool = False,
+    metadata: dict[str, str] | None = None,
+) -> Path:
     """A made-up file with a tone in it; ``late``: its sound starts that much after its picture."""
 
     with av.open(str(path), "w") as out:
+        out.metadata.update(metadata or {})
         video = None
         if picture:
             video = out.add_stream("mpeg4", rate=10)
@@ -149,3 +158,33 @@ def test_a_damaged_file_gives_what_can_be_read(tmp_path: Path) -> None:
     data[middle : middle + 2000] = bytes(2000)
     source.write_bytes(data)
     assert decode.write_wav(source, tmp_path / "out.wav", max_seconds=60) > 3.0
+
+
+def test_child_reports_embedded_recording_time(tmp_path: Path, child) -> None:
+    made = []
+    source = media(tmp_path / "memo.m4a", metadata={"creation_time": "2026-03-05T11:10:00Z"})
+    decode.to_wav(source, tmp_path / "memo.wav", max_seconds=60, recorded=made.append)
+    assert made == [datetime.fromisoformat("2026-03-05T11:10:00+00:00")]
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        None,
+        "",
+        "garbage",
+        "2026-03-05",
+        "2026-03-05T11:10:00",
+        "1999-12-31T23:59:59Z",
+        "2999-01-01T00:00:00Z",
+    ],
+)
+def test_recording_time_rejects_unreliable_dates(stamp: object) -> None:
+    assert decode.recording_time(stamp) is None
+
+
+@pytest.mark.parametrize(
+    "stamp", ["2026-03-05T11:10:00Z", "2026-03-05T16:40:00+05:30", "2026-03-05T06:10:00-0500"]
+)
+def test_recording_time_preserves_explicit_offsets(stamp: str) -> None:
+    assert decode.recording_time(stamp) == datetime.fromisoformat("2026-03-05T11:10:00Z")

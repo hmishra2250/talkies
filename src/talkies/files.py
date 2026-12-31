@@ -309,9 +309,17 @@ class FileJobs:
             if job.cancelled.is_set():
                 kill()
 
+        def recorded(made: datetime) -> None:
+            job.made = made
+
         try:
             job.seconds = decode.to_wav(
-                job.path, wav, max_seconds=MAX_SECONDS, progress=read, started=started
+                job.path,
+                wav,
+                max_seconds=MAX_SECONDS,
+                progress=read,
+                started=started,
+                recorded=recorded if job.inbox_sha256 else None,
             )
         finally:
             job.stop = None
@@ -514,6 +522,7 @@ def _keep(
         "meeting", format_segments(segments), sound if keep else None, now,
         model=speech_model.version_label(model), title=job.title, file=job.name,
         recorded=job.made is not None,
+        meeting_timezone=service.config.behavior.meeting_timezone,
     )  # fmt: skip
     metadata = {
         "file": file,
