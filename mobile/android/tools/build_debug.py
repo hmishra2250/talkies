@@ -75,12 +75,21 @@ def aligned_apk(base: Path, dex: Path, native: Path, target: Path) -> None:
             item = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
             alignment = 16384 if name.endswith(".so") else 4
             offset = archive.fp.tell()
-            padding = -(offset + 30 + len(name.encode("utf-8")) + 4) % alignment
-            item.extra = struct.pack("<HH", 0xD935, padding) + bytes(padding)
+            padding = -(offset + 30 + len(name.encode("utf-8")) + 6) % alignment
+            item.extra = struct.pack("<HHH", 0xD935, padding + 2, alignment) + bytes(padding)
             archive.writestr(item, content)
-    with zipfile.ZipFile(target) as archive:
+    verify_alignment(target)
+
+
+def verify_alignment(target: Path) -> None:
+    """The signer may rewrite local headers independently of the ZIP directory."""
+    with zipfile.ZipFile(target) as archive, target.open("rb") as stream:
         for item in archive.infolist():
-            offset = item.header_offset + 30 + len(item.filename.encode("utf-8")) + len(item.extra)
+            if item.compress_type != zipfile.ZIP_STORED:
+                continue
+            stream.seek(item.header_offset + 26)
+            name_size, extra_size = struct.unpack("<HH", stream.read(4))
+            offset = stream.tell() + name_size + extra_size
             alignment = 16384 if item.filename.endswith(".so") else 4
             if offset % alignment:
                 raise ValueError(f"Misaligned APK entry {item.filename}")
@@ -232,6 +241,7 @@ def main() -> None:
         build / "unsigned.apk",
         output,
     )
+    verify_alignment(output)
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     output.with_suffix(".apk.sha256").write_text(f"{digest}  {output.name}\n")
     print(f"Built {output} ({output.stat().st_size:,} bytes)\nSHA256 {digest}")

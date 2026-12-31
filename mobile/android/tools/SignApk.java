@@ -26,6 +26,7 @@ public final class SignApk {
             .setInputApk(new File(args[1]))
             .setOutputApk(new File(args[2]))
             .setMinSdkVersion(26)
+            .setLibraryPageAlignmentBytes(16384)
             .setV1SigningEnabled(true)
             .setV2SigningEnabled(true)
             .setV3SigningEnabled(true)

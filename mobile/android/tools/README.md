@@ -51,8 +51,9 @@ python3 mobile/android/tools/test_build_debug.py
 python3 mobile/android/tools/test_local.py
 ```
 
-The two host packaging tests cover resource and native-library alignment, content
-preservation and rejection of modified tools. They do not exercise Android audio,
+The three host packaging tests cover resource and native-library alignment, content
+preservation and rejection of modified tools. The builder checks the offsets in local
+ZIP headers again after signing. These checks do not exercise Android audio,
 permissions, WebView execution, UI rendering or device lifecycle behavior.
 
 The JVM test runner compiles the library and draft validator against Java 8 and
