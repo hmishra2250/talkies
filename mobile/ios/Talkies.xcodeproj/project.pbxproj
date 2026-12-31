@@ -26,7 +26,8 @@
   };
   A70000000000000000000002 = {
    isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647;
-   alwaysOutOfDate = 1; files = (); inputPaths = ("$(SRCROOT)/TinySupport",);
+   alwaysOutOfDate = 1; files = ();
+   inputFileListPaths = ("$(SRCROOT)/TinySupport/Inputs-$(TINY_ENABLED).xcfilelist",);
    outputPaths = (
     "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/model.tzf",
     "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/silero_vad.onnx",

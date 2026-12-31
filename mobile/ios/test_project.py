@@ -101,6 +101,25 @@ class AppleProjectTests(unittest.TestCase):
                 self.assertNotIn("OTHER_LDFLAGS", settings)
                 self.assertNotIn("FRAMEWORK_SEARCH_PATHS", settings)
 
+    def test_script_inputs_match_each_tinyasr_configuration(self):
+        support = HERE / "TinySupport"
+        (phase,) = [
+            self.objects[key]
+            for key in self.targets["Talkies"]["buildPhases"]
+            if self.objects[key]["isa"] == "PBXShellScriptBuildPhase"
+        ]
+        for config, mode in [("Optional", "NO"), ("Tiny", "YES")]:
+            self.assertIn(f"TINY_ENABLED = {mode}", (support / f"{config}.xcconfig").read_text())
+            (inputs,) = phase["inputFileListPaths"]
+            path = inputs.replace("$(SRCROOT)", str(HERE)).replace("$(TINY_ENABLED)", mode)
+            expected = {"$(SRCROOT)/TinySupport/embed.sh"}
+            if mode == "YES":
+                expected.update(
+                    f"$(SRCROOT)/TinySupport/Artifacts/{name}"
+                    for name in ["model.tzf", "silero_vad.onnx", "LICENSE.txt"]
+                )
+            self.assertEqual(set(Path(path).read_text().splitlines()), expected)
+
     def test_shared_schemes_resolve_to_targets(self):
         for name in self.targets:
             scheme = HERE / f"Talkies.xcodeproj/xcshareddata/xcschemes/{name}.xcscheme"
