@@ -2384,7 +2384,7 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 .proof .pf-q { margin: 2px 0 6px; overflow-wrap: anywhere; }
 .proof .pf-l, .proof .pf-tm { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .proof .pf-l { margin-bottom: 4px; }
-.proof .pf-f { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.proof .pf-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
 .pf-p + .pf-p { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
 .pf-x { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 auto; padding: 0; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
 .pf-x:hover { background: var(--hover); color: var(--ink1); }

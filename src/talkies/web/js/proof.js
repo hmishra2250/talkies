@@ -11,6 +11,7 @@ S.passage = null; // the passage being played: { id, key, begun }
 
 const PROOFS_AT_ONCE = 4;
 const proofsAsked = new Set();
+let proofRequest = 0;
 
 /* ---------- playing a passage ---------- */
 
@@ -20,12 +21,12 @@ const proofsAsked = new Set();
 // passage too, and is read there.
 const saidAt = (place) => place.at ?? place.start;
 
-async function playProof(item, place, key) {
-  const passage = { id: item.id, key, begun: false };
+async function playProof(item, place, key, { context = false } = {}) {
+  const passage = { id: item.id, key, begun: false, context };
   S.passage = passage;
   // With its lines, where they are on the page: the transcript goes along.
   const open = S.page === "meeting" && S.meeting?.item?.id === item.id ? S.meeting.item : item;
-  await playPassage(open, saidAt(place), place.end);
+  await playPassage(open, context ? place.start : saidAt(place), place.end);
   if (S.passage === passage && S.playing !== item.id) S.passage = null; // it couldn't be played
 }
 
@@ -83,7 +84,8 @@ async function loadProofs(ids, { again = false, basis = "" } = {}) {
 
 // What a line's place depends on: another write-up, a corrected transcript or a new name.
 function proofBasis(item) {
-  return JSON.stringify([item.metadata.summary, item.edited ? item.text : "", item.metadata.voices || null]);
+  return JSON.stringify([item.metadata.summary, item.text, item.metadata.segments || null,
+    item.metadata.voices || null, item.audio_path]);
 }
 
 /* ---------- a line's button and its card ---------- */
@@ -94,7 +96,10 @@ const wordsBeside = (id) => S.page === "meeting" && S.meeting?.id === id && regi
 const isHeard = (id, n) => S.heard?.id === id && S.heard.n === n;
 const passageKey = (id, n, p) => `${id}:${n}:${p}`;
 const isPlaying = (key) => S.passage?.key === key;
-const canPlay = (found, place) => Boolean(found.audio && place && place.start !== null);
+const proofTiming = (place) => Boolean(place && Number.isFinite(place.start) && place.start >= 0 &&
+  Number.isFinite(place.end) && place.end > place.start && Number.isFinite(saidAt(place)) &&
+  saidAt(place) >= place.start && saidAt(place) < place.end);
+const canPlay = (found, place) => Boolean(found.audio && proofTiming(place));
 
 function proofIcon(found, place, key) {
   return canPlay(found, place) ? svg(isPlaying(key) ? "pause" : "play") : "";
@@ -107,7 +112,7 @@ function proofButton(id, n, { who = false, stop = true, words = "", about = "" }
   const one = found.lines[n];
   const [place] = one.places;
   const key = passageKey(id, n, 0);
-  const time = place && place.start !== null ? fmtDur(Math.floor(saidAt(place))) : "";
+  const time = proofTiming(place) ? fmtDur(Math.floor(saidAt(place))) : "";
   const speaker = who && place ? place.speaker.replace(/^(?!Speaker \d)(\S+) .*$/, "$1") : ""; // the first name
   // A decision or a promise nobody can be heard making is told apart before it is passed on.
   const unheard = !place && Boolean(one.item) && !one.yours;
@@ -125,11 +130,15 @@ function proofCard(id, n) {
   const { places, yours } = found.lines[n];
   const close = `<button type="button" class="pf-x" data-action="proof-close" data-focus="proof-close" title="Close (Esc)" aria-label="Close">${svg("x")}</button>`;
   if (!places.length) {
-    return `<div class="proof" data-proof="${id}" data-n="${n}"><p class="pf-h"><b>${yours ? "You wrote this line" : "No source found"}</b>${close}</p><p class="pf-q dim">Nothing in the transcript is close enough to this line.</p></div>`;
+    const check = found.lines[n].item && !yours ? found.audio
+      ? " Check the recording before using this decision or action."
+      : " Audio is unavailable. Check the saved transcript before using this decision or action." : "";
+    return `<div class="proof" data-proof="${id}" data-n="${n}"><p class="pf-h"><b>${yours ? "You wrote this line" : "No source found"}</b>${close}</p><p class="pf-q dim">Nothing in the transcript is close enough to this line.${check}</p></div>`;
   }
   const said = places.map((place, p) => {
     const key = passageKey(id, n, p);
-    const time = place.start === null ? "" : fmtDur(place.start);
+    const timed = proofTiming(place);
+    const time = timed ? fmtDur(place.start) : "";
     const play = canPlay(found, place)
       ? `<button type="button" class="pf-b" data-action="proof-play" data-id="${id}" data-n="${n}" data-p="${p}" data-focus="proof-play-${p}" aria-label="${isPlaying(key) ? "Pause" : "Play"} ${time}">${proofIcon(found, place, key)}<span>${time}</span></button>`
       : time ? `<span class="pf-tm">${time}</span>` : "";
@@ -137,7 +146,13 @@ function proofCard(id, n) {
       .map((turn, i) => `<p class="pf-h">${i ? "" : play}<b>${esc(turn.speaker)}</b>${i ? "" : p ? "" : close}</p><p class="pf-q">${esc(turn.text)}</p>`)
       .join("");
     const open = `<button type="button" class="link" data-action="proof-open" data-id="${id}" data-n="${n}" data-p="${p}" data-focus="proof-open-${p}">Open in transcript</button>${p ? "" : caps(["O"], true)}`;
-    return `<div class="pf-p">${turns}<p class="pf-f">${open}</p></div>`;
+    const contextOn = Boolean(isPlaying(key) && S.passage.context);
+    const context = canPlay(found, place) && saidAt(place) > place.start
+      ? `<button type="button" class="link" data-action="proof-context" data-id="${id}" data-n="${n}" data-p="${p}" data-focus="proof-context-${p}" aria-pressed="${contextOn}">${contextOn ? "Pause context" : "Hear context"}</button>` : "";
+    const availability = !found.audio ? "Audio is unavailable. Review the saved transcript."
+      : !timed ? "No reliable audio timing. Review the saved transcript."
+      : `Audio ${fmtDur(place.start)}–${fmtDur(place.end)}. Playback stops at the end.`;
+    return `<div class="pf-p">${turns}<p class="pf-l">${availability}</p><p class="pf-f">${open}${context}</p></div>`;
   });
   const qualification = proofQualification(found.lines[n]);
   const maybe = qualification ? `<p class="pf-l">${qualification}</p>` : "";
@@ -177,11 +192,10 @@ function proofSummary(item, draw = markdown, look = "") {
 /* ---------- to-dos and decisions ---------- */
 
 function proofOf(item) {
-  const n = S.proofs.get(item.meeting_id)?.lines.findIndex((one) => one.item === item.text) ?? -1;
-  return n >= 0 && S.proofs.get(item.meeting_id).lines[n].places.length ? n : -1;
+  return S.proofs.get(item.meeting_id)?.lines.findIndex((one) => one.item === item.text) ?? -1;
 }
 
-// "▸ 12:43 Priya" for a to-do or a decision, and its card: nothing where no place was found.
+// A to-do or decision keeps its source status in the list, including an unsupported claim.
 function proofParts(item) {
   const n = proofOf(item);
   if (n < 0) return { button: "", card: "" };
@@ -190,7 +204,8 @@ function proofParts(item) {
 
 /* ---------- pressing ---------- */
 
-async function pressProof(id, n, p) {
+async function pressProof(id, n, p, { context = false } = {}) {
+  if (!await currentProof(id, S.proofs.get(id))) return;
   const found = S.proofs.get(id);
   const one = found?.lines[n];
   if (!one) return;
@@ -198,17 +213,16 @@ async function pressProof(id, n, p) {
   const place = one.places[p];
   const again = isHeard(id, n);
   S.lineAt = { id, n };
-  if (place && wordsBeside(id)) {
-    if (isPlaying(key)) stopPassage();
-    else if (canPlay(found, place)) await playProof({ id }, place, key);
-    else await openProof(id, n, p);
+  if (canPlay(found, place) && wordsBeside(id)) {
+    if (isPlaying(key) && (!context || S.passage.context)) stopPassage();
+    else await playProof({ id }, place, key, { context });
     updatePage();
     return;
   }
   S.heard = { id, n };
-  if (isPlaying(key)) stopPassage();
+  if (isPlaying(key) && (!context || S.passage.context)) stopPassage();
   else if (canPlay(found, place)) {
-    const playing = playProof({ id }, place, key);
+    const playing = playProof({ id }, place, key, { context });
     updatePage();
     await playing;
   } else {
@@ -218,7 +232,43 @@ async function pressProof(id, n, p) {
   updatePage();
 }
 
+async function currentProof(id, found) {
+  if (!found) return false;
+  const request = ++proofRequest;
+  const item = S.page === "meeting" && S.meeting?.id === id ? S.meeting.item : null;
+  if (!item) {
+    // A list can outlive a correction or removal elsewhere. Check the local source before
+    // seeking; changed wording or timing needs another deliberate press after review.
+    const page = pageRevision;
+    const address = window.location.hash;
+    const here = () => page === pageRevision && address === window.location.hash && request === proofRequest;
+    try {
+      const { meetings = [] } = await getJson(`/api/proofs?ids=${id}`);
+      if (!here()) return false;
+      const fresh = meetings.find((one) => one.id === id);
+      if (fresh) S.proofs.set(id, { ...fresh, basis: "" });
+      else S.proofs.delete(id);
+      if (fresh && JSON.stringify(fresh.lines) === JSON.stringify(found.lines)) return true;
+      stopPassage();
+      S.heard = null;
+      updatePage();
+      showToast("This source changed. Check it again before using it.");
+    } catch {
+      if (here()) showToast("Can’t refresh this source. Try again.", "error");
+    }
+    return false;
+  }
+  if (!found.basis || found.basis === proofBasis(item)) return true;
+  stopPassage();
+  S.heard = null;
+  loadProofs([id], { again: true, basis: proofBasis(item) });
+  showToast("This meeting changed. Check its source again.");
+  updatePage();
+  return false;
+}
+
 function closeProof() {
+  proofRequest++;
   const at = S.heard;
   if (!at) return;
   S.heard = null;
@@ -232,12 +282,14 @@ function focusProof(id, n) {
 }
 
 async function openProof(id, n, p = 0) {
-  const place = S.proofs.get(id)?.lines[n]?.places[p];
+  if (!await currentProof(id, S.proofs.get(id))) return;
+  const found = S.proofs.get(id);
+  const place = found.lines[n]?.places[p];
   if (!place) return;
   stopPassage();
   S.heard = null;
   const quote = (place.turns.find((turn) => turn.speaker === place.speaker) || place.turns[0]).text;
-  await openItem(id, { start: place.from, end: place.to, speaker: place.speaker, quote, kind: place.start === null ? "text" : "said" });
+  await openItem(id, { start: place.from, end: place.to, speaker: place.speaker, quote, kind: proofTiming(place) ? "said" : "text" });
 }
 
 const proofAt = ({ dataset }) => [Number(dataset.id), Number(dataset.n), Number(dataset.p || 0)];
@@ -250,6 +302,7 @@ const PROOF_ACTIONS = {
     return pressed;
   },
   "proof-play": (button) => pressProof(...proofAt(button)),
+  "proof-context": (button) => pressProof(...proofAt(button), { context: true }),
   "proof-open": (button) => openProof(...proofAt(button)),
   "proof-close": () => closeProof(),
   "todo-copy": () => copyTodos(),
