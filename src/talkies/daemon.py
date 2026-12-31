@@ -2960,15 +2960,9 @@ class TalkiesService:
             # UI view, without touching either of them or sharing an ended meeting through MCP.
             with self._capture_lock:
                 if self.active is None:
-                    ended = next(
-                        (
-                            item
-                            for item in reversed(self._finishing)
-                            if item.mode == "meeting" and item.live_display is not None
-                        ),
-                        None,
-                    )
-                    if ended is not None:
+                    for ended in reversed(self._finishing):
+                        if ended.mode != "meeting" or ended.live_display is None:
+                            continue
                         return {
                             **ended.live_display,
                             "active": False,
