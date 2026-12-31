@@ -187,6 +187,9 @@ limit a Mac recording to the call app and export a short passage after the meeti
 The [workflow guide](docs/workflows.md) also covers bilingual captions, a phone recording
 inbox, local 4-bit Nano and which tools currently need a terminal.
 
+Native [iPhone and Android companion apps](mobile/README.md) are in development. Record in person,
+review a local draft and bring the audio to your desktop as a private meeting.
+
 ## Install
 
 Talkies is free and open source (MIT). Install it from a clone of this repository, with the one

@@ -1,0 +1,150 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 77;
+ objects = {
+  A10000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Talkies.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  A10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+  A10000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Talkies.entitlements; sourceTree = "<group>"; };
+  A10000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = TinySupport/Optional.xcconfig; sourceTree = "<group>"; };
+  A20000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = Talkies; sourceTree = "<group>"; };
+  A30000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A40000000000000000000001 = {isa = PBXGroup; children = (A20000000000000000000001,A10000000000000000000002,A10000000000000000000003,A10000000000000000000004,A40000000000000000000002,); sourceTree = "<group>"; };
+  A40000000000000000000002 = {isa = PBXGroup; children = (A10000000000000000000001,); name = Products; sourceTree = "<group>"; };
+  A60000000000000000000001 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A70000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A50000000000000000000001 = {
+   isa = PBXNativeTarget;
+   buildConfigurationList = A90000000000000000000002;
+   buildPhases = (A70000000000000000000001,A30000000000000000000001,A60000000000000000000001,A70000000000000000000002,);
+   buildRules = (); dependencies = ();
+   fileSystemSynchronizedGroups = (A20000000000000000000001,);
+   name = Talkies; packageProductDependencies = ();
+   productName = Talkies; productReference = A10000000000000000000001;
+   productType = "com.apple.product-type.application";
+  };
+  A70000000000000000000002 = {
+   isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647;
+   alwaysOutOfDate = 1; files = (); inputPaths = ("$(SRCROOT)/TinySupport",);
+   outputPaths = (
+    "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/model.tzf",
+    "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/silero_vad.onnx",
+    "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TinyASR-LICENSE.txt",
+   );
+   name = "Embed optional offline speech engines";
+   runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh;
+   shellScript = "set -e\nif [ \"${TINY_ENABLED:-NO}\" = YES ]; then\n  /bin/sh \"$SRCROOT/TinySupport/embed.sh\"\nfi\nif [ \"${NANO_ENABLED:-NO}\" = YES ]; then\n  /bin/sh \"$SRCROOT/NanoSupport/embed.sh\"\nfi\n";
+  };
+  A80000000000000000000001 = {
+   isa = PBXProject;
+   attributes = {
+    BuildIndependentTargetsInParallel = 1;
+    LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600;
+    TargetAttributes = {A50000000000000000000001 = {
+     CreatedOnToolsVersion = 16.0;
+     SystemCapabilities = {com.apple.BackgroundModes = {enabled = 1; }; };
+    }; };
+   };
+   buildConfigurationList = A90000000000000000000001;
+   developmentRegion = en; hasScannedForEncodings = 0;
+   knownRegions = (en,Base,); mainGroup = A40000000000000000000001;
+   minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77;
+   productRefGroup = A40000000000000000000002;
+   projectDirPath = ""; projectRoot = "";
+   targets = (A50000000000000000000001,);
+  };
+  B10000000000000000000001 = {
+   isa = XCBuildConfiguration;
+   buildSettings = {
+    ALWAYS_SEARCH_USER_PATHS = NO;
+    CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES;
+    CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+    COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = dwarf;
+    ENABLE_STRICT_OBJC_MSGSEND = YES; ENABLE_TESTABILITY = YES;
+    GCC_C_LANGUAGE_STANDARD = gnu17; GCC_DYNAMIC_NO_PIC = NO;
+    GCC_OPTIMIZATION_LEVEL = 0;
+    GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1","$(inherited)",);
+    GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+    GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+    GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+    GCC_WARN_UNUSED_FUNCTION = YES; GCC_WARN_UNUSED_VARIABLE = YES;
+    IPHONEOS_DEPLOYMENT_TARGET = 17.0; ONLY_ACTIVE_ARCH = YES;
+    SDKROOT = iphoneos;
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+    SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+   };
+   name = Debug;
+  };
+  B10000000000000000000002 = {
+   isa = XCBuildConfiguration;
+   buildSettings = {
+    ALWAYS_SEARCH_USER_PATHS = NO;
+    CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES;
+    CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+    COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+    ENABLE_NS_ASSERTIONS = NO; ENABLE_STRICT_OBJC_MSGSEND = YES;
+    GCC_C_LANGUAGE_STANDARD = gnu17;
+    GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+    GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+    GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+    GCC_WARN_UNUSED_FUNCTION = YES; GCC_WARN_UNUSED_VARIABLE = YES;
+    IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos;
+    SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O";
+    VALIDATE_PRODUCT = YES;
+   };
+   name = Release;
+  };
+  B20000000000000000000001 = {
+   isa = XCBuildConfiguration;
+   baseConfigurationReference = A10000000000000000000004;
+   buildSettings = {
+    ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+    CODE_SIGN_ENTITLEMENTS = Talkies.entitlements;
+    CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1;
+    ENABLE_USER_SCRIPT_SANDBOXING = YES;
+    GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;
+    LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+    MARKETING_VERSION = 0.1.0;
+    PRODUCT_BUNDLE_IDENTIFIER = com.talkies.mobile; PRODUCT_NAME = "$(TARGET_NAME)";
+    SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+    SUPPORTS_MACCATALYST = NO; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+    SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0;
+    TARGETED_DEVICE_FAMILY = 1;
+   };
+   name = Debug;
+  };
+  B20000000000000000000002 = {
+   isa = XCBuildConfiguration;
+   baseConfigurationReference = A10000000000000000000004;
+   buildSettings = {
+    ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+    CODE_SIGN_ENTITLEMENTS = Talkies.entitlements;
+    CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1;
+    ENABLE_USER_SCRIPT_SANDBOXING = YES;
+    GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;
+    LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+    MARKETING_VERSION = 0.1.0;
+    PRODUCT_BUNDLE_IDENTIFIER = com.talkies.mobile; PRODUCT_NAME = "$(TARGET_NAME)";
+    SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+    SUPPORTS_MACCATALYST = NO; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+    SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0;
+    TARGETED_DEVICE_FAMILY = 1;
+   };
+   name = Release;
+  };
+  A90000000000000000000001 = {
+   isa = XCConfigurationList;
+   buildConfigurations = (B10000000000000000000001,B10000000000000000000002,);
+   defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+  };
+  A90000000000000000000002 = {
+   isa = XCConfigurationList;
+   buildConfigurations = (B20000000000000000000001,B20000000000000000000002,);
+   defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+  };
+ };
+ rootObject = A80000000000000000000001;
+}

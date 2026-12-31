@@ -7,6 +7,11 @@ original recordings where they are.
 
 ## Copy from a phone
 
+With a [Talkies mobile development build](../mobile/README.md), choose **Share audio** on
+iPhone or **Export recording** on Android. Save the WAV to the dedicated inbox folder.
+Only audio transfers. Phone titles and draft edits stay on the phone. Check the date after
+import because some transfers reset file timestamps.
+
 On an iPhone, open a recording in Voice Memos, choose Share, then Save to Files in a folder your
 computer can access. Alternatively, AirDrop the recording and move it into the dedicated folder.
 On Android, use your recorder's Share or Export action to save the audio to the folder your file

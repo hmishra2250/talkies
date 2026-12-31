@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+source_dir="$SRCROOT/TinySupport/Artifacts"
+resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+[ -d "$resources" ] || mkdir -p "$resources"
+cp "$source_dir/model.tzf" "$source_dir/silero_vad.onnx" "$resources/"
+cp "$source_dir/LICENSE.txt" "$resources/TinyASR-LICENSE.txt"

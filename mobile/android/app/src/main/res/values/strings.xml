@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Talkies</string>
+    <string name="widget_title">Record with Talkies</string>
+    <string name="widget_action">Record</string>
+    <color name="tile">#0E2C31</color>
+</resources>

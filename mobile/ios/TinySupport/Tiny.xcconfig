@@ -1,0 +1,6 @@
+// build.py copies this into Artifacts after preparing both iOS library slices.
+TINY_ENABLED = YES
+OTHER_SWIFT_FLAGS = $(inherited) -D TALKIES_TINYASR
+SWIFT_INCLUDE_PATHS = $(inherited) "$(SRCROOT)/TinySupport/Artifacts/include"
+LIBRARY_SEARCH_PATHS = $(inherited) "$(SRCROOT)/TinySupport/Artifacts/$(PLATFORM_NAME)"
+OTHER_LDFLAGS = $(inherited) -ltinyasr
