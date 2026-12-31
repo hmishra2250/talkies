@@ -73,6 +73,7 @@ from . import (
     other_languages,
     outbound,
     own_words,
+    passage_edit,
     pauses,
     place,
     questions,
@@ -5675,7 +5676,7 @@ class TalkiesService:
         with self._writing_lock:
             if transcript_id in self._deleting:
                 raise RuntimeError("It is being deleted")
-            if transcript_id in self._retrying:
+            if transcript_id in self._retrying | self._separating:
                 raise RuntimeError("Talkies is still working on it: try again when that's done")
             self._retrying.add(transcript_id)
         try:
@@ -6120,33 +6121,38 @@ class TalkiesService:
         """The text from before a recording was transcribed again, in History and in a voice note's
         file; the one it has now is kept in its place (earlier_text.py)."""
 
-        with self._writing_lock:
-            if transcript_id in self._retrying | self._deleting:
+        with self._writing_lock, self._voices_lock:
+            if transcript_id in self._retrying | self._deleting | self._separating:
                 raise RuntimeError("Talkies is still working on it: try again when that's done")
-        row = self.store.get(transcript_id)
-        if row is None:
-            raise RuntimeError("Transcript not found")
-        if row["status"] == "cancelled":
-            raise RuntimeError("It was discarded: restore it first")
-        earlier_text.check_shown(row, shown)
-        back = earlier_text.put_back(row, KEPT_ON_RETRY, version)
-        if not replace_corrected and earlier_text.corrected(row):
-            raise ValueError(earlier_text.CORRECTED)
-        updated = self.store.update_transcription(
-            transcript_id,
-            text=back.text,
-            raw_text=back.raw_text,
-            metadata=back.metadata,
-            status=None,
-            note_path=None,
-            keep=tuple(key for key in KEPT_ON_RETRY if key not in earlier_text.WITH_THE_MODE),
-            was={**row, "audio_path": None},  # with or without its recording
-            edited_at=back.edited_at,
-        )
-        if updated is None:
-            problem = _changed_since(row, self.store.get(transcript_id))
-            raise RuntimeError(problem or "It changed meanwhile, so its text was left as it is")
-        note_error = self._sync_note(transcript_id) if row["mode"] == "note" else ""
+            row = self.store.get(transcript_id)
+            if row is None:
+                raise RuntimeError("Transcript not found")
+            if row["status"] == "cancelled":
+                raise RuntimeError("It was discarded: restore it first")
+            earlier_text.check_shown(row, shown)
+            back = earlier_text.put_back(row, KEPT_ON_RETRY, version)
+            if not replace_corrected and earlier_text.corrected(row):
+                raise ValueError(earlier_text.CORRECTED)
+            updated = self.store.update_transcription(
+                transcript_id,
+                text=back.text,
+                raw_text=back.raw_text,
+                metadata=back.metadata,
+                status=None,
+                note_path=None,
+                keep=tuple(
+                    key
+                    for key in KEPT_ON_RETRY
+                    if key not in earlier_text.WITH_THE_MODE
+                    and (row["mode"] != "meeting" or key not in earlier_text.MEETING_REVISION)
+                ),
+                was={**row, "audio_path": None},  # with or without its recording
+                edited_at=back.edited_at,
+            )
+            if updated is None:
+                problem = _changed_since(row, self.store.get(transcript_id))
+                raise RuntimeError(problem or "It changed meanwhile, so its text was left as it is")
+        note_error = self._sync_note(transcript_id) if row["mode"] in {"note", "meeting"} else ""
         return {
             "ok": True,
             "transcript_id": transcript_id,
@@ -6690,6 +6696,8 @@ class TalkiesService:
                 raise RuntimeError("It is being deleted or redacted")
             if problem := _changed_since(row, self.store.get(transcript_id)):
                 raise RuntimeError(problem)
+            if transcript_id in self._retrying:
+                raise ValueError("This meeting is being transcribed again. Wait for it to finish.")
             if transcript_id in self._separating:
                 raise ValueError("Already telling the voices in this meeting apart")
             self.store.update_metadata(transcript_id, {"voices_status": "working"})
@@ -6796,9 +6804,10 @@ class TalkiesService:
             you = None
             previous = _without_voiceprints(previous)
         before = files.with_side(metadata)
+        protected = passage_edit.for_analysis(before)
         # Without the microphone's pass, a caller's lines from there would be looked for on the
         # silent call: nobody's until it works. The others keep who they were given to (below).
-        heard = diarize.as_heard(before, side="them" if room is None else "")
+        heard = diarize.as_heard(protected, side="them" if room is None else "")
         segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
         if room is None or not you:
@@ -6828,11 +6837,15 @@ class TalkiesService:
         }
         voices = diarize.carry_names(voices, others)  # named before: keep it
         voices.update(kept_room)
+        segments, voices, carried = passage_edit.keep_voices(
+            before, segments, voices, previous, named=carried
+        )
         known: dict[str, dict[str, Any]] = {}
         if self.config.behavior.remember_voices:
             known = self._known_voices(exclude=transcript_id)
+            unnamed = {key for key, value in voices.items() if not value.get("name")}
             voices = diarize.recognise(voices, known)
-            recognised = {key for key, value in voices.items() if value.get("named_by") == "voice"}
+            recognised = {key for key in unnamed if voices[key].get("named_by") == "voice"}
             self._learn_voices(transcript_id, voices, named=recognised | carried)
         segments = files.without_side(metadata, segments)
         hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)

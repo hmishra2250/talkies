@@ -63,7 +63,7 @@ function spokenCard(item, busy) {
 // Transcribed again: the text before is kept, and can be put back; then the new one is.
 function earlierNote(item, busy) {
   const before = item.metadata?.before;
-  if (!before || item.mode === "meeting" || item.metadata?.redacted || item.status === "cancelled") return "";
+  if (!before || item.metadata?.redacted || item.status === "cancelled") return "";
   const made = before.mode ? `, made in ${esc(before.mode)},` : "";
   const yours = before.corrected ? " with your corrections" : "";
   const said = before.newer
@@ -76,7 +76,7 @@ function earlierNote(item, busy) {
 // Asked in the page before a text the user corrected is replaced.
 function replaceCard(item, action) {
   if (S.replacing?.id !== item.id || S.replacing.action !== action) return "";
-  const kept = item.mode === "meeting" ? "Yours can’t be put back afterwards." : "Yours is kept, and you can put it back.";
+  const kept = item.mode === "meeting" ? "Your corrected words and speaker labels are kept so you can restore them." : "Yours is kept, and you can put it back.";
   return `<div class="side-note" role="alertdialog" aria-label="Replace your text"><p class="note"><b>Replace the text you corrected?</b> ${kept}</p><div class="acts" style="margin:0"><button type="button" class="btn${item.mode === "meeting" ? " del" : ""}" data-action="replace-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Replace it</button><button type="button" class="btn" data-action="replace-cancel">Cancel</button></div></div>`;
 }
 
@@ -119,8 +119,7 @@ async function replaceText(item, action, agreed = false, version = "") {
     if (shown.as_spoken) S.spoken = { id: item.id, mode, why: shown.unchanged, agreed };
     else {
       const [said, tone] = replacedToast(shown, action, model);
-      // A meeting keeps no earlier text (earlier_text.py), and was asked about if it was corrected.
-      if (item.mode === "meeting" && !shown.unchanged) cannot("A meeting that was transcribed again keeps no earlier text");
+
       if (!didText(shown, said, "The text is as it was", { quiet: tone === "error" }) || tone === "error") showToast(said, tone);
     }
   });

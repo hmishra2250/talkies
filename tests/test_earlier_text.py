@@ -152,14 +152,14 @@ def test_a_voice_notes_file_follows(talkies, tmp_path: Path) -> None:
     assert "As it was." in text and "Buy oat milk." not in text and "typed by me" in text
 
 
-def test_a_meeting_asks_but_keeps_no_earlier_text(talkies, tmp_path: Path) -> None:
+def test_a_meeting_asks_and_keeps_the_corrected_version(talkies, tmp_path: Path) -> None:
     key = saved(talkies, tmp_path, seconds=2, mode="meeting")
     talkies.correct_text(key, "As I corrected it.")
     hears(talkies, "What was said.")
     assert ask(talkies, "retry_transcript", key)["error"] == earlier_text.CORRECTED
     again(talkies, key, "What was said.", replace_corrected=True)
-    assert "before" not in meta(talkies, key)
-    assert put_back(talkies, key) == {"ok": False, "error": earlier_text.NONE_KEPT}
+    assert meta(talkies, key)["before"]["text"] == "As I corrected it."
+    assert put_back(talkies, key)["text"] == "As I corrected it."
 
 
 def test_a_failed_recording_has_no_text_to_put_back(talkies, tmp_path: Path) -> None:

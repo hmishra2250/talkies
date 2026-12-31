@@ -20,6 +20,8 @@ from .notefile import fingerprint, summary_before_change
 from .taking_back import CHANGED
 
 MOST = 10_000
+VOICE_FIXED = "voice_corrected"
+_SLOT = "_review_slot"
 
 
 def _source(value: Any) -> str | None:
@@ -154,6 +156,8 @@ def apply(
         else:
             changed["voice"] = voice
         changed.pop("attribution", None)
+        if changed != segment:
+            changed[VOICE_FIXED] = True
     changed["text"] = text
     if text != segment.get("text"):
         changed.pop("words", None)
@@ -194,3 +198,79 @@ def apply(
         "metadata_json": json.dumps({**metadata, **changes}, sort_keys=True),
     }
     return {"ok": True, "undo": service.replaced.keep_passage(row, after, index)}
+
+
+def for_analysis(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the source occurrence through word-level speaker splitting."""
+
+    if not any(line.get(VOICE_FIXED) for line in lines):
+        return lines
+    return [{**line, _SLOT: index} for index, line in enumerate(lines)]
+
+
+def keep_voices(
+    before: list[dict[str, Any]],
+    lines: list[dict[str, Any]],
+    voices: dict[str, Any],
+    previous: dict[str, Any],
+    *,
+    named: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], set[str]]:
+    """Restore confirmed speaker choices without confusing newly numbered voices.
+
+    Source positions survive diarization splits. A manually assigned line is retained exactly,
+    while the other lines may gain new labels. Reserved IDs keep the prior person's details.
+    An analysis that loses this occurrence information cannot replace the saved transcript.
+    """
+
+    fixed = {index: line for index, line in enumerate(before) if line.get(VOICE_FIXED)}
+    if not fixed:
+        return lines, voices, named or set()
+    message = (
+        "The corrected speaker could not be preserved. Review the passage before trying again."
+    )
+    reserved: set[str] = set()
+    for line in fixed.values():
+        key = line.get("voice")
+        if not isinstance(key, str) or not isinstance(previous.get(key), dict):
+            raise ValueError(message)
+        reserved.add(key)
+    grouped: dict[int, list[dict[str, Any]]] = {index: [] for index in range(len(before))}
+    for line in lines:
+        index = line.get(_SLOT)
+        if type(index) is not int or index not in grouped:
+            raise ValueError(message)
+        grouped[index].append({key: value for key, value in line.items() if key != _SLOT})
+    if any(not pieces for pieces in grouped.values()):
+        raise ValueError(message)
+    taken = set(voices) | reserved
+    renamed: dict[str, str] = {}
+    for key in sorted(voices.keys() & reserved):
+        prefix = key.rsplit("-", 1)[0]
+        number = 1
+        while (candidate := f"{prefix}-{number}") in taken:
+            number += 1
+        renamed[key] = candidate
+        taken.add(candidate)
+    kept = {renamed.get(key, key): details for key, details in voices.items()}
+    kept.update({key: previous[key] for key in reserved})
+    out = []
+    for index, original in enumerate(before):
+        if index in fixed:
+            out.append(dict(original))
+            continue
+        for line in grouped[index]:
+            voice = line.get("voice")
+            if voice in renamed:
+                line["voice"] = renamed[voice]
+            out.append(line)
+    if [word for line in out for word in line["text"].split()] != [
+        word for line in before for word in line["text"].split()
+    ]:
+        raise ValueError(message)
+    used = {line.get("voice") for line in out}
+    return (
+        out,
+        {key: details for key, details in kept.items() if key in used},
+        {renamed.get(key, key) for key in named or () if renamed.get(key, key) in used},
+    )
