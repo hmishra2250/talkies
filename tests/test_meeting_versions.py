@@ -346,3 +346,13 @@ def test_restore_serializes_the_snapshot_and_commit_with_speaker_analysis(meetin
     row = instance.store.get(number)
     assert row["text"] == "First turn. Second turn."
     assert " ".join(line["text"] for line in meta(instance, number)["segments"]) == row["text"]
+
+
+def test_undo_and_redo_restore_the_speaker_protection_marker(meeting):
+    instance, number = meeting
+    result = passage_edit.apply(instance, instance.store.get(number), 1, "Second turn.", "them-1")
+    assert meta(instance, number)["segments"][1][passage_edit.VOICE_FIXED]
+    _, redo = instance.replaced.put_back(instance.store, result["undo"])
+    assert passage_edit.VOICE_FIXED not in meta(instance, number)["segments"][1]
+    instance.replaced.put_back(instance.store, redo)
+    assert meta(instance, number)["segments"][1][passage_edit.VOICE_FIXED]
