@@ -400,6 +400,15 @@ def _flags(text: str) -> str:
         run = _run(text, match.end(), 9)
         words = [word.group().casefold() for word in run]
         count = _flag_length(words)
+        # "period" normally ends a sentence. Require both a command and an explicit
+        # value before treating it as the reporting interval in "python … --period 30".
+        if (
+            len(words) > 1
+            and words[0] == "period"
+            and (words[1].isdigit() or _VALUE.match(text, run[0].end()))
+            and _COMMAND_LINES.intersection(_clause_words(text, match.start()))
+        ):
+            count = 1
         double = match.group().casefold().startswith("double")
         if double:
             context = set(_clause_words(text, match.start()))

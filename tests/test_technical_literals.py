@@ -184,3 +184,21 @@ def test_spelled_protocol_names_in_prose_stay_as_said():
 )
 def test_explicit_email_labels_boundaries_and_multiple_addresses(text, expected):
     assert normalize_text(text, code=True, spoken_commands=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("speech", "expected"),
+    [
+        (
+            "Run python export.py double dash period 2026-10",
+            "Run python export.py --period 2026-10",
+        ),
+        ("python export.py dash dash period equals 30", "python export.py --period=30"),
+        ("Run python export.py double dash period", "Run python export.py double dash period"),
+        ("The double dash period 1999 ended.", "The double dash period 1999 ended."),
+    ],
+)
+def test_spoken_period_flag_needs_a_command_and_a_value(speech, expected):
+    assert normalize_text(speech, code=True, spoken_commands=False) == expected
+    if "--period" in expected:
+        assert normalize_text(speech, code=True) == expected
