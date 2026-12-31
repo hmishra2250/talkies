@@ -62,6 +62,7 @@ from . import (
     macos_pasteboard,
     macos_window,
     meaning,
+    meeting_analysis,
     meeting_words,
     menu_rows,
     mic,
@@ -200,6 +201,7 @@ from .llm import (
     cli_provider,
 )
 from .llm.cli import find_cli
+from .llm.gguf import file_provider
 from .look_over import LookOver, used
 from .media import Speakers, can_play
 from .meetings import (
@@ -1190,6 +1192,7 @@ class TalkiesService:
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings being written up now
         self._writing_lock = threading.Lock()
+        self.analysis = meeting_analysis.Analysis(self)
         # Making a saved meeting private and handing it to a cloud CLI take turns: a send checks
         # privacy and registers how to cancel itself under this lock (_send_gate), and
         # set_private marks the meeting and cancels its sends under it before it answers.
@@ -2141,6 +2144,7 @@ class TalkiesService:
             # The menu bar app (and the Linux tray) opens the live panel when a meeting starts.
             "open_live_panel": self.config.behavior.open_live_panel,
             "writing_up": sorted(self._writing_up),
+            "meeting_analysis": self.analysis.status(),
             # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
             "learned": len(self._learned),
             "learned_revision": self._learned_revision,
@@ -7838,6 +7842,8 @@ class TalkiesService:
         if behavior.notes_provider in CLI_PROVIDERS:
             return cli_provider(behavior.notes_provider, model=behavior.notes_provider_model)
         # Anything else (an unknown value in config.toml, say) stays on this computer.
+        if file := file_provider(behavior.notes_model_url, behavior.notes_model):
+            return file
         local = find_model(behavior.notes_model_url, behavior.notes_model)
         return LocalProvider(local) if local else None
 
@@ -7852,6 +7858,9 @@ class TalkiesService:
             "templates": [template.as_dict() for template in all_templates()],
         }
 
+    def _auto_analyze_meeting(self, transcript_id: int) -> None:
+        self.analysis.automatic(transcript_id)
+
     def write_up_meeting(
         self,
         *,
@@ -7859,6 +7868,7 @@ class TalkiesService:
         template: str = DEFAULT_TEMPLATE,
         assistant: str | None = None,
         replace_corrected: bool = False,
+        analysis: meeting_analysis.Job | None = None,
     ) -> dict[str, Any]:
         """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model or a
         subscription CLI (Claude Code, Codex). ``replace_corrected``: the user has said that
@@ -7876,10 +7886,37 @@ class TalkiesService:
                 transcript_id=transcript_id,
                 max_chars=WRITE_UP_HANDOFF_CHARS,
             )
+        # A background check for a local server can take seconds. A manual request should
+        # still be able to reserve the meeting first, especially when no model is running.
+        background = None
+        if analysis:
+            analysis.check_settings(self)
+            background = self._notes_provider()
+            if background is None:
+                raise meeting_analysis.Skip(
+                    "Set up a meeting notes model, then analyze past meetings."
+                )
+            if (analysis.model is None and background.cloud) or (
+                analysis.model is not None and analysis.model != background.describe()
+            ):
+                raise ValueError(meeting_analysis.CHANGED)
+            analysis.check_settings(self)
         with self._writing_lock:
             # Read the transcript and reserve it together. Redaction cannot
             # finish between reading the old words and starting the write-up.
-            row = self._saved_meeting(transcript_id)
+            if analysis:
+                row: dict[str, Any] | None = self.store.get(analysis.number)
+                if (
+                    not row
+                    or not analysis.eligible(row)
+                    or analysis.number in self._writing_up
+                    or analysis.number in self._deleting
+                    or analysis.number in self._retrying
+                    or analysis.number in self._separating
+                ):
+                    raise meeting_analysis.Skip
+            else:
+                row = self._saved_meeting(transcript_id)
             meeting_id = int(row["id"])
             if meeting_id in self._deleting:
                 raise RuntimeError("It is being deleted or redacted")
@@ -7893,8 +7930,8 @@ class TalkiesService:
                 )
             self._writing_up.add(meeting_id)
         try:
-            may_leave = self._notes_may_leave()
-            provider = self._notes_provider()
+            check_cloud = self._notes_may_leave()
+            provider = background or self._notes_provider()
             if provider is None:
                 if self.config.behavior.notes_provider in CLI_PROVIDERS:
                     raise ValueError(
@@ -7905,6 +7942,9 @@ class TalkiesService:
                     "No local model is running. Start Ollama or LM Studio, "
                     "or write up the notes with Claude or ChatGPT"
                 )
+            if analysis:
+                analysis.check_settings(self)
+                notefile.check_for_summary(row.get("note_path"))
             # A private meeting never leaves the computer, whoever is asked to write it up.
             if provider.cloud and is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
@@ -7923,11 +7963,22 @@ class TalkiesService:
         except Exception:
             self._writing_up.discard(meeting_id)
             raise
+
         # A pill is at most 200 points wide and drops its detail first, so what matters goes in
         # the label: for a cloud model, where the transcript went. The pills after it only say
         # what is going on, short enough that "part 2 of 3" still shows.
+        def say(message: dict[str, Any]) -> None:
+            # Background runs have their own progress on Meetings. Do not replace a live pill.
+            if not analysis or message["kind"] == "error":
+                self._say(message)
+
+        def may_leave() -> None:
+            check_cloud()
+            if analysis:
+                analysis.check_settings(self)
+
         doing = "Writing up notes"
-        self._say(
+        say(
             {
                 "kind": "info",
                 "message": f"Transcript sent to {provider.company}" if provider.cloud else doing,
@@ -7944,6 +7995,10 @@ class TalkiesService:
             # Made private or discarded while it was being written up (in parts, it takes a
             # while, and a CLI takes a moment to start): stop before the next part is sent, or,
             # made private, the one being sent (_send_gate).
+            if analysis:
+                analysis.check_settings(self)
+                if not analysis.eligible(self.store.get(meeting_id)):
+                    raise meeting_analysis.Skip
             if not provider.cloud:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
             gate = outbound.about(
@@ -7965,14 +8020,14 @@ class TalkiesService:
                     # Too long to read at once: notes on each part, then the write-up from them.
                     notes_on_parts = []
                     for number, prompt in enumerate(parts, start=1):
-                        self._say(
+                        say(
                             {
                                 "kind": "work",
                                 "message": f"{doing}, part {number} of {len(parts)}",
                             }
                         )
                         notes_on_parts.append(write(prompt))
-                    self._say({"kind": "work", "message": doing})
+                    say({"kind": "work", "message": doing})
                     metadata = json.loads(str(row.get("metadata_json") or "{}"))
                     summary = write(
                         combine_prompt(
@@ -7991,7 +8046,11 @@ class TalkiesService:
                 earlier = earlier_text.metadata_of(replaced)
                 earlier |= notefile.summary_before_change(replaced, earlier)  # put back, it knows
                 summary = keep_ticks(summary, str(earlier.get("summary") or ""))
-                self.store.update_metadata(
+                basis = notefile.summary_fingerprint(row)
+                if analysis:
+                    analysis.check_settings(self)
+                    notefile.check_for_summary(row.get("note_path"))
+                updated = self.store.update_metadata(
                     meeting_id,
                     {
                         "summary": summary,
@@ -8000,17 +8059,28 @@ class TalkiesService:
                         "summary_partial": partial,
                         **({"summary_parts": len(parts)} if parts else {}),
                         # What it was made from: a correction meanwhile marks it (notefile).
-                        "summary_basis": notefile.summary_fingerprint(row),
+                        "summary_basis": basis,
                     },
                     drop=("reworded", "corrected"),  # those of the one it replaces
+                    only_if=(lambda current: analysis.eligible(current, basis))
+                    if analysis
+                    else None,
                 )
+                if analysis and not updated:
+                    raise meeting_analysis.Skip
                 if earlier.get("summary"):  # for ⌘Z: the page asks for it once this is done
                     after = earlier_text.metadata_of(self.store.get(meeting_id) or {})
                     key = self.replaced.keep_notes(meeting_id, earlier, after)
                     self.rewritten[meeting_id] = key
-                note_error = self._sync_note(meeting_id)
+                note_error = (
+                    self._sync_note(meeting_id, adding_only=True)
+                    if analysis
+                    else self._sync_note(meeting_id)
+                )
                 if note_error:
-                    self._say(
+                    if analysis:
+                        raise meeting_analysis.SyncWarning(note_error)
+                    say(
                         {
                             "kind": "error",
                             "message": "Couldn’t update the note",
@@ -8018,16 +8088,20 @@ class TalkiesService:
                         }
                     )
                 else:
-                    self._say({"kind": "done", "message": "Notes written", "detail": provider.name})
-                self._auto_send(meeting_id)
+                    say({"kind": "done", "message": "Notes written", "detail": provider.name})
+                if not analysis:
+                    self._auto_send(meeting_id)
             except Exception as exc:
+                if analysis:
+                    raise
                 LOG.exception("Write-up failed")
-                self._say(
-                    {"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)}
-                )
+                say({"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)})
             finally:
                 self._writing_up.discard(meeting_id)
 
+        if analysis:
+            run()  # Already on the analysis worker. Finish one before reserving the next.
+            return {"ok": True, "transcript_id": meeting_id}
         threading.Thread(target=run, name="talkies-write-up", daemon=True).start()
         return {
             "ok": True,
@@ -8256,7 +8330,7 @@ class TalkiesService:
             return f"{notefile.STALE_LINE}\n\n{summary}"
         return summary
 
-    def _sync_note(self, transcript_id: int) -> str:
+    def _sync_note(self, transcript_id: int, *, adding_only: bool = False) -> str:
         """Bring a meeting's or voice note's Markdown file in line with its History row: its
         transcript as History shows it and its write-up, the rest of the file as it is.
 
@@ -8278,11 +8352,14 @@ class TalkiesService:
             try:
                 notefile.update(
                     path,
-                    transcript=self._labelled_transcript(row),
+                    transcript=None if adding_only else self._labelled_transcript(row),
+                    adding_only=adding_only,
                     summary=str(metadata.get("summary") or "") or None,
                     stale=notefile.summary_is_stale(row),
-                    model=_model_label(metadata.get("model")),
+                    model=None if adding_only else _model_label(metadata.get("model")),
                 )
+            except notefile.ExistingSummary:
+                return "Saved in History. Kept the existing summary in your Markdown file."
             except notefile.NoteWriteError as exc:
                 LOG.warning("Updating the note of #%s failed: %s", transcript_id, exc.reason)
                 return (
@@ -10119,6 +10196,8 @@ class TalkiesService:
             return self.compare_transcript(
                 int(request["transcript_id"]), str(request.get("model") or "")
             )
+        if command == "analyze_meetings":
+            return self.analysis.command(request)
         if command == "notes_model":
             return self.notes_model()
         if command == "shadow_stats":
@@ -10467,6 +10546,7 @@ class TalkiesService:
             return {"ok": True, "voice": voice}
         if command in {
             "notes_model",
+            "analyze_meetings",
             "shadow_stats",
             "write_up",
             "ask_meetings",
@@ -10644,6 +10724,7 @@ class TalkiesService:
                         self.active
                         or self._finishing
                         or self._writing_up
+                        or self.analysis.status()["running"]
                         or self._separating
                         or self._retrying
                         or self.files.busy
@@ -11206,6 +11287,7 @@ class Daemon:
         if self.dashboard:
             self.dashboard.shutdown()
             self.dashboard = None
+        self.service.analysis.close()
         self.service.files.close()
         self.service.takeout.close()  # before the store: what it wrote so far is removed
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it

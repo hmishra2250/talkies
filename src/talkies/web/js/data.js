@@ -9,6 +9,7 @@ let healthAsked = 0;
 async function loadHealth({ refreshSetup = true } = {}) {
   const asked = ++healthAsked;
   const previousDownload = S.service?.model_download?.state;
+  const previousAnalysis = S.service?.meeting_analysis;
   try {
     const response = await getJson("/api/health", { within: HEALTH_MS });
     if (asked !== healthAsked) return;
@@ -34,6 +35,15 @@ async function loadHealth({ refreshSetup = true } = {}) {
     S.offline = true;
   }
   renderStatus();
+  // A short write-up may start and finish between polls, before writing_up was observed.
+  const analyzed = S.service?.meeting_analysis?.done || 0;
+  if (analyzed && analyzed !== (previousAnalysis?.done || 0)) {
+    S.insights.clear();
+    staleLists();
+    S.meetings = null;
+    if (["meetings", "insights", "home"].includes(S.page)) await load(S.page, { fresh: true });
+  }
+  if (S.page === "meetings") updateMeetingAnalysis();
   const writing = S.service?.writing_up || [];
   const finished = S.writing.filter((id) => !writing.includes(id));
   const started = writing.some((id) => !S.writing.includes(id));

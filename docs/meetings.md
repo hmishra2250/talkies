@@ -633,6 +633,26 @@ with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /a
 
 ### 6. Write-ups (done)
 
+**Analyze new meetings automatically** is on by default under Settings → Meeting notes.
+After saving a recording or transcribing a meeting file, Talkies waits for speaker
+separation to finish and uses the local notes model. This switch never downloads a model,
+starts a cloud request or forwards a write-up to another app. If a model isn't available,
+the transcript stays saved. Turn the switch off to run write-ups only when you choose.
+
+**Meetings → Analyze past meetings** previews how many saved transcripts still need
+notes and which model will read them. Confirm to run one at a time, newest first. A cloud
+provider needs explicit confirmation, and the existing sending restrictions still apply.
+Private, discarded and empty meetings are excluded. Existing write-ups, hand corrections
+and titles stay in place. Open an individual meeting to choose a different template or
+replace its notes. **Stop remaining** lets the current meeting finish. After a restart
+or an interruption, preview again to pick up outstanding meetings. No queue is saved.
+
+For a local model that releases memory between requests, install llama.cpp and put the
+absolute path of a trusted chat model ending in `.gguf` in **Model for meeting notes**.
+Leave **Model server** empty. Talkies runs `llama-server` on loopback only for the
+duration of each request. This is separate from the speech model.
+
+
 `talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window
 (History and the Meetings page). Templates: general, standup, 1:1, interview, customer call;
 each asks for a summary, decisions and action items grounded in what was said, without

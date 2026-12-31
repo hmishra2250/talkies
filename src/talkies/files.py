@@ -337,6 +337,11 @@ class FileJobs:
             job.state = "voices"
             _tell_voices_apart(self.service, job.transcript_id, sound)
         job.state = "done"
+        try:
+            # This path saves a new meeting. Retrying a saved transcript does not queue it again.
+            self.service._auto_analyze_meeting(job.transcript_id)
+        except Exception:  # analysis cannot undo a successfully imported recording
+            LOG.exception("Could not queue automatic file meeting analysis")
 
     def _save(self, job: Job, wav: Path, transcript: _Transcript, took: float) -> Path | None:
         """Put it in History; its sound, when voices are to be told apart in it."""

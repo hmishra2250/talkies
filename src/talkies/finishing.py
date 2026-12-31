@@ -1297,6 +1297,12 @@ def follow_up(
         capture.path.unlink(missing_ok=True)
     # Last, so a quit before here still finds what the recording was set to.
     recording_sidecar(capture.path).unlink(missing_ok=True)
+    if run.mode == "meeting" and words.text.strip() and not run.cancelled:
+        try:
+            # Queued after voices begin, so the writer can wait for their final attribution.
+            service._auto_analyze_meeting(saved.transcript_id)
+        except Exception:  # a background nicety must not turn a saved meeting into a failure
+            LOG.exception("Could not queue automatic meeting analysis")
 
 
 def _offer_back(run: Finish, words: Words, saved: Saved) -> bool:

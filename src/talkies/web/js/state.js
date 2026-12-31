@@ -126,6 +126,7 @@ const S = {
   // what is typed kept across redraws, and the service's complaints by field.
   tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
   writing: [],
+  meetingAnalysis: { preview: null, busy: false, error: "" },
   meeting: null, // the past meeting on its own page (meeting.js): { id, item, from, tab, … }
   returning: null, // where Back is taking the reader: { page, top, list, id }
   mtgShape: "",

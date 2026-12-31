@@ -972,6 +972,20 @@ class TranscriptStore:
             ).fetchone()
         return dict(zip(("id", "created_at", "app_name"), row, strict=True)) if row else None
 
+    def meetings_without_notes(self) -> list[tuple[int, str]]:
+        """All eligible saved meetings. Only their identities are retained by the queue."""
+        with self._connect() as connection:
+            return connection.execute(
+                f"""SELECT id, created_at FROM transcripts
+                    WHERE mode = 'meeting' AND status = 'saved' AND {self._NOT_PRIVATE}
+                    AND trim(text, char(9) || char(10) || char(13) || ' ') != ''
+                    AND CASE WHEN json_valid(metadata_json) THEN
+                        coalesce(json_extract(metadata_json, '$.summary'), '') = ''
+                        AND NOT coalesce(json_extract(metadata_json, '$.corrected'), 0)
+                        ELSE 0 END
+                    ORDER BY created_at DESC, id DESC"""
+            ).fetchall()
+
     def search(
         self,
         *,
@@ -1956,21 +1970,25 @@ class TranscriptStore:
         changes: dict[str, object],
         *,
         drop: tuple[str, ...] = (),
+        only_if: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, object] | None:
         """Merge changes into a transcript's metadata (a meeting's write-up, say).
 
         Read and written in one write transaction: another writer (Private switched on while
         the voices are told apart, say) cannot slip in between and have its change undone.
+        An optional guard checks the latest row in the same transaction.
         """
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            columns = "*" if only_if else "metadata_json"
             row = connection.execute(
-                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+                f"SELECT {columns} FROM transcripts WHERE id = ?", (transcript_id,)
             ).fetchone()
-            if row is None:
+            if row is None or (only_if and not only_if(dict(row))):
                 return None
-            metadata = json.loads(row[0] or "{}")
+            metadata = json.loads(row["metadata_json"] or "{}")
             metadata.update(changes)
             for key in drop:
                 metadata.pop(key, None)

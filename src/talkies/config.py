@@ -166,6 +166,9 @@ class BehaviorConfig:
     # CLI's name for one ("sonnet"); empty for its default (Sonnet for Claude Code).
     notes_provider: str = "local"
     notes_provider_model: str = ""
+    # New meetings get notes from a model on this computer once their transcript and speakers
+    # are ready. Past meetings are only analysed when asked; cloud providers stay manual.
+    auto_analyze_meetings: bool = True
     # Name meetings after the calendar event they are, and keep who was invited (offered as
     # speaker names). Off by default. Read on this computer: "system" is Calendar on a Mac
     # (EventKit; macOS asks once) or GNOME Calendar on Linux (Evolution Data Server); "ics" is
@@ -432,6 +435,7 @@ SWITCHES = (
     "adaptive_channels",
     "stop_with_call",
     "open_live_panel",
+    "auto_analyze_meetings",
     "hold_hotkey",
     "vad_filter",
     "offline",
@@ -722,6 +726,9 @@ notes_model = ""
 # private meetings never are. "local" uses the model above.
 notes_provider = "local"
 notes_provider_model = ""
+# Analyse new meetings automatically with a model on this computer. Older meetings are only
+# analysed when asked. Cloud note providers are used only when you ask for notes.
+auto_analyze_meetings = true
 # Name meetings after your calendar's events, and offer who was invited as speaker names.
 # Read on this computer: "system" (Calendar on a Mac, GNOME Calendar on Linux) or "ics" (the
 # https address or .ics file in calendar_ics, fetched by Talkies at most every 15 minutes).

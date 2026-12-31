@@ -2108,6 +2108,9 @@ body:has(.mt .listen) .toast { bottom: 96px; }
   .turn { column-gap: 8px; }
   .lanes { --names: 84px; }
 }
+.meeting-analysis { margin-top: 24px; }
+.meeting-analysis .acts { margin: 0; }
+.meeting-analysis .s { overflow-wrap: anywhere; }
 .mtg-past { margin-top: 28px; }
 .mtg-past > .older { margin-top: 16px; }
 

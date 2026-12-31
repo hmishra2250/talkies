@@ -198,6 +198,8 @@ class EditorServer:
         fetch: Fetch = _fetch_json,
         clock: Callable[[], float] = time.monotonic,
         port: Callable[[], int] | None = None,
+        context: int = EDITOR_CONTEXT,
+        parallel: int | None = None,
     ) -> None:
         self.model = model
         self.executable = executable
@@ -205,6 +207,8 @@ class EditorServer:
         self._fetch = fetch
         self._clock = clock
         self._port = port or (lambda: free_port(avoid=[p for p in (_dashboard_port(),) if p]))
+        self._context = context
+        self._parallel = parallel
         self.process: Any = None
         self.url = ""
         self.last_used = clock()
@@ -234,11 +238,13 @@ class EditorServer:
                 "--port",
                 str(port),
                 "-c",
-                str(EDITOR_CONTEXT),
+                str(self._context),
                 # The chat template from the file, which takes chat_template_kwargs (Qwen3's
                 # enable_thinking).
                 "--jinja",
             ]
+            if self._parallel is not None:
+                argv.extend(["--parallel", str(self._parallel)])
             LOG.info("Starting the shadow editor (%s) on port %d", path.name, port)
             self.process = self._popen(
                 argv,

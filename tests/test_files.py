@@ -128,6 +128,56 @@ def test_the_sound_goes_when_meetings_keep_none(talkies) -> None:
     assert list((talkies.files.folder.parent / "recordings").glob("*.wav")) == []
 
 
+@pytest.mark.parametrize("voices", [False, True])
+def test_file_analysis_is_queued_once_after_its_speakers_finish(
+    talkies, monkeypatch, voices
+) -> None:
+    monkeypatch.setattr(talkies, "_can_separate_voices", lambda _segments: voices)
+    events = []
+
+    def separate(_service, key, _sound):
+        events.append(("voices", key))
+
+    def analyze(key):
+        assert job(talkies, added)["state"] == "done"
+        assert key not in talkies._separating
+        events.append(("analysis", key))
+
+    monkeypatch.setattr(files, "_tell_voices_apart", separate)
+    monkeypatch.setattr(talkies, "_auto_analyze_meeting", analyze, raising=False)
+    # _run starts before add returns, so keep it behind this event until the job is known.
+    ready = threading.Event()
+    talkies.transcriber.before = lambda: ready.wait(5)
+    added = add(talkies)
+    ready.set()
+    done = finished(talkies, added)
+    key = done["transcript_id"]
+    wait(lambda: events and events[-1] == ("analysis", key))
+    assert events == ([("voices", key)] if voices else []) + [("analysis", key)]
+
+
+def test_failed_file_import_never_queues_analysis(talkies, monkeypatch) -> None:
+    queued = []
+    monkeypatch.setattr(talkies, "_auto_analyze_meeting", queued.append, raising=False)
+
+    def fails():
+        raise RuntimeError("No transcription")
+
+    talkies.transcriber.before = fails
+    assert finished(talkies, add(talkies))["state"] == "failed"
+    assert queued == []
+
+
+def test_failed_analysis_enqueue_keeps_the_completed_file(talkies, monkeypatch) -> None:
+    def fails(_key):
+        raise RuntimeError("Queue unavailable")
+
+    monkeypatch.setattr(talkies, "_auto_analyze_meeting", fails, raising=False)
+    done = finished(talkies, add(talkies))
+    assert done["state"] == "done" and not done["error"]
+    assert talkies.store.get(done["transcript_id"])["status"] == "saved"
+
+
 @pytest.mark.parametrize("keep", [True, False])
 def test_the_people_speaking_are_told_apart(talkies, monkeypatch, keep) -> None:
     talkies.config.behavior.keep_meeting_audio = keep

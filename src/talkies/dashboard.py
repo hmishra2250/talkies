@@ -116,6 +116,7 @@ MEETING_COMMANDS = {
     "/api/meeting/transcript/copy": "copy_live",
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
+    "/api/meetings/analyze": "analyze_meetings",
     "/api/meeting/private": "set_private",
     # Ask about your meetings: a question answered from past meetings (preview: which), all of
     # them or a folder's.
@@ -1651,6 +1652,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 request = {"command": MEETING_COMMANDS[parsed.path]}
                 for key in (
+                    "action",
+                    "token",
                     "text",
                     "assistant",
                     "preset",

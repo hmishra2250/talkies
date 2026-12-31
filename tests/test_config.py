@@ -320,6 +320,27 @@ def test_speaker_separation_defaults_to_auto_and_is_read(tmp_path: Path) -> None
     assert load_config(path).behavior.speaker_separation == "classic"
 
 
+def test_automatic_meeting_analysis_defaults_on_and_can_be_disabled(tmp_path, monkeypatch) -> None:
+    import tomllib
+
+    assert settings.Config().behavior.auto_analyze_meetings is True
+    assert tomllib.loads(settings.DEFAULT_CONFIG)["behavior"]["auto_analyze_meetings"] is True
+    instance = service(tmp_path, monkeypatch)
+    for on in (False, True):
+        result = instance.set_option("auto_analyze_meetings", on)
+        assert result["ok"] and instance.config.behavior.auto_analyze_meetings is on
+        assert load_config().behavior.auto_analyze_meetings is on
+
+
+def test_existing_settings_enable_automatic_analysis_without_a_migration(tmp_path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[behavior]\nnotes_provider = "codex-cli"\n', encoding="utf-8")
+    config = load_config(path)
+    assert config.behavior.auto_analyze_meetings is True
+    assert config.behavior.notes_provider == "codex-cli"
+    assert "auto_analyze_meetings" not in settings.MODE_SWITCHES
+
+
 @pytest.mark.parametrize("writers", ["the service's", "a command's in the terminal too"])
 def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch, writers) -> None:
     """Each save writes the whole file: one that began earlier must not undo the other."""

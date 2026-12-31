@@ -40,6 +40,7 @@ const SWITCHES = [
   ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "transcript"],
   ["separate_channels", "Transcribe your mic and the call separately", "Keep more of what people say at the same time. Processing the entire call takes about 1.6× as long.", "transcript"],
   ["adaptive_channels", "Only during interruptions (beta)", "Separate the tracks when voices overlap. If Talkies detects echo, it switches back to mixed audio.", "transcript"],
+  ["auto_analyze_meetings", "Analyze new meetings automatically", "Writes summaries, decisions and action items after a meeting, when a local model is ready. Cloud providers are run manually.", "meeting-notes"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "voices"],
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript", "voices", "Uses one processor core at most, and about 0.7 GB of memory. The voices are told apart again after the meeting."],
   ["remember_voices", "Remember voices across meetings", "Off by default. Turn on after getting permission to save local voiceprints, including your own", "voices", "When on, Talkies learns your voice from saved dictations and remembers named speakers. Audio retention choices leave this switch unchanged. Turning it off stops learning and matching, and leaves saved profiles in place. Forget voice removes a saved profile."],
@@ -151,7 +152,7 @@ const OPTIONS = {
   // Drawn by shadowGroup, with SHADOW_MODEL's words for the provider chosen.
   shadow_model: ["Model", "The second cleanup’s model, or the editor’s .gguf file", ""],
   notes_model_url: ["Model server", "Leave it empty, and Talkies finds one by itself", "http://127.0.0.1:11434/v1", "It looks for Ollama, LM Studio and llama-server."],
-  notes_model: ["Model for meeting notes", "Leave it empty for the server’s first model", "llama3.2"],
+  notes_model: ["Model for meeting notes", "A model name, or the full path to a local .gguf file", "llama3.2", "Leave it empty for the server’s first model. With Model server empty, a .gguf file runs on this computer using an installed llama-server."],
   notes_provider_model: ["Model for meeting notes", "Leave it empty for your plan’s usual one", "sonnet"],
   clipboard_restore_delay_ms: ["Puts it back after", "Longer, if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Frees the speech model’s memory after", "After this long without using it. Adaptive waits 30 minutes, or 5 when memory is low. The next dictation waits for it to load", [[-1, "Adaptive"], [300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],

@@ -44,7 +44,10 @@ TEMPLATES: dict[str, tuple[str, str]] = {
         "answer or correction. If unclear wording could change an important commitment, add a "
         "**Check recording** section with a short exact quote and its timestamp when available. "
         "Keep that uncertainty out of confirmed tasks and decisions. Omit this section for clear "
-        "speech and genuinely open questions.",
+        "speech and genuinely open questions. Use Markdown section headings on their own lines, "
+        "exactly as shown: ## Summary, ## Key points, ## Decisions, ## Action items, "
+        "## Open questions and ## Check recording. Skip empty sections. Format each assigned "
+        "task exactly as '- [ ] Name: task'.",
     ),
     "standup": (
         "Standup",
@@ -266,6 +269,10 @@ def find_model(
     request, and is given by what can't wait (a dictation about to be inserted). ``listed``: only
     a ``model`` that the server says it has.
     """
+
+    # An on-demand notes file is opened by llm.gguf, never given to a server as a model ID.
+    if not url and Path(model).is_absolute() and Path(model).suffix.lower() == ".gguf":
+        return None
 
     if url and not is_loopback(url):
         raise ValueError("The notes model must run on this computer (localhost or 127.0.0.1)")

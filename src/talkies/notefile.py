@@ -201,6 +201,23 @@ def summary_section(summary: str, *, stale: bool = False) -> str:
     return SUMMARY_HEADING + "\n" + (f"{STALE_LINE}\n\n" if stale else "") + f"{body}\n\n"
 
 
+class ExistingSummary(Exception):
+    """A summary exists in the Markdown file but not in History."""
+
+
+def _check_first_section(note: str) -> None:
+    first = _SECTION.search(note)
+    if first and note.startswith(SUMMARY_HEADING, first.start()):
+        raise ExistingSummary("Kept an existing summary in a Markdown note.")
+
+
+def check_for_summary(name: object) -> None:
+    if name:
+        path = Path(str(name))
+        with lock(path), contextlib.suppress(FileNotFoundError):
+            _check_first_section(path.read_text(encoding="utf-8"))
+
+
 def with_summary(note: str, summary: str, *, stale: bool = False) -> str:
     """The note with this write-up as its first section, in place of an earlier one."""
 
@@ -405,6 +422,7 @@ def update(
     add_notes: str | None = None,
     my_notes: tuple[str, str] | None = None,
     model: str | None = None,
+    adding_only: bool = False,
 ) -> bool:
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
     ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say); ``my_notes``
@@ -425,6 +443,9 @@ def update(
             raise NoteWriteError(path, exc) from exc
         changed = note
         if summary:
+            # Bulk and automatic notes must not replace a summary added in another editor.
+            if adding_only:
+                _check_first_section(note)
             changed = with_summary(changed, summary, stale=bool(stale))
         elif stale is not None:
             changed = with_stale_line(changed, stale)

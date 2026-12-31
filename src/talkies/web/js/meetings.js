@@ -80,7 +80,7 @@ function mountMeetings() {
   const focused = document.activeElement?.dataset?.input === "mtg-notes" ? document.activeElement : null;
   const asking = document.activeElement?.dataset?.input === "ask-meetings" ? document.activeElement : null;
   const top = `<div class="head"><p class="lead" data-region="mtg-cap"></p><span class="acts" data-region="mtg-acts"></span></div>`;
-  const past = `<h2 class="sr-only">Past meetings</h2><div class="mtg-past" data-region="mtg-past"></div>`; // by day, as History is
+  const past = `<div data-region="mtg-analysis"></div><h2 class="sr-only">Past meetings</h2><div class="mtg-past" data-region="mtg-past"></div>`; // by day, as History is
   if (shape === "finishing") {
     nodes.page.innerHTML = `${top}<div class="mtg"><div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad">${liveTranscriptStatus("mtg")}<div class="lines" data-region="mtg-lines"></div></div></div></div>${past}`;
   } else if (shape === "live") {
@@ -115,4 +115,79 @@ function mountMeetings() {
   }
   updateMeetings();
   updateChat(chatting);
+}
+
+// A backlog is an explicit snapshot. Merely opening Meetings never asks a model to read it.
+function updateMeetingAnalysis() {
+  const state = S.service?.meeting_analysis;
+  const ui = S.meetingAnalysis;
+  const preview = ui.preview;
+  const error = ui.error ? `<span class="s warn" role="alert">${esc(ui.error)}</span>` : "";
+  const button = (action, label, primary = false, disabled = ui.busy) => `<button type="button" class="btn${primary ? " pri" : ""}" data-action="meeting-analysis-${action}"${disabled ? " disabled" : ""}>${label}</button>`;
+  let title = "Meeting analysis";
+  let detail = "Summaries, decisions and action items. Open a meeting to choose a template or write it up again.";
+  let actions = button("preview", ui.busy ? "Checking…" : "Analyze past meetings");
+  if (state?.running) {
+    title = state.stopping ? "Stopping after this meeting" : "Analyzing meetings";
+    detail = `${fmt(state.done || 0)} analyzed · ${fmt(state.failed || 0)} failed · ${fmt(state.skipped || 0)} skipped · ${fmt(state.total || 0)} queued in total. Completed notes are saved.`;
+    actions = button("stop", state.stopping ? "Stopping…" : "Stop remaining", false, ui.busy || state.stopping);
+  } else if (preview) {
+    const count = Number(preview.count || 0);
+    const number = `${fmt(count)} ${plural(count, "meeting")}`;
+    title = count ? `Analyze ${number}?` : "All caught up";
+    if (!count) {
+      detail = "Every eligible past meeting already has notes. Open any meeting to write it up again.";
+      actions = button("dismiss", "Done");
+    } else if (!preview.model) {
+      detail = `${number} without notes. Set up a model, then check again to analyze them.`;
+      actions = `<button type="button" class="btn" data-action="answerers-open">Set up a model</button>${button("preview", "Check again")}${button("dismiss", "Cancel")}`;
+    } else if (preview.model.cloud && S.settings?.switches?.never_send) {
+      detail = `“Never send anything” is on. Choose a local model in Meeting notes settings to analyze ${number}.`;
+      actions = `<button type="button" class="btn" data-page-link="settings" data-setting="notes_provider">Meeting notes settings</button>${button("dismiss", "Cancel")}`;
+    } else {
+      const model = preview.model;
+      detail = model.cloud
+        ? `Sends the transcripts of ${number} to ${model.destination || model.server} using ${model.model}. Private meetings and existing notes are skipped.`
+        : `Writes notes for ${number} on ${where()} using ${model.model}. Existing notes are kept. You can stop the remaining work at any time.`;
+      actions = button("start", ui.busy ? "Starting…" : `Analyze ${number}`, true) + button("dismiss", "Cancel");
+    }
+  } else if (state?.total) {
+    title = "Meeting analysis results";
+    detail = `${fmt(state.done || 0)} analyzed · ${fmt(state.failed || 0)} failed · ${fmt(state.skipped || 0)} skipped. Open a meeting to review its notes. Check again to retry meetings without notes.`;
+  }
+  const failure = !ui.error && state?.error ? `<span class="s warn" role="alert">${esc(state.error)}</span>` : "";
+  paint("mtg-analysis", `<div class="grp meeting-analysis"><div class="fr wraps"><span><b>${esc(title)}</b><span class="s" role="status">${esc(detail)}</span>${error}${failure}</span><span class="acts">${actions}</span></div></div>`);
+}
+
+async function meetingAnalysisAction(action) {
+  const ui = S.meetingAnalysis;
+  if (ui.busy) return;
+  if (action === "dismiss") {
+    ui.preview = null;
+    ui.error = "";
+    updateMeetingAnalysis();
+    return;
+  }
+  if (action === "start" && (!ui.preview?.model || !ui.preview?.count || (ui.preview.model.cloud && S.settings?.switches?.never_send))) return;
+  const body = action === "start"
+    ? { action, token: ui.preview.token, ...(ui.preview.model.cloud ? { consent: true } : {}) }
+    : { action };
+  ui.busy = true;
+  ui.error = "";
+  updateMeetingAnalysis();
+  try {
+    const response = await sendJson("/api/meetings/analyze", "POST", body);
+    if (action === "preview") ui.preview = response;
+    else {
+      S.service = { ...S.service, meeting_analysis: response.meeting_analysis };
+      ui.preview = null;
+    }
+  } catch (error) {
+    ui.error = error.message;
+    // A server may reject an expired snapshot or a provider change. A fresh preview is needed.
+    if (action === "start") ui.preview = null;
+  } finally {
+    ui.busy = false;
+    updateMeetingAnalysis();
+  }
 }
