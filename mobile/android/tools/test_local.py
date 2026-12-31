@@ -27,6 +27,7 @@ def main() -> None:
         PROJECT / "app/src/main/java/com/talkies/mobile/Draft.java",
         PROJECT / "app/src/main/java/com/talkies/mobile/NativeDraft.java",
         PROJECT / "tests/LibraryTest.java",
+        PROJECT / "tests/com/talkies/mobile/AutomaticDraftLibraryTest.java",
         PROJECT / "tests/com/talkies/mobile/DraftTest.java",
         PROJECT / "tests/com/talkies/mobile/NativeDraftTest.java",
     ]
@@ -45,7 +46,7 @@ def main() -> None:
         ],
         check=True,
     )
-    for name in ("LibraryTest", "DraftTest", "NativeDraftTest"):
+    for name in ("LibraryTest", "DraftTest", "NativeDraftTest", "AutomaticDraftLibraryTest"):
         subprocess.run(
             [
                 str(java_home / "bin/java"),

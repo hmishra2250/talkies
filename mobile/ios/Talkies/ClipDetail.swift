@@ -140,6 +140,7 @@ struct ClipDetail: View {
                 .padding().background(.regularMaterial)
             }
         }
+        .onAppear { AutoDrafts.shared.cancel(clipID: clip.id) }
         .onChange(of: model.text) { _, _ in copied = false }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
             let raw = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue

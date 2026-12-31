@@ -1,0 +1,80 @@
+package com.talkies.mobile;
+
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.app.StatusBarManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.drawable.Icon;
+import android.os.Build;
+import android.service.quicksettings.Tile;
+import android.service.quicksettings.TileService;
+import java.util.function.Consumer;
+
+/** System-bound recording control. Starts cross a visible authenticated activity. */
+public final class RecordingTile extends TileService {
+    static void refresh(Context context) {
+        try { requestListeningState(context, new ComponentName(context, RecordingTile.class)); }
+        catch (RuntimeException unavailable) { /* Optional System UI must not affect audio. */ }
+    }
+
+    /** Called only after a person presses Add tile in the foreground app. */
+    static void requestAdd(Activity activity, Consumer<Integer> result) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            activity.getSystemService(StatusBarManager.class).requestAddTileService(
+                    new ComponentName(activity, RecordingTile.class), activity.getString(R.string.recording_tile),
+                    Icon.createWithResource(activity, R.drawable.recording_tile), activity.getMainExecutor(), result);
+        } catch (RuntimeException unavailable) {
+            result.accept(StatusBarManager.TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE);
+        }
+    }
+
+    @Override public void onStartListening() {
+        super.onStartListening();
+        Tile tile = getQsTile();
+        if (tile == null) return;
+        boolean recording = CaptureService.recording;
+        boolean busy = CaptureService.busy;
+        boolean preparing = busy && !recording && CaptureService.elapsedMs == 0;
+        String description = recording ? "Stop and save recording"
+                : preparing ? "Cancel recording start" : busy ? "Saving recording" : "Record with Talkies";
+        tile.setLabel(getString(R.string.recording_tile));
+        tile.setContentDescription(description);
+        tile.setState(recording || preparing ? Tile.STATE_ACTIVE : busy ? Tile.STATE_UNAVAILABLE : Tile.STATE_INACTIVE);
+        if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle(recording ? "Stop and save"
+                : preparing ? "Cancel start" : busy ? "Saving…" : "Record");
+        if (Build.VERSION.SDK_INT >= 30) tile.setStateDescription(description);
+        tile.updateTile();
+    }
+
+    @Override public void onClick() {
+        super.onClick();
+        if (CaptureService.recording || (CaptureService.busy && CaptureService.elapsedMs == 0)) {
+            CaptureService.stop(this);
+            refresh(this);
+            return;
+        }
+        if (CaptureService.busy) return;
+        Runnable start = () -> {
+            if (CaptureService.recording || CaptureService.busy) return;
+            Intent open = new Intent(this, ShortcutActivity.class)
+                    .setAction(ShortcutActivity.ACTION_START).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    PendingIntent action = PendingIntent.getActivity(this, 2, open,
+                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                    startActivityAndCollapse(action);
+                } else {
+                    startActivityAndCollapse(open);
+                }
+            } catch (RuntimeException unavailable) {
+                CaptureService.message = "Open Talkies to start recording.";
+                CaptureService.revision++;
+            }
+        };
+        if (isLocked()) unlockAndRun(start);
+        else start.run();
+    }
+}

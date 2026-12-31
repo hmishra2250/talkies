@@ -1,6 +1,11 @@
 <resources>
     <string name="app_name">Talkies</string>
     <string name="widget_title">Record with Talkies</string>
-    <string name="widget_action">Record</string>
+    <string name="widget_action">Record with Talkies</string>
+    <string name="widget_stop">Stop and save</string>
+    <string name="widget_cancel">Cancel recording start</string>
+    <string name="widget_busy">Please wait…</string>
+    <string name="quick_unlock">Unlock to record with Talkies</string>
+    <string name="recording_tile">Talkies</string>
     <color name="tile">#0E2C31</color>
 </resources>

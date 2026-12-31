@@ -41,6 +41,8 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var activeSession = false
     private var inputSignature = ""
     private var pendingExplanation: String?
+    private var pendingManualStop = false
+    private let feedback = RecordingFeedback()
 
     private override init() {
         super.init()
@@ -87,6 +89,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     func start() async {
         guard !recording, !busy else { return }
+        feedback.cancel()
         // Retain a failed save for another attempt instead of replacing its only source.
         if pendingURL != nil {
             savePending()
@@ -112,6 +115,10 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             granted = false
         }
         guard attempt == currentAttempt else { return }
+        guard !Task.isCancelled else {
+            busy = false
+            return
+        }
         guard granted else {
             busy = false
             message = "Allow Microphone in iPhone Settings → Talkies to record."
@@ -119,8 +126,15 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         do {
             try checkSpace(minimum: startingSpace)
+            AutoDrafts.shared.recordingWillStart()
             NotificationCenter.default.post(name: Notification.Name("TalkiesWillRecord"), object: nil)
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            await feedback.play(.start)
+            guard attempt == currentAttempt else { return }
+            guard !Task.isCancelled else {
+                busy = false
+                return
+            }
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try session.setActive(true)
             activeSession = true
             // Unsupported haptics must not prevent saving speech.
@@ -129,6 +143,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             let url = try Library.begin()
             pendingURL = url
             pendingInterrupted = false
+            pendingManualStop = false
             pendingExplanation = nil
             let nextRecorder = try AVAudioRecorder(url: url, settings: [
                 AVFormatIDKey: kAudioFormatLinearPCM,
@@ -158,7 +173,8 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             inputSignature = microphoneSignature()
             recording = true
             busy = false
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            feedback.haptic(.start)
+            RecordingActivity.shared.start(startedAt: Date())
             let newTimer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in self?.update() }
             }
@@ -166,17 +182,21 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             RunLoop.main.add(newTimer, forMode: .common)
         } catch {
             end(interrupted: true, explanation: "Could not start recording. \(error.localizedDescription)")
+            feedback.haptic(.error)
         }
     }
 
     /// Also cancels a pending permission request or retries saving an earlier partial recording.
     func stop() {
         attempt = UUID()
+        feedback.cancel()
         guard recorder != nil || pendingURL != nil else {
+            RecordingActivity.shared.stop()
             if busy { message = "Recording cancelled before it started." }
             busy = false
             return
         }
+        if recording && !pendingInterrupted { pendingManualStop = true }
         end(interrupted: pendingInterrupted, explanation: nil)
     }
 
@@ -211,6 +231,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         recorder = nil
         recording = false
+        RecordingActivity.shared.stop()
         level = 0
         silenceStarted = nil
         pendingInterrupted = pendingInterrupted || interrupted
@@ -228,17 +249,28 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 message = pendingExplanation
             }
         }
-        if wasRecording { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        savePending()
+        let saved = savePending()
         busy = false
+        if wasRecording {
+            let cue: RecordingFeedback.Cue = interrupted || !saved ? .error : .stop
+            feedback.haptic(cue)
+            let currentAttempt = attempt
+            Task { @MainActor [weak self] in
+                guard let self, !self.recording, !self.busy, self.attempt == currentAttempt else { return }
+                await self.feedback.play(cue)
+            }
+        }
     }
 
-    private func savePending() {
-        guard let url = pendingURL else { return }
+    @discardableResult
+    private func savePending() -> Bool {
+        guard let url = pendingURL else { return false }
         do {
-            try Library.finish(url, interrupted: pendingInterrupted)
+            let savedURL = try Library.finish(url, interrupted: pendingInterrupted)
+            let shouldDraft = pendingManualStop && !pendingInterrupted
             pendingURL = nil
             pendingInterrupted = false
+            pendingManualStop = false
             needsSaveRetry = false
             revision += 1
             if let explanation = pendingExplanation {
@@ -249,6 +281,8 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 message = "Recording saved on this iPhone."
             }
             pendingExplanation = nil
+            if shouldDraft { AutoDrafts.shared.enqueue(savedURL) }
+            return true
         } catch {
             let exists = FileManager.default.fileExists(atPath: url.path)
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
@@ -265,6 +299,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 pendingURL = nil
                 pendingInterrupted = false
                 pendingExplanation = nil
+                pendingManualStop = false
                 needsSaveRetry = false
                 revision += 1
                 message = "No audio was captured. Check your microphone and try again."
@@ -272,6 +307,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 needsSaveRetry = true
                 message = "The recording could not be added to your library. Its source is kept on this iPhone. Choose Retry save. \(error.localizedDescription)"
             }
+            return false
         }
     }
 
@@ -288,6 +324,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return
         }
         elapsed = recorder.currentTime
+        RecordingActivity.shared.heartbeat()
         recorder.updateMeters()
         let decibels = recorder.averagePower(forChannel: 0)
         level = decibels.isFinite ? min(1, max(0, Float(pow(10.0, Double(decibels) / 20.0)))) : 0

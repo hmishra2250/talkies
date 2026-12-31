@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.function.BooleanSupplier;
 
 /** Private PCM recordings and their editable metadata. Contains no Android dependencies. */
 public final class Library {
@@ -49,9 +50,13 @@ public final class Library {
         public final long startedAt;
         public final long durationMs;
         public final boolean interrupted;
+        private final long sourceLength;
+        private final long sourceModified;
 
         private Clip(File file, Properties metadata, boolean damagedMetadata) {
             this.file = file;
+            sourceLength = file.length();
+            sourceModified = file.lastModified();
             id = file.getName().substring(0, file.getName().length() - 4);
             title = metadata.getProperty("title", "Voice note");
             transcript = metadata.getProperty("transcript", "");
@@ -148,6 +153,39 @@ public final class Library {
             Properties metadata = editableMetadata(clip.file);
             metadata.setProperty("transcript", text);
             writeMetadata(clip.file, metadata);
+        }
+    }
+
+    /** Automatic drafts only fill an untouched, complete recording. */
+    public Clip automaticDraftCandidate(String id) throws IOException {
+        synchronized (LOCK) {
+            prepare();
+            if (id == null) return null;
+            File file = new File(recordings, id + ".wav");
+            requireChild(file, recordings);
+            if (!file.isFile()) return null;
+            Metadata metadata = readMetadata(file);
+            if (metadata.damaged || metadata.values.containsKey("transcript")) return null;
+            Clip clip = new Clip(file, metadata.values, false);
+            return clip.interrupted ? null : clip;
+        }
+    }
+
+    /** Recheck cancellation, source and edits together with the metadata write. */
+    public boolean saveAutomaticTranscript(Clip clip, String text, BooleanSupplier allowed) throws IOException {
+        synchronized (LOCK) {
+            if (!allowed.getAsBoolean() || text == null || text.trim().isEmpty()) return false;
+            prepare();
+            requireSaved(clip);
+            if (clip.file.length() != clip.sourceLength || clip.file.lastModified() != clip.sourceModified)
+                return false;
+            Metadata metadata = readMetadata(clip.file);
+            if (metadata.damaged || metadata.values.containsKey("transcript")
+                    || Boolean.parseBoolean(metadata.values.getProperty("interrupted", "true"))) return false;
+            if (!allowed.getAsBoolean()) return false;
+            metadata.values.setProperty("transcript", text.trim());
+            writeMetadata(clip.file, metadata.values);
+            return true;
         }
     }
 
