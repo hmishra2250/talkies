@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -52,6 +52,13 @@ SPARE_BYTES = 1024**3  # left free on the disk, whatever the file's size
 BLOCK_BYTES = 1024 * 1024
 STALL_SECONDS = 60.0  # a file announced and not sent, or stopped half way, is given up
 KEPT_JOBS = 30  # finished ones listed until dismissed, the oldest dropped first
+
+_PHONE_NAME = re.compile(
+    r"Talkies_([0-9]{8}T[0-9]{6}Z)_"
+    r"(?i:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+    r"(?: (?:[0-9]+|[(][0-9]+[)]))?[.]wav"  # Files and AirDrop can number duplicate names.
+)
+
 
 # Each piece ends at the quietest moment of its last 4 s, as a meeting's do (live.py). The first
 # are the length a meeting's live transcript uses. Where the model takes them quickly (on a GPU),
@@ -75,6 +82,18 @@ class _Cancelled(BaseException):
     """Not an Exception: the transcript keeps what it has heard when a part of it fails."""
 
 
+def phone_recording_time(name: str) -> datetime | None:
+    """The UTC start preserved in the native phone apps' original WAV export names."""
+
+    if not (match := _PHONE_NAME.fullmatch(name)):
+        return None
+    try:
+        made = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return decode.recording_time(made.isoformat())
+
+
 @dataclass(slots=True)
 class Job:
     id: str
@@ -90,6 +109,7 @@ class Job:
     error: str = ""
     inbox_sha256: str | None = None  # explicit recording inbox import, private by default
     made: datetime | None = None  # when it was recorded, where its file says so
+    phone: bool = False  # native phone export, including a direct upload: private by default
     sending: bool = False  # the window's request for it is open
     touched: float = field(default_factory=time.monotonic)
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -97,6 +117,8 @@ class Job:
 
     @property
     def title(self) -> str:
+        if self.phone:
+            return "Phone recording"
         return Path(self.name).stem.strip() or self.name
 
     def check(self) -> None:
@@ -186,7 +208,12 @@ class FileJobs:
         key = secrets.token_hex(8)
         path = self.folder / f"{key}{suffix if re.fullmatch(r'[.][a-z0-9]{1,5}', suffix) else ''}"
         name = label or "Recording"
-        job = Job(key, name, size, path, inbox_sha256=inbox_sha256, made=made)
+        # Clock skew can invalidate a timestamp without revoking the privacy default.
+        phone = _PHONE_NAME.fullmatch(name) is not None
+        job = Job(
+            key, name, size, path, inbox_sha256=inbox_sha256,
+            made=phone_recording_time(name) or made, phone=phone,
+        )  # fmt: skip
         with self._lock:
             if self._closed:
                 raise FileError("Talkies is stopping")
@@ -319,7 +346,7 @@ class FileJobs:
                 max_seconds=MAX_SECONDS,
                 progress=read,
                 started=started,
-                recorded=recorded if job.inbox_sha256 else None,
+                recorded=recorded if job.inbox_sha256 or job.phone else None,
             )
         finally:
             job.stop = None
@@ -517,7 +544,7 @@ def _keep(
     keep = service.config.behavior.keep_meeting_audio
     voices = service._can_separate_voices([{"speaker": "them"}])
     model = service._name_of(engine)
-    file = {"name": job.name, "bytes": job.bytes}
+    file = {"name": job.name, "bytes": job.bytes, **({"phone": True} if job.phone else {})}
     note = write_note(
         "meeting", format_segments(segments), sound if keep else None, now,
         model=speech_model.version_label(model), title=job.title, file=job.name,
@@ -526,7 +553,8 @@ def _keep(
     )  # fmt: skip
     metadata = {
         "file": file,
-        **({"inbox_sha256": job.inbox_sha256, "private": True} if job.inbox_sha256 else {}),
+        **({"inbox_sha256": job.inbox_sha256} if job.inbox_sha256 else {}),
+        **({"private": True} if job.inbox_sha256 or job.phone else {}),
         "title": job.title,
         "segments": segments,
         "model": model,

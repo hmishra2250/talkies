@@ -327,3 +327,70 @@ def test_manual_file_import_keeps_import_date(inbox, monkeypatch):
     row = t.store.get(done["transcript_id"])
     assert datetime.fromisoformat(row["created_at"]) >= before
     assert "- Added: " in Path(row["note_path"]).read_text()
+
+
+@pytest.mark.parametrize(
+    "uuid", ["e3494821-df91-4c8b-bb58-e0b05a9f8310", "E3494821-DF91-4C8B-BB58-E0B05A9F8310"]
+)
+def test_native_phone_export_keeps_start_title_and_private_receipt(inbox, uuid):
+    t, folder = inbox
+    name = f"Talkies_20260305T111000Z_{uuid}.wav"
+    path = folder / name
+    path.write_bytes(b"sound from Talkies Mobile")
+    copied = datetime.fromisoformat("2026-06-01T12:00:00+00:00").timestamp()
+    os.utime(path, (copied, copied))
+    before = path.read_bytes()
+    assert scan(t, folder)["items"][0]["state"] == "ready"
+    result = scan(t, folder, True)["items"][0]
+    assert result["state"] == "done", result
+    assert result["name"] == name
+    row = t.store.get(result["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert is_private(row)
+    assert metadata["title"] == "Phone recording"
+    assert metadata["file"]["name"] == name
+    assert datetime.fromisoformat(row["created_at"]) == datetime.fromisoformat(
+        "2026-03-05T11:10:00+00:00"
+    )
+    assert (
+        Path(row["note_path"])
+        .read_text()
+        .startswith("# Phone recording · Mar 5, 2026, 6:10 AM EST\n")
+    )
+    assert path.read_bytes() == before
+    (folder / "exported-again.wav").write_bytes(before)
+    assert {item["state"] for item in scan(t, folder, True)["items"]} == {"already imported"}
+    assert len(t.store.recent()) == 1
+
+
+def test_native_phone_embedded_date_takes_precedence(inbox, monkeypatch):
+    t, folder = inbox
+    path = folder / "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    path.write_bytes(b"sound from Talkies Mobile")
+    decode = recording_inbox.files.decode.to_wav
+    recorded = datetime.fromisoformat("2026-03-05T11:00:00+00:00")
+
+    def dated(source, target, **kwargs):
+        kwargs["recorded"](recorded)
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", dated)
+    result = scan(t, folder, True)["items"][0]
+    assert result["state"] == "done", result
+    row = t.store.get(result["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == recorded
+
+
+def test_future_phone_filename_uses_plausible_file_time(inbox):
+    t, folder = inbox
+    name = "Talkies_20990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    path = folder / name
+    path.write_bytes(b"sound with a bad phone clock")
+    made = datetime.fromisoformat("2026-03-05T11:00:00+00:00")
+    os.utime(path, (made.timestamp(), made.timestamp()))
+    result = scan(t, folder, True)["items"][0]
+    assert result["state"] == "done", result
+    row = t.store.get(result["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == made
+    assert is_private(row)
+    assert json.loads(row["metadata_json"])["title"] == "Phone recording"

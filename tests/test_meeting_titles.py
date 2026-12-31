@@ -84,6 +84,14 @@ def test_title_failure_never_loses_a_write_up(tmp_path, monkeypatch, answer):
         ({"title": "Hand named"}, "Hand named"),
         ({"file": {"name": "call.wav"}, "title": "call"}, TITLE),
         ({"file": {"name": "call.wav"}, "title": "Mine"}, "Mine"),
+        (
+            {"file": {"name": "phone.wav", "phone": True}, "title": "Phone recording"},
+            TITLE,
+        ),
+        (
+            {"file": {"name": "phone.wav", "phone": True}, "title": "Customer visit"},
+            "Customer visit",
+        ),
     ],
 )
 def test_import_defaults_and_explicit_names(tmp_path, monkeypatch, meta, expected):

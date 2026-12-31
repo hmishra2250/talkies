@@ -495,3 +495,80 @@ def test_no_file_is_taken_just_before_an_update_quits_talkies(talkies) -> None:
     assert talkies.handle({"command": "hold_for_update"})["held"] is True
     with pytest.raises(files.FileError, match="updated"):
         talkies.files.add("a.mp4", 100)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_E3494821-DF91-4C8B-BB58-E0B05A9F8310.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 (1).wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 2.wav",
+    ],
+)
+def test_phone_upload_preserves_start_and_is_private(talkies, name):
+    from datetime import datetime
+
+    from talkies.store import is_private
+
+    done = finished(talkies, add(talkies, name))
+    assert done["state"] == "done", done
+    assert done["name"] == name
+    row = talkies.store.get(done["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert is_private(row)
+    assert metadata["title"] == "Phone recording"
+    assert metadata["file"]["name"] == name
+    assert datetime.fromisoformat(row["created_at"]) == datetime.fromisoformat(
+        "2026-03-05T11:10:00+00:00"
+    )
+    assert (
+        Path(row["note_path"])
+        .read_text()
+        .startswith("# Phone recording · Mar 5, 2026, 6:10 AM EST\n\n- Recorded: ")
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Talkies_20990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_19990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260230T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T251000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav.exe",
+        "My Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.mp3",
+    ],
+)
+def test_only_valid_native_phone_export_times_override_the_clock(name):
+    assert files.phone_recording_time(name) is None
+
+
+def test_phone_upload_prefers_valid_embedded_time(talkies, monkeypatch):
+    from datetime import datetime
+
+    decode = files.decode.to_wav
+    made = datetime.fromisoformat("2026-03-05T11:00:00+00:00")
+
+    def dated(source, target, **kwargs):
+        kwargs["recorded"](made)
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr(files.decode, "to_wav", dated)
+    name = "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    done = finished(talkies, add(talkies, name))
+    assert done["state"] == "done", done
+    row = talkies.store.get(done["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == made
+
+
+def test_phone_clock_skew_cannot_make_the_recording_public(talkies):
+    from talkies.store import is_private
+
+    name = "Talkies_20990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    done = finished(talkies, add(talkies, name))
+    row = talkies.store.get(done["transcript_id"])
+    assert is_private(row)
+    assert not row["created_at"].startswith("2099")
