@@ -76,10 +76,14 @@ UNHEARD_CALL_WORDS = 40  # and one that never did, once this much was said into 
 # more words written twice, for 21% more transcription time, spread over the meeting.
 HOLE_MIN_SECONDS = 1.0  # a shorter stretch without words is a pause, a laugh or a filler
 HOLE_PAD_SECONDS = 0.3  # transcribed with this much audio either side, so its words are whole
+# Without word times, retry only a substantial stretch after the final line. A short pause
+# often includes a trailing syllable that would be written twice.
+TAIL_SECONDS = 3.0
+TAIL_SPEECH_SECONDS = 2.0
 WORD_SECONDS = 1.0  # a word is taken to last at most this long after it starts
 # A stretch heard again as only these (a laugh, "mm-hmm") was left out for a reason: not a
 # sentence, so it stays out.
-_SOUNDS = re.compile(r"(?:ha|he|hah|heh|hm+|mm+|m+-?hm+|mhm|uh+|um+|ah+|oh+|er+m*)")
+_SOUNDS = re.compile(r"(?:ha|he|hah|heh|hm+|mm+|m+-?hm+|mhm|h?uh+|um+|ah+|oh+|er+m*)")
 # In a meeting each side is transcribed by itself, so when the user and someone on the call
 # talk at once the quieter one is not lost under the louder one, as in the two mixed; the side
 # also says who spoke. Measured on three 10-minute AMI calls (one person's headset as the
@@ -697,6 +701,7 @@ class LiveTranscript:
         max_chunk_seconds: float = MAX_CHUNK_SECONDS,
         poll_seconds: float = POLL_SECONDS,
         fill_holes: SegmentTranscriber | None = None,
+        retry_tail: bool = False,
         speech: Callable[[Any, int], list[tuple[float, float]]] | None = None,
         by_channel: bool = False,
         adaptive_channels: bool = False,
@@ -725,6 +730,8 @@ class LiveTranscript:
         # Transcribes the stretches of speech the chunks were left without words in (None: they
         # stay as they are).
         self._fill = fill_holes
+        self._retry_tail = meeting or retry_tail
+        self._cancelled = threading.Event()
         self._speech = speech or find_speech  # where in some audio the voice detector hears speech
         self.chunk_seconds = chunk_seconds
         self.max_chunk_seconds = max(max_chunk_seconds, chunk_seconds)
@@ -1042,6 +1049,13 @@ class LiveTranscript:
         if again and self.tries is not None and not any(str(r[2]).strip() for r in results):
             found = self.tries.again(self._transcribe, mono)
             results = found[1] if found else results
+        if self._fill is None and self._retry_tail and results and again:
+            try:
+                return results + self._missing_tail(mono, results)
+            except Exception as exc:  # inference errors can contain private text
+                LOG.warning(
+                    "Could not recover the end of a speech segment (%s)", type(exc).__name__
+                )
         if self._fill is not None:
             try:
                 added = self._fill_holes(mono, results)
@@ -1054,6 +1068,54 @@ class LiveTranscript:
             pieces = [piece for result in results for piece in _split_at(result, cuts)]
             results = sorted(pieces + added, key=_first_word)
         return results
+
+    def _missing_tail(self, mono: Any, results: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+        """Whisper sometimes stops several seconds before the audio ends. Ask it once
+        about just the remaining speech, on this channel and within the same chunk."""
+
+        from .text import is_hallucination
+
+        last = max(results, key=lambda r: float(r[1]))
+        end = float(last[1])
+        first = round(end * self.rate)
+        if (
+            first <= 0
+            or len(mono) - first < TAIL_SECONDS * self.rate
+            or self._cancelled.is_set()
+            or any(_timed_words(r)[1] for r in results)
+        ):
+            return []
+        try:
+            speech = self._speech(mono[first:], self.rate)
+        except Exception as exc:
+            LOG.warning("Could not check for trailing speech (%s)", type(exc).__name__)
+            return []
+        if sum(b - a for a, b in speech) < TAIL_SPEECH_SECONDS or self._cancelled.is_set():
+            return []
+        # A little context keeps the first syllable. Never extend a recovered line over
+        # an earlier one, even if the recognizer timestamps the padding as speech.
+        left = max(0, first + round((speech[0][0] - HOLE_PAD_SECONDS) * self.rate))
+        right = min(len(mono), first + round((speech[-1][1] + HOLE_PAD_SECONDS) * self.rate))
+        offset = left / self.rate
+        added = []
+        previous = _bare(str(last[2]).strip())
+        for start, stop, text, *_ in self._transcribe(mono[left:right]):
+            start, stop = offset + start, min(right / self.rate, offset + stop)
+            phrase = str(text).strip()
+            # Never erase a repeated phrase after a pause. Only discard a complete echo
+            # of the last line if it begins inside the padding.
+            if start < end and previous == _bare(phrase):
+                continue
+            start = max(start, end)
+            if stop <= start or all(_SOUNDS.fullmatch(_bare(w)) for w in phrase.split()):
+                continue
+            added.append((start, stop, phrase))
+            previous, end = _bare(phrase), stop
+        if self._cancelled.is_set() or sum(len(row[2].split()) for row in added) < 2:
+            return []
+        if all(is_hallucination(row[2], retry=True) for row in added):
+            return []
+        return added
 
     def _by_channel(
         self, chunk: Any, start: float, *, interruptions: bool = False
@@ -1307,7 +1369,13 @@ class LiveTranscript:
             if not words or len(words) != len(texts):
                 middle = offset + (seg_start + seg_end) / 2
                 if begin <= middle < end and not all(_SOUNDS.fullmatch(_bare(t)) for t in texts):
-                    found.append((offset + seg_start, offset + seg_end, str(text).strip()))
+                    found.append(
+                        (
+                            max(begin, offset + seg_start),
+                            min(end, offset + seg_end),
+                            str(text).strip(),
+                        )
+                    )
                 continue
             kept = [
                 (offset + word, texts[k])
@@ -1458,6 +1526,7 @@ class LiveTranscript:
         """No more is transcribed. ``wait``: how many seconds at most for what is under way,
         which can't be broken off, and may itself be waiting for the model to load."""
 
+        self._cancelled.set()
         self._stop.set()
         if self.tries is not None:
             self.tries.give_up()

@@ -413,6 +413,7 @@ class _Transcript(LiveTranscript):
             chunk_seconds=PIECE_SECONDS[0],
             max_chunk_seconds=PIECE_SECONDS[1],
             fill_holes=self._hear_again if careful else None,
+            retry_tail=not careful,
             speech=self._speech_in,
             read_seconds=READ_SECONDS,
         )

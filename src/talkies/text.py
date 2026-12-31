@@ -539,7 +539,9 @@ _QUIET_PHRASES = frozenset(
 _SOUND_TAG = re.compile(r"^\s*(?:[\[(*][^\])*]{0,40}[\])*]\s*)+$|^[\s♪♫]+$")
 
 
-def is_hallucination(text: str, *, no_speech_prob: float = 0.0, avg_logprob: float = 0.0) -> bool:
+def is_hallucination(
+    text: str, *, no_speech_prob: float = 0.0, avg_logprob: float = 0.0, retry: bool = False
+) -> bool:
     """True for a segment Whisper made up rather than heard."""
 
     if _SOUND_TAG.match(text):
@@ -550,7 +552,8 @@ def is_hallucination(text: str, *, no_speech_prob: float = 0.0, avg_logprob: flo
         return True  # only punctuation
     if _NEVER_SPOKEN.fullmatch(words):
         return True
-    doubtful = no_speech_prob >= 0.4 or avg_logprob < -1.0
+    # A retry of audio previously recognized as silence needs more than "Thank you."
+    doubtful = retry or no_speech_prob >= 0.4 or avg_logprob < -1.0
     if doubtful and words in _QUIET_PHRASES:
         return True
     # Credits in a language not listed above: dropped only when Whisper doubted the speech.

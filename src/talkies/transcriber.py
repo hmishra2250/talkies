@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
@@ -633,6 +634,65 @@ def cpu_threads(configured: int = 0) -> int:
 
 
 SAMPLE_RATE = 16000
+_Lines = list[tuple[float, float, str]]
+
+
+def _recover_sparse(samples: Any, lines: _Lines, retry: Callable[[Any], _Lines]) -> _Lines:
+    """Whisper can timestamp a handful of words as a full 30 s decoder window.
+
+    Keep the first pass unless the detector confirms sustained speech and an independent
+    decode continues the original phrase. Decode each retained interval separately so a long
+    pause doesn't shift later words into a different window. Never retry a retry.
+    """
+
+    from faster_whisper.vad import get_speech_timestamps
+
+    # Bound inference even for an hours-long file full of suspicious timestamps.
+    budget = min(8, 1 + len(samples) // (120 * SAMPLE_RATE))
+    fixed = []
+    for i, line in enumerate(lines):
+        start, end, text = line
+        words = text.split()
+        fixed.append(line)
+        if (
+            not budget
+            or len(words) < 2
+            or end - start < max(12, 2 * len(words))
+            or end - start > 90
+            or (i and lines[i - 1][1] > start)
+            or (i + 1 < len(lines) and lines[i + 1][0] < end)
+        ):
+            continue
+        part = samples[round(start * SAMPLE_RATE) : round(end * SAMPLE_RATE)]
+        phase = "speech detection"
+        try:
+            spans = get_speech_timestamps(part)
+            speech = sum(s["end"] - s["start"] for s in spans) / SAMPLE_RATE
+            if len(spans) > budget or speech < max(8, 2 * len(words)):
+                continue
+            budget -= len(spans)
+            phase = "recognition"
+            found = []
+            for span in spans:
+                first, last = span["start"], span["end"]
+                offset = start + first / SAMPLE_RATE
+                for a, b, phrase in retry(part[first:last]):
+                    found.append((offset + a, min(end, offset + b), phrase))
+        except Exception as exc:  # preserve the first pass without logging private text
+            LOG.warning("Whisper retry failed during %s (%s)", phase, type(exc).__name__)
+            continue
+        new = " ".join(t for _, _, t in found).split()
+        if (
+            len(new) >= len(words) + 4
+            and [w.casefold() for w in new[: len(words)]] == [w.casefold() for w in words]
+            and not is_hallucination(" ".join(new[len(words) :]), retry=True)
+            and all(
+                a[1] <= b[0] and a[2].casefold() != b[2].casefold()
+                for a, b in zip(found, found[1:], strict=False)
+            )
+        ):
+            fixed[-1:] = found
+    return fixed
 
 
 class TranscriptionError(RuntimeError):
@@ -783,33 +843,37 @@ class Transcriber:
     def transcribe_samples(
         self, samples: Any, *, language: str | None = None
     ) -> list[tuple[float, float, str]]:
-        """Transcribe mono float32 samples at 16 kHz into (start, end, text) segments.
-
-        Used for live transcription while a meeting or note is still recording.
-        """
+        """Transcribe a 16 kHz mono chunk, or a complete file from the CLI."""
 
         self.load()
         assert self._model is not None
         with self._inference_lock:
-            # vad_filter: faster-whisper's Silero filter, which misses much quiet and whispered
-            # speech (a median 8% of 16 whispered dictations reached Whisper). Skipping only
-            # silence instead fixed that, but Whisper then made up words ("Thank you.") on loud
-            # noise in 4 of 16 non-speech clips against 1: that fix waits on a guard for it.
-            segments, _info = self._model.transcribe(
-                samples,
-                language=whisper_language(language or self.config.language),
-                beam_size=self.config.beam_size,
-                vad_filter=self.config.vad_filter,
-                initial_prompt=self.config.initial_prompt or None,
-                condition_on_previous_text=False,
-                word_timestamps=False,
-            )
-            heard, _dropped = keep_heard(list(segments))
-            duration = len(samples) / chunks.SAMPLE_RATE
-            return [
-                (*chunks.within_audio(float(seg.start), float(seg.end), duration), seg.text.strip())
-                for seg in heard
-            ]
+            spoken = whisper_language(language or self.config.language)
+
+            def decode(audio: Any, *, detect: bool) -> _Lines:
+                segments, _info = self._model.transcribe(
+                    audio,
+                    language=spoken,
+                    beam_size=self.config.beam_size,
+                    vad_filter=detect,
+                    initial_prompt=self.config.initial_prompt or None,
+                    condition_on_previous_text=False,
+                    word_timestamps=False,
+                )
+                heard, _dropped = keep_heard(list(segments))
+                duration = len(audio) / SAMPLE_RATE
+                return [
+                    (*chunks.within_audio(float(s.start), float(s.end), duration), s.text.strip())
+                    for s in heard
+                ]
+
+            lines = decode(samples, detect=self.config.vad_filter)
+            # English word density is not a safe assumption for other languages. Skip
+            # short inputs including the live chunks and provisional captions.
+            if spoken == "en" and self.config.vad_filter and len(samples) > 30 * SAMPLE_RATE:
+                # The retry already runs on each Silero-confirmed slice individually.
+                return _recover_sparse(samples, lines, lambda part: decode(part, detect=False))
+            return lines
 
     def spoken_language(self, samples: Any) -> tuple[str, float] | None:
         """Which language is spoken in ``samples``, and how sure the model is of it (0 to 1): "" if

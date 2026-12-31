@@ -162,6 +162,29 @@ with recorded voices. They do not measure natural exchanges, arbitrary room acou
 microphone capture or speaker attribution. The [product comparison kit](benchmark-products.md)
 provides a separate scripted test of delivered text.
 
+### Recovering missing speech
+
+Whisper can return a plausible first sentence and leave the end of a meeting
+chunk blank. When a meeting shares dictation's Whisper engine, or a file import
+uses the same engine, Talkies checks the remaining audio on that channel. It
+needs at least three seconds without text and two seconds of detected speech
+before trying the ending once. The first transcript stays in place. Recovered
+lines cannot start before its end. Engines with a separate pass for gaps use
+that pass alone. Ordinary push-to-talk dictation skips this check.
+
+There is a second failure mode on long files. A few words can have timestamps
+covering an entire sentence or more. For whole-file transcription in explicit
+English with voice detection enabled, Talkies checks unusually sparse spans
+of 12 to 90 seconds. It decodes detected speech separately inside the span and
+accepts a replacement only if it repeats the original words at the start and
+adds at least four words. The retry budget grows with recording length up to
+eight extra decodes per input. Failed retries leave the first pass intact.
+
+In two interrupted renderings of the same 193-word script, sharing the
+Small.en engine with dictation went from 35 word errors to 18 on each replay.
+The clean version stayed at zero. A clarification was still missing in both
+interrupted versions. Check important decisions against the recording.
+
 ### Recording latency
 
 The recorder passes `-flush_packets 1` to ffmpeg. Without it ffmpeg held the WAV back until
