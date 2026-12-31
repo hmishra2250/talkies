@@ -1,0 +1,51 @@
+{
+  "meeting": {
+    "turns": [
+      {"speaker":"A","text":"Thanks for joining. Today we need to decide whether the Atlas release can go ahead on Friday."},
+      {"speaker":"B","text":"I checked the staging server this morning. The payment service still drops requests during a restart."},
+      {"speaker":"C","text":"Can we fix that by Thursday, or should we move the launch?"},
+      {"speaker":"A","text":"Do not deploy on Friday. We will move the launch to Monday morning."},
+      {"speaker":"B","text":"Understood. I am Ravi. I will patch the payment service and send the test results by Thursday."},
+      {"speaker":"C","text":"I am Karen. I will update the customer email before noon on Friday."},
+      {"speaker":"A","text":"The new budget is fifteen thousand dollars, not fifty thousand dollars. Please change the spreadsheet."},
+      {"speaker":"C","text":"Sorry, did you say fifty or fifteen?"},
+      {"speaker":"A","text":"Fifteen thousand dollars. And keep the backup server running until Tuesday."},
+      {"speaker":"B","text":"The database migration is ready. Do we still need approval from security?"},
+      {"speaker":"C","text":"Yes. I will ask security for written approval today."},
+      {"speaker":"B","text":"I can also check the logs in Kubernetes and post the link in Slack."},
+      {"speaker":"A","text":"Great. We have one open question. Who will cover support on Monday?"},
+      {"speaker":"C","text":"Leave that open for now. We can decide at the next meeting."},
+      {"speaker":"A","text":"Thanks everyone. Our next check is on Thursday at ten in the morning."}
+    ],
+    "overlap_before": [2,3,7,8,10,13],
+    "long_pause_before": [9],
+    "facts": [
+      {"id":"negation","kind":"phrase","any":["Do not deploy on Friday"]},
+      {"id":"launch-date","kind":"phrase","any":["move the launch to Monday morning"]},
+      {"id":"patch-owner","kind":"phrase","any":["I am Ravi I will patch the payment service"]},
+      {"id":"email-owner","kind":"phrase","any":["I am Karen I will update the customer email"]},
+      {"id":"budget","kind":"phrase","any":["the new budget is fifteen thousand dollars not fifty thousand dollars"]},
+      {"id":"clarification","kind":"phrase","any":["did you say fifty or fifteen"]},
+      {"id":"backup","kind":"phrase","any":["keep the backup server running until Tuesday"]},
+      {"id":"security","kind":"phrase","any":["ask security for written approval today"]},
+      {"id":"unassigned","kind":"phrase","any":["who will cover support on Monday"]},
+      {"id":"next-meeting","kind":"phrase","any":["Thursday at ten in the morning","Thursday at ten AM","Thursday at 10 am"]}
+    ]
+  },
+  "developer": {
+    "turns": [
+      {"speaker":"A","text":"Do not deploy today. Open source slash billing slash ledger dot test dot t s. Run python scripts slash export dot p y double dash period twenty twenty six dash ten."},
+      {"speaker":"A","text":"Ravi will review the patch on Thursday. The budget is fifteen thousand dollars, not fifty thousand dollars. Set max underscore retries equals three. Send the result to lisa dot period at example dot org."}
+    ],
+    "written_reference":"Do not deploy today. Open src/billing/ledger.test.ts. Run python scripts/export.py --period 2026-10. Ravi will review the patch on Thursday. The budget is $15,000, not $50,000. Set MAX_RETRIES=3. Send the result to lisa.period@example.org.",
+    "facts": [
+      {"id":"negation","kind":"phrase","any":["Do not deploy today"]},
+      {"id":"path","kind":"literal","any":["src/billing/ledger.test.ts"]},
+      {"id":"command","kind":"literal","any":["python scripts/export.py --period 2026-10"]},
+      {"id":"owner-date","kind":"phrase","any":["Ravi will review the patch on Thursday"]},
+      {"id":"budget","kind":"phrase","any":["the budget is fifteen thousand dollars not fifty thousand dollars"]},
+      {"id":"identifier","kind":"literal","any":["MAX_RETRIES=3"]},
+      {"id":"email","kind":"literal","any":["lisa.period@example.org"]}
+    ]
+  }
+}
