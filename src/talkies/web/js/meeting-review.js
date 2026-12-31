@@ -112,6 +112,7 @@ function drawMeetingReview() {
     <div class="passage-controls">${select}<span class="note">${esc(clock(line.start))}–${esc(clock(line.end))}</span>${view.item.audio_path ? `<button type="button" class="btn" data-review="listen">${view.playing ? "Stop playback" : "Listen to passage"}</button>` : '<span class="note">Recording not retained. You can still correct the text.</span>'}</div>
     ${options ? `<div class="passage-compare"><section><h3>Saved words</h3><p dir="auto">${esc(options.original)}</p></section><label><span>Correction to apply</span><textarea class="field" rows="6" maxlength="10000" dir="auto" data-review-field="text" ${disabled}>${esc(view.text)}</textarea></label></div>
     <div class="passage-controls">${models}${voices}</div>${reasons}
+    ${options && view.voice !== (options.voice || "") ? '<p class="note">This changes one passage. Running speaker detection again can replace your choice.</p>' : ""}
     ${view.offered ? `<section class="passage-offer"><h3>New suggestion</h3><p dir="auto">${esc(view.offered)}</p><p class="note">Your current correction is kept above.</p><button type="button" class="btn" data-review="use-suggestion" ${disabled}>Replace correction with suggestion</button></section>` : ""}` : ""}
     <p class="note" role="${view.error ? "alert" : "status"}" data-part="passage-status">${view.suggestedBy ? `Suggestion from ${esc(view.suggestedBy)}. ` : ""}${esc(status)}</p></div>
     <div class="sh-foot"><div class="acts">${!options && !busy ? '<button type="button" class="btn" data-review="retry">Try again</button>' : ""}<button type="button" class="btn" data-review="close" ${busy === "apply" ? "disabled" : ""}>Cancel</button><button type="button" class="btn pri" data-review="apply" ${busy || !passageChanged(view) || !view.text.trim() ? "disabled" : ""}>Apply correction</button></div></div>`;
@@ -119,7 +120,7 @@ function drawMeetingReview() {
 
 async function suggestPassage() {
   const view = passageReview;
-  if (!view?.options || view.busy || !currentPassage(view) || !view.options.models.some((m) => m.value === view.model && m.available)) return;
+  if (!view?.options || !view.item.audio_path || view.busy || !currentPassage(view) || !view.options.models.some((m) => m.value === view.model && m.available)) return;
   stopPassageReviewAudio(view);
   const request = ++view.request;
   view.busy = "suggest"; view.error = ""; view.notice = "";
@@ -150,13 +151,17 @@ async function applyPassageReview() {
     const result = await passageRequest(view, { do: "apply", review: view.options.review, text: view.text, ...voice });
     if (passageReview !== view) return;
     if (result.item?.id !== view.item.id) throw new Error("The correction could not be confirmed. Reopen the meeting before trying again.");
+    replaceEverywhere(result.item);
+    const said = didText(result.item, "Passage corrected", "Passage correction undone", { quiet: Boolean(result.item.note_error) });
+    S.insights.clear();
     view.busy = "";
     closeMeetingReview();
-    replaceEverywhere(result.item);
-    didText(result.item, "Passage corrected", "Passage correction undone");
-    if (result.note_error) showToast(result.note_error, "error");
+    updateHistory();
+    if (result.item.note_error) showToast(result.item.note_error, "error");
+    else if (!said) showToast("Passage corrected");
   } catch (error) {
     if (passageReview === view) { view.error = error.message; view.busy = ""; drawMeetingReview(); }
+    else showToast("The passage was saved, but the screen could not refresh. Reopen this meeting.", "error");
   }
 }
 

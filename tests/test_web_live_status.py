@@ -58,12 +58,13 @@ const preparing = region("lp-engine").textContent;
 now = { ...now, error: "worker failed" };
 await tick();
 return { unknown, preparing, phase: region("lp-phase").textContent,
-  detail: region("lp-detail").textContent };
+  detail: region("lp-detail").textContent, failedEngine: region("lp-engine").textContent };
 """,
     )
     assert result["unknown"] == {"text": "", "hidden": True}
     assert result["preparing"] == "Preparing Parakeet v3"
     assert result["phase"] == "Captions unavailable"
+    assert result["failedEngine"] == "Parakeet v3"
     assert (
         result["detail"]
         == "Recording continues. Talkies will try the full recording when you stop."
@@ -148,3 +149,26 @@ return { initial, phase: region("mtg-phase").textContent,
     assert result["actions"] == ""
     assert "catching up" not in result["clock"]
     assert not result["notes"] and not result["chat"] and not result["sound"]
+
+
+def test_live_capabilities_reflect_the_recording_and_speaker_failure(tmp_path: Path) -> None:
+    result = panel(
+        tmp_path,
+        """
+let now = live("A", {mode:"meeting", draft_captions:false});
+H.routes["/api/live"] = () => now;
+go("live");
+await H.advance(0);
+const detail = () => region("lp-detail").textContent;
+const stable = detail();
+now = {...now, voices:{}, draft_captions:true};
+await tick();
+const active = detail();
+now = {...now, speakers_error:"private diagnostic"};
+await tick();
+return {stable,active,error:detail()};
+""",
+    )
+    assert "complete lines" in result["stable"] and "labels off" in result["stable"]
+    assert "Recent words" in result["active"] and "labels on" in result["active"]
+    assert "labels unavailable" in result["error"] and "private" not in result["error"]

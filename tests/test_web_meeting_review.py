@@ -59,11 +59,14 @@ def test_manual_text_and_speaker_apply_uses_explicit_action_and_undo(tmp_path: P
         + """
 await openMeetingReview(item,[0]);
 passageReview.text='Use gamma.'; passageReview.voice='2';
+drawMeetingReview();
+const warns=meetingReviewSheet.innerHTML.includes("speaker detection again");
 await applyPassageReview();
-return {calls:H.sent(endpoint).map(r=>r.body),text:S.meeting.item.text,
+return {warns,calls:H.sent(endpoint).map(r=>r.body),text:S.meeting.item.text,
   open:meetingReviewSheet.open,undo:TAKEN.done.length};
 """,
     )
+    assert got["warns"]
     assert [r["do"] for r in got["calls"]] == ["options", "apply"]
     assert got["calls"][1] == {
         "shown": "v1",
@@ -76,6 +79,40 @@ return {calls:H.sent(endpoint).map(r=>r.body),text:S.meeting.item.text,
     assert got["text"] == "Use gamma."
     assert not got["open"]
     assert got["undo"]  # existing correction undo is registered
+
+
+def test_apply_renders_saved_segment_and_refresh_undo_redo_keep_it_visible(tmp_path: Path) -> None:
+    got = run_page(
+        tmp_path,
+        REVIEW
+        + """
+const changed={...item,shown:'v2',text:'Use gamma. Then the release.',undo:'undo-key',
+  metadata:{segments:[{...segments[0],text:'Use gamma.'},segments[1]]}};
+H.routes[endpoint]=({body})=>body.do==='options'?options():{ok:true,item:changed};
+let undid=false;
+H.routes['/api/undo']=()=>({ok:true,item:(undid=!undid)?{...item,undo:'redo-key'}:changed});
+mountMeeting(); updateMeeting();
+const before=region('mt-lines').innerHTML;
+S.insights.set('cached','old insight');
+await openMeetingReview(item,[0]);
+passageReview.text='Use gamma.';
+await applyPassageReview();
+const applied=region('mt-lines').innerHTML;
+const undoReady=TAKEN.done.length===1 && !nodes.toast.hidden;
+const invalidated=S.insights.size===0;
+mountMeeting(); updateMeeting(); // intentionally redraw the whole page from current state
+const refreshed=region('mt-lines').innerHTML;
+await takeBack('undo');
+const undone=region('mt-lines').innerHTML;
+await takeBack('redo');
+return {before,applied,refreshed,undone,redone:region('mt-lines').innerHTML,
+  undoReady,invalidated,open:meetingReviewSheet.open};
+""",
+    )
+    assert "Use &lt;alpha&gt;." in got["before"]
+    assert all("Use gamma." in got[phase] for phase in ("applied", "refreshed", "redone"))
+    assert "Use &lt;alpha&gt;." in got["undone"]
+    assert got["undoReady"] and got["invalidated"] and not got["open"]
 
 
 def test_no_audio_allows_manual_review_but_redaction_and_drafts_block_it(tmp_path: Path) -> None:

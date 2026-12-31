@@ -29,6 +29,8 @@ def test_live_display_names_the_meeting_engine_only_when_known(tmp_path: Path, m
         view = instance.live_transcript(include_partial=True)
         assert view["speech_model"] == "Parakeet v3"
         assert view["speech_model_ready"] is False
+        assert view["draft_captions"] == active.live.preview_status()["enabled"]
+        assert "draft_captions" not in instance.live_transcript()
         active.transcriber.loaded = True
         assert instance.live_transcript(include_partial=True)["speech_model_ready"] is True
         assert "speech_model" not in instance.live_transcript()
@@ -42,6 +44,7 @@ def test_live_display_names_the_meeting_engine_only_when_known(tmp_path: Path, m
 def test_only_full_ui_reads_keep_the_stable_snapshot_while_finishing(tmp_path: Path, monkeypatch):
     instance = _live_meeting(tmp_path, monkeypatch)
     active = instance.active
+    active.calendar = {"title": "Launch", "guests": ["Private"]}
     stable = instance.live_transcript(include_partial=True)
     finish = queue_stop(instance, monkeypatch)
     try:
@@ -56,7 +59,10 @@ def test_only_full_ui_reads_keep_the_stable_snapshot_while_finishing(tmp_path: P
         assert finishing["started_at"] == stable["started_at"]
         assert finishing["segments"] == stable["segments"]
         assert finishing["text"] == stable["text"]
-        assert "partial_segments" not in finishing
+        assert finishing["calendar"] == {"title": "Launch"}
+        assert {"partial_segments", "brief", "notes", "draft_captions", "voice_hints"}.isdisjoint(
+            finishing
+        )
         for options in (
             {},
             {"include_partial": True, "since_seconds": 5},

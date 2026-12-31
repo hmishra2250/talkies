@@ -70,10 +70,20 @@ function liveTranscriptStatus(prefix) {
 
 function updateLiveTranscriptStatus(prefix, live) {
   const finishing = Boolean(live.finishing);
+  let detail = "Your words are saved when you stop.";
+  if (finishing) detail = "Recording stopped. Saving the last words.";
+  else if (live.paused) detail = "Nothing is being recorded.";
+  else if (live.error) detail = "Recording continues. Talkies will try the full recording when you stop.";
+  else if (live.mode === "meeting") {
+    detail = live.draft_captions === false ? "Captions appear in complete lines." : "Recent words may change as you speak.";
+    if (live.speakers_error) detail += " Live speaker labels unavailable.";
+    else if (live.voices) detail += " Live speaker labels on.";
+    else if (live.draft_captions !== undefined) detail += " Live speaker labels off.";
+  }
   const values = {
     phase: finishing ? "Finishing transcript" : live.paused ? "Paused" : live.error ? "Captions unavailable" : "Recording",
-    detail: finishing ? "Recording stopped. Saving the last words." : live.paused ? "Nothing is being recorded." : live.error ? "Recording continues. Talkies will try the full recording when you stop." : live.mode === "meeting" ? "Recent words may change as you speak." : "Your words are saved when you stop.",
-    engine: live.speech_model ? `${live.speech_model_ready === false && !finishing ? "Preparing " : ""}${live.speech_model}` : "",
+    detail,
+    engine: live.speech_model ? `${live.speech_model_ready === false && !finishing && !live.error ? "Preparing " : ""}${live.speech_model}` : "",
   };
   for (const [key, value] of Object.entries(values)) {
     const place = region(`${prefix}-${key}`);

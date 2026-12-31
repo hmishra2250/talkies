@@ -3069,6 +3069,8 @@ class TalkiesService:
             **({"brief": self._shown_brief(active.brief)} if active.brief else {}),
         }
         if display:
+            if hasattr(live, "preview_status"):
+                response["draft_captions"] = bool(live.preview_status()["enabled"])
             engine = active.transcriber or self.transcriber
             model = _model_label(getattr(getattr(engine, "config", None), "model", None))
             if model:
@@ -3080,11 +3082,24 @@ class TalkiesService:
             with self._capture_lock:
                 if self.active is active:
                     active.live_display = {
-                        key: value
-                        for key, value in response.items()
-                        if key
-                        not in {"partial_segments", "paused", "notes", "voice_hints", "brief"}
+                        key: response[key]
+                        for key in (
+                            "ok",
+                            "mode",
+                            "started_at",
+                            "elapsed",
+                            "segments",
+                            "text",
+                            "voices",
+                            "private",
+                            "app",
+                            "speech_model",
+                            "speech_model_ready",
+                        )
+                        if key in response
                     }
+                    if active.calendar and active.calendar.get("title"):
+                        active.live_display["calendar"] = {"title": active.calendar["title"]}
         return response
 
     def _check_system_audio_permission(self) -> None:
