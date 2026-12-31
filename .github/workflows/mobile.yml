@@ -18,12 +18,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify iPhone storage and interrupted WAV recovery
+      - name: Test recording controls, local drafts and Watch transfers
         run: |
-          swiftc -swift-version 5 -warnings-as-errors mobile/ios/Talkies/Library.swift mobile/ios/Tests/LibraryTests.swift -o "$RUNNER_TEMP/test-recordings"
-          "$RUNNER_TEMP/test-recordings"
-      - name: Build iPhone app with system speech
-        run: mobile/ios/build.sh
+          python3 mobile/ios/test_project.py
+          mobile/ios/Tests/run.sh
+      - name: Build iPhone app, controls and Apple Watch with system speech
+        run: |
+          mobile/ios/build.sh
+          app=mobile/ios/build/Build/Products/Debug-iphonesimulator/Talkies.app
+          test -f "$app/PlugIns/TalkiesControls.appex/Info.plist"
+          test -f "$app/Watch/TalkiesWatch.app/Info.plist"
       - name: Prepare native TinyASR, test streaming and build the iPhone app
         run: |
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
@@ -81,7 +85,7 @@ jobs:
           rustup target add wasm32-unknown-unknown aarch64-linux-android x86_64-linux-android
           python3 mobile/asr/build.py --target android --ndk "$ANDROID_NDK_HOME" --cache "$RUNNER_TEMP/tinyasr"
           node mobile/asr/test-engine.cjs
-      - name: Build Android with Gradle and verify its signature
+      - name: Build Android and Wear OS with Gradle and verify signatures
         run: |
           cd "$RUNNER_TEMP"
           curl -fLsS --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o gradle.zip
@@ -89,9 +93,12 @@ jobs:
           unzip -q gradle.zip
           cd "$GITHUB_WORKSPACE"
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon -p mobile/android assembleDebug
+          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon -p mobile/android :app:assembleDebug :wear:assembleDebug
           apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          wear=mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$wear"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           for entry in assets/asr/{tiny.wasm,model.tzf,silero_vad.onnx,engine.js} lib/{arm64-v8a,x86_64}/libtalkies_tinyasr.so; do
             unzip -t "$apk" "$entry"
           done

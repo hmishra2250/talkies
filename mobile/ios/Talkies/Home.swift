@@ -12,6 +12,12 @@ struct Home: View {
     @State private var search = ""
     @State private var libraryError: String?
     @State private var showingHelp = false
+    @State private var showingControls = false
+    @State private var recorderVisible = false
+    @ObservedObject private var drafts = AutoDrafts.shared
+    @AppStorage("autoDraftsEnabled") private var automaticDrafts = false
+    @AppStorage("recordingRemoteEnabled") private var remoteEnabled = false
+    @AppStorage("recordingRemoteShortcut") private var remoteKey = RecordingRemoteShortcut.chord.rawValue
     @State private var meter: [Float] = Array(repeating: 0, count: 32)
     @StateObject private var captions = LiveCaptions()
     @State private var previewLanguage = "en"
@@ -47,6 +53,17 @@ struct Home: View {
                         if let message = capture.message, !message.isEmpty {
                             messageBanner(message)
                         }
+                        if let message = drafts.message, !capture.recording && !capture.busy {
+                            HStack(spacing: 12) {
+                                if drafts.workingClipID != nil { ProgressView() }
+                                Text(message).font(.subheadline).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                Button(drafts.workingClipID == nil ? "Dismiss" : "Cancel") {
+                                    drafts.cancel(clipID: drafts.workingClipID)
+                                }
+                                .frame(minHeight: 44)
+                            }
+                        }
                         library
                     }
                     .padding(.horizontal, 20)
@@ -62,6 +79,13 @@ struct Home: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Talkies")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showingControls = true } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("Recording controls")
+                    .disabled(capture.busy || capture.recording)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingHelp = true
@@ -75,8 +99,27 @@ struct Home: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 recordingControl
             }
+            .sheet(isPresented: $showingControls) { RecordingSettings() }
             .sheet(isPresented: $showingHelp) {
                 help
+            }
+            .recordingRemote(enabled: remoteEnabled && !showingControls && !showingHelp && recorderVisible,
+                             shortcut: RecordingRemoteShortcut(rawValue: remoteKey) ?? .chord) {
+                Task {
+                    do { try await RecordingShortcutCoordinator.perform(.toggle) }
+                    catch { capture.message = error.localizedDescription }
+                }
+            }
+            .onAppear {
+                recorderVisible = true
+                updateDrafts()
+            }
+            .onChange(of: automaticDrafts) { _, _ in updateDrafts() }
+            .onChange(of: capture.busy) { _, _ in updateDrafts() }
+            .onChange(of: drafts.revision) { _, _ in reload() }
+            .onReceive(NotificationCenter.default.publisher(for: .talkiesWatchLibraryChanged)) { change in
+                reload()
+                if let saved = change.object as? URL { drafts.enqueue(saved) }
             }
             .task {
                 let deviceLanguage = Locale.current.language.languageCode?.identifier ?? "en"
@@ -87,6 +130,7 @@ struct Home: View {
                 reload()
             }
             .onChange(of: scenePhase) { _, phase in
+                updateDrafts()
                 if phase == .active { reload() }
                 else { captions.stop() }
             }
@@ -96,7 +140,9 @@ struct Home: View {
                 if meter.count > 32 { meter.removeFirst(meter.count - 32) }
             }
             .onChange(of: capture.recording) { _, active in
+                updateDrafts()
                 if active {
+                    showingControls = false
                     showingHelp = false
                     hasSeenIntroduction = true
                     meter = Array(repeating: 0, count: 32)
@@ -105,9 +151,18 @@ struct Home: View {
                     reload()
                 }
             }
-            .onDisappear { captions.stop() }
+            .onDisappear {
+                recorderVisible = false
+                drafts.configure(visible: false, recording: capture.recording || capture.busy)
+                captions.stop()
+            }
             .tint(accent)
         }
+    }
+
+    private func updateDrafts() {
+        drafts.configure(visible: recorderVisible && scenePhase == .active,
+                         recording: capture.recording || capture.busy)
     }
 
     private var introduction: some View {
@@ -444,7 +499,7 @@ struct Home: View {
                     Text("Talkies keeps recordings in this app. They are removed if you delete the app. Export anything you need to keep.")
                 }
                 Section("Start from Shortcuts") {
-                    Text("In Apple’s Shortcuts app, add a Talkies recording action. You can assign your shortcut to the Action Button on a supported iPhone.")
+                    Text("Use the sliders at the top of the recorder to set up Record or stop, feedback and keyboard controls. In Shortcuts you can assign Record or stop to the Action Button on supported phones.")
                     Text("Try it with your phone unlocked first. Microphone permission must be allowed before a shortcut can record.")
                 }
                 if TinyASR.available {
@@ -452,6 +507,9 @@ struct Home: View {
                         Text("During recording, choose a preview language and tap Start live preview. TinyASR reads the audio already being recorded, so it does not open another microphone. Preview uses extra power and only runs while Talkies is visible.")
                         Text("Preview words may change. They are cleared when you stop, leave the screen or lock the phone. The saved audio remains available for a full transcript afterwards.")
                     }
+                }
+                Section("Apple Watch") {
+                    Text("Record on the watch, then send the saved clip to this iPhone. Keep the original until you can open the recording here.")
                 }
                 Section("Pick it up on your computer") {
                     Text("Open a saved recording and choose Share audio. AirDrop it to your Mac, or save it to a folder you can access on your computer.")

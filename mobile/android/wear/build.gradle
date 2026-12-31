@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.talkies.wear'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.talkies.wear'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    // Share the platform-independent WAV library with the phone recorder.
+    sourceSets {
+        main.java {
+            srcDirs = ['src/main/java', '../app/src/main/java']
+            include 'com/talkies/wear/**', 'com/talkies/mobile/Library.java'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildTypes {
+        release { minifyEnabled false }
+    }
+}

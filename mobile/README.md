@@ -18,17 +18,47 @@ Talkies account, telemetry, automatic uploads or remote microphone.
 
 ### A quicker start
 
-- **iPhone with iOS 17 or later** — after microphone setup, find **Start a recording** and
-  **Stop and save a recording** in Apple Shortcuts. Assign one to the Action Button on
-  supported phones. These actions open Talkies in the foreground and require authentication.
-- **Android 8 or later** — after microphone setup, add the **Record with Talkies** widget to
-  the home screen. It opens the recorder and starts a recording when unlocked. Allow
-  notifications for the ongoing Stop control. With notifications off, open Talkies to stop.
+Do a short test recording in the app first. Grant microphone access, stop and play it back.
+Then choose a way to start. Talkies may ask you to unlock the device.
+
+- **iPhone, iOS 17 or later** — select **Talkies → Record or stop** in Shortcuts. On a
+  supported iPhone, choose **Settings → Action Button → Shortcut** and select that shortcut.
+  Hold the button once to start and again to save. You can also say “Start recording in
+  Talkies” or “Stop recording in Talkies” to Siri. The action brings Talkies forward.
+- **Lock Screen and Control Center** — on iOS 18 or later, edit either surface, search for
+  Talkies and add **Record or stop**. Separate **Start recording** and **Stop and save**
+  controls are also available. During recording, a Live Activity can show elapsed time and
+  **Stop and save** on the Lock Screen or Dynamic Island. If it says **Check recording**,
+  open Talkies to see the recorder’s current state.
+- **Android 8 or later** — add the **Record with Talkies** home screen widget, or edit Quick
+  Settings and drag the Talkies tile into place. On Android 13 or later you can also choose
+  **Setup → Add recording tile**. Tap once to start and again to save. Allow notifications
+  for the ongoing Stop control. With notifications off, open Talkies to stop.
+
+In **Recording controls** on iPhone or **Setup** on Android, vibration defaults on and short
+recording sounds default off. The first sound plays before the mic opens. Wait for the timer
+or start vibration before speaking. Device settings can suppress sounds and vibrations.
+
+For a compatible keyboard or Bluetooth remote, turn on **Use a recording key**. Choose
+**Ctrl + Shift + R** or **F8**. Android also accepts a camera key if the phone passes it
+through. Close settings and keep the recorder visible. The key pauses while you type.
 
 Recording is intended to continue after the screen locks. This still needs verification on
 physical phones. The iPhone limit is four hours. Android stops at six hours or earlier if
 storage gets low. A WAV uses approximately 115 MB per hour. Neither app captures the audio
 stream of a phone call or another meeting app.
+
+## Record on a watch
+
+- [Apple Watch](ios/Watch/README.md) on watchOS 10 or later records independently. Tap
+  **Record** or use **Record or stop on watch**. Choose **Send to iPhone** on a saved clip
+  and wait for confirmation. The original stays on the watch. Transcribe on the phone.
+- [Wear OS](android/wear/README.md) records and plays back locally. Export needs a Files
+  provider on the watch. Without one, the debug build supports copying via ADB. There is
+  no automatic phone transfer.
+
+Both watches have a two-hour limit. Test with the screen off and check a saved clip before
+relying on the watch for a meeting.
 
 ## Live preview
 
@@ -57,6 +87,12 @@ last version before choosing **Save changes**. Leaving the screen discards unsav
 Android saves a first draft automatically. If a draft already exists, review the candidate
 and choose **Keep previous** or **Use new draft**.
 
+For new recordings in a native TinyASR build, turn on **Make a draft automatically** and
+select English, Russian or Ukrainian. This is off by default. Leave the recorder open to
+work through queued clips. A new recording takes priority. Closing the app can interrupt
+drafting, so reopen the clip to make a draft manually if needed. Turning the feature off
+cancels pending work and keeps the audio and your edits.
+
 Keep Talkies visible while transcribing. No remote fallback runs. Check names, numbers,
 negations and owners against the audio before acting.
 
@@ -72,9 +108,11 @@ export only confirms the file was written. Check the desktop result before delet
 
 ## Developer builds
 
-Open [Talkies.xcodeproj](ios/Talkies.xcodeproj) in Xcode 16 or newer. Select an iPhone
+Open [Talkies.xcodeproj](ios/Talkies.xcodeproj) in Xcode 16 or newer with the iOS and
+watchOS SDKs. Select an iPhone
 simulator, or choose your signing team and connected phone. Choose a unique signing identifier
-if needed. A clean checkout starts with Apple Speech only. The prepared Xcode archive
+if needed. Keep the Watch companion identifier in `Watch/Info.plist` in sync with the phone
+identifier and give each embedded target the matching prefix. A clean checkout starts with Apple Speech only. The prepared Xcode archive
 includes TinyASR and needs no asset download. To prepare from source, use Python 3.11+,
 Cargo and Rust. Run these commands from the repository root on a Mac.
 
@@ -83,6 +121,10 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 python3 mobile/asr/build.py --target ios
 mobile/ios/build.sh clean
 ```
+
+Use `mobile/ios/build.sh --watch` or `mobile/ios/build.sh --controls` to build each
+embedded target separately. Run `python3 mobile/ios/test_project.py` and
+`mobile/ios/Tests/run.sh` for project and host behavior checks.
 
 To check the native engine on macOS, run `python3 mobile/asr/build.py --target macos`
 followed by `mobile/ios/TinySupport/test.sh`. For the optional second engine run
@@ -98,7 +140,7 @@ can produce a separate compatibility APK with `--web-only`.
 rustup target add wasm32-unknown-unknown aarch64-linux-android x86_64-linux-android
 python3 mobile/asr/build.py --target android
 node mobile/asr/test-engine.cjs
-gradle -p mobile/android assembleDebug
+gradle -p mobile/android :app:assembleDebug :wear:assembleDebug
 ```
 
 Both [TinyASR](asr/README.md) and Nano retrieve checksum-pinned inputs during preparation.
@@ -123,5 +165,9 @@ separately on each target device.
 - In airplane mode, generate and cancel drafts. Decline a replacement and verify that edits
   survive. Accept a replacement and reopen it. Export twice, import the folder twice,
   and verify one private meeting, its recorded start and unchanged source audio.
+- Start from every enabled shortcut, cancel during preparation, then try a repeated or
+  delayed Stop. Confirm it cannot stop a later recording. Check alerts when saving fails.
+- Send the same Watch clip twice. Confirm there is one recording on the phone and any title
+  or draft corrections survive. Test Wear OS export with and without a Files provider.
 - Record an hour in a room and in a pocket. Measure dropped audio, heat, memory, battery and
   recognition on midrange hardware before making reliability or wearable replacement claims.

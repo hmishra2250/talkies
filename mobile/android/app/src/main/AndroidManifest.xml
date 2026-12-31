@@ -27,6 +27,14 @@
             android:noHistory="true" android:excludeFromRecents="true" />
         <service android:name=".CaptureService" android:exported="false"
             android:foregroundServiceType="microphone" />
+        <service android:name=".RecordingTile" android:exported="true"
+            android:label="@string/recording_tile" android:icon="@drawable/recording_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+        </service>
         <receiver android:name=".RecordWidget" android:exported="false"
             android:label="@string/widget_title">
             <intent-filter>

@@ -105,8 +105,12 @@ def main() -> None:
         action="store_true",
         help="Download checksum-pinned macOS Apple Silicon tools",
     )
-    parser.add_argument(
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument(
         "--web-only", action="store_true", help="Build a portable APK without native libraries"
+    )
+    variants.add_argument(
+        "--wear", action="store_true", help="Build the independent Wear OS recorder"
     )
     args = parser.parse_args()
     tools = args.tools_dir.expanduser().resolve()
@@ -126,8 +130,9 @@ def main() -> None:
     java, javac, keytool = [java_home / "bin" / name for name in ("java", "javac", "keytool")]
     if not javac.is_file():
         raise SystemExit("Set JAVA_HOME to a JDK 17 installation or use --bootstrap.")
-    main_dir = PROJECT / "app/src/main"
-    build = PROJECT / "build/standalone"
+    module = PROJECT / ("wear" if args.wear else "app")
+    main_dir = module / "src/main"
+    build = module / "build/standalone" if args.wear else PROJECT / "build/standalone"
     build.mkdir(parents=True, exist_ok=True)
     for child in ("classes", "generated", "dex", "signer"):
         directory = build / child
@@ -136,7 +141,7 @@ def main() -> None:
         directory.mkdir()
     ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
     manifest = ET.parse(main_dir / "AndroidManifest.xml")
-    manifest.getroot().set("package", "com.talkies.mobile")
+    manifest.getroot().set("package", "com.talkies.wear" if args.wear else "com.talkies.mobile")
     manifest.write(build / "AndroidManifest.xml", encoding="utf-8", xml_declaration=True)
     link: list[str | Path] = [
         tools / "aapt2",
@@ -167,6 +172,8 @@ def main() -> None:
         link.extend(["-A", main_dir / "assets"])
     run(*link)
     sources = sorted((main_dir / "java").rglob("*.java"))
+    if args.wear:
+        sources.append(PROJECT / "app/src/main/java/com/talkies/mobile/Library.java")
     sources += sorted((build / "generated").rglob("*.java"))
     run(
         javac,
@@ -200,7 +207,7 @@ def main() -> None:
     aligned_apk(
         build / "resources.apk",
         build / "dex",
-        (build / "no-native" if args.web_only else main_dir / "jniLibs"),
+        (build / "no-native" if args.web_only or args.wear else main_dir / "jniLibs"),
         build / "unsigned.apk",
     )
     key = tools / "talkies-debug.p12"
@@ -229,8 +236,12 @@ def main() -> None:
         )
         key.chmod(0o600)
     run(javac, "-cp", tools / "apksig.jar", "-d", build / "signer", PROJECT / "tools/SignApk.java")
-    filename = "talkies-web-debug.apk" if args.web_only else "talkies-debug.apk"
-    output = PROJECT / "app/build/outputs/apk/debug" / filename
+    filename = "talkies-debug.apk"
+    if args.wear:
+        filename = "talkies-wear-debug.apk"
+    elif args.web_only:
+        filename = "talkies-web-debug.apk"
+    output = module / "build/outputs/apk/debug" / filename
     output.parent.mkdir(parents=True, exist_ok=True)
     run(
         java,

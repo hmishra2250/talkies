@@ -22,8 +22,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -52,6 +50,8 @@ public final class CaptureService extends Service {
     private static volatile CaptureService instance;
     private static volatile boolean stopRequested;
     private static volatile File pendingAudio;
+    private static long requestSerial;
+    private static final String REQUEST_SERIAL = "recording_request_serial";
 
     /** Read-only preview source. Captions never acquire or change the microphone. */
     static File captionSource() { return recording ? pendingAudio : null; }
@@ -68,6 +68,7 @@ public final class CaptureService extends Service {
     private int routedDevice = -1;
     private boolean monitoring;
     private volatile boolean destroyed;
+    private boolean finished;
 
     /** Call from a visible activity after microphone permission is granted. */
     public static void start(Context context) {
@@ -77,6 +78,7 @@ public final class CaptureService extends Service {
                     != PackageManager.PERMISSION_GRANTED) {
                 message = "Allow microphone access to record.";
                 revision++;
+                refreshControls(context);
                 return;
             }
             busy = true;
@@ -86,9 +88,10 @@ public final class CaptureService extends Service {
             message = null;
             pendingAudio = null;
             stopRequested = false;
+            long serial = ++requestSerial;
             try {
                 if (context.startForegroundService(new Intent(context, CaptureService.class)
-                        .setAction(ACTION_START)) == null) {
+                        .setAction(ACTION_START).putExtra(REQUEST_SERIAL, serial)) == null) {
                     throw new IllegalStateException("Recording service was not found");
                 }
             } catch (RuntimeException exception) {
@@ -96,6 +99,7 @@ public final class CaptureService extends Service {
                 message = "Open Talkies and try Record again. Android did not allow the microphone service to start.";
                 revision++;
             }
+            refreshControls(context);
         }
     }
 
@@ -122,7 +126,10 @@ public final class CaptureService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            requestStop(null);
+            synchronized (GATE) {
+                if (intent.getLongExtra(REQUEST_SERIAL, -1) == requestSerial) requestStop(null);
+                else if (!busy && writer == null) stopSelf(startId);
+            }
             return START_NOT_STICKY;
         }
         if (intent == null || !ACTION_START.equals(intent.getAction())) {
@@ -130,6 +137,14 @@ public final class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         if (writer != null) return START_NOT_STICKY;
+        synchronized (GATE) {
+            // A queued start from a completed request cannot reopen the microphone.
+            if (!busy || intent.getLongExtra(REQUEST_SERIAL, -1) != requestSerial) {
+                if (!busy) stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+        }
+        finished = false;
         busy = true;
         interrupted = false;
         stopReason = null;
@@ -160,6 +175,7 @@ public final class CaptureService extends Service {
                 return START_NOT_STICKY;
             }
             sendBroadcast(new Intent(WILL_RECORD).setPackage(getPackageName()));
+            AutoDrafts.recordingStarted(this);
             PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Talkies:Recording");
             wakeLock.setReferenceCounted(false);
@@ -183,6 +199,7 @@ public final class CaptureService extends Service {
         boolean saved = false;
         long totalSamples = 0;
         boolean becameReady = false;
+        File completedFile = null;
         try {
             int minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -200,6 +217,8 @@ public final class CaptureService extends Service {
             output = new FileOutputStream(pending);
             output.write(new byte[44]);
             pendingAudio = pending;
+            if (stopRequested) return;
+            RecordingFeedback.preparing(this);
             if (stopRequested) return;
             localRecorder.startRecording();
             if (localRecorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
@@ -299,6 +318,7 @@ public final class CaptureService extends Service {
                     File completed = new Library(getNoBackupFilesDir()).finish(pending,
                             interrupted || failure != null || destroyed);
                     saved = completed.length() > 44;
+                    if (saved) completedFile = completed;
                 } catch (IOException exception) {
                     if (pending.length() > 44) {
                         failure = "The recording needs recovery. Your audio is kept on this phone; reopen Talkies to try again.";
@@ -316,8 +336,14 @@ public final class CaptureService extends Service {
                 reason = "Recording cancelled before any audio was captured.";
             }
             final String result = reason;
-            final boolean wasReady = becameReady;
-            main.post(() -> finishState(result, wasReady));
+            final boolean signalSaved = becameReady && saved;
+            final File autoDraft = saved && stopRequested && !interrupted && !destroyed && failure == null
+                    && stopReason == null ? completedFile : null;
+            if (autoDraft != null) RecordingFeedback.saved(this);
+            main.post(() -> {
+                finishState(result, signalSaved);
+                if (autoDraft != null && !destroyed && !interrupted) AutoDrafts.enqueue(this, autoDraft);
+            });
         }
     }
 
@@ -325,8 +351,9 @@ public final class CaptureService extends Service {
         if (stopRequested || destroyed || writer == null) return;
         recording = true;
         busy = false;
-        haptic(false);
+        RecordingFeedback.haptic(this, false);
         updateNotification("Recording on this phone");
+        refreshControls(this);
     }
 
     private final Runnable monitor = new Runnable() {
@@ -381,6 +408,7 @@ public final class CaptureService extends Service {
     }
 
     private void requestStop(String reason) {
+        if (finished) return;
         if (reason != null) {
             interrupted = true;
             if (stopReason == null) stopReason = reason;
@@ -396,6 +424,7 @@ public final class CaptureService extends Service {
         }
         busy = true;
         updateNotification("Saving recording");
+        refreshControls(this);
         AudioRecord active = recorder;
         if (active != null) {
             try { active.stop(); } catch (RuntimeException ignored) { }
@@ -403,6 +432,8 @@ public final class CaptureService extends Service {
     }
 
     private void finishState(String result, boolean wasReady) {
+        if (finished) return;
+        finished = true;
         pendingAudio = null;
         monitoring = false;
         main.removeCallbacks(monitor);
@@ -414,13 +445,14 @@ public final class CaptureService extends Service {
         recording = false;
         level = 0;
         message = result;
-        if (wasReady) haptic(true);
+        if (wasReady) RecordingFeedback.haptic(this, true);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
         synchronized (GATE) {
             revision++;
             busy = false;
         }
+        refreshControls(this);
     }
 
     private Notification notification(String text) {
@@ -429,7 +461,8 @@ public final class CaptureService extends Service {
         PendingIntent show = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1,
-                new Intent(this, CaptureService.class).setAction(ACTION_STOP),
+                new Intent(this, CaptureService.class).setAction(ACTION_STOP)
+                        .putExtra(REQUEST_SERIAL, requestSerial),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -453,18 +486,10 @@ public final class CaptureService extends Service {
         getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(text));
     }
 
-    private void haptic(boolean stopped) {
-        try {
-            Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-            if (vibrator == null || !vibrator.hasVibrator()) return;
-            if (stopped) {
-                vibrator.vibrate(VibrationEffect.createWaveform(new long[] {0, 30, 60, 30}, -1));
-            } else {
-                vibrator.vibrate(VibrationEffect.createOneShot(45,
-                        VibrationEffect.DEFAULT_AMPLITUDE));
-            }
-        } catch (RuntimeException ignored) {
-            // Vibration can be unavailable or disabled without affecting audio capture.
+    private static void refreshControls(Context context) {
+        try { RecordWidget.refresh(context); }
+        catch (RuntimeException ignored) {
+            // Launcher or Quick Settings failures must not affect saved audio.
         }
     }
 

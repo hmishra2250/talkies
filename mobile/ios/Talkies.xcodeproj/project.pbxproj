@@ -10,15 +10,15 @@
   A10000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = TinySupport/Optional.xcconfig; sourceTree = "<group>"; };
   A20000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = Talkies; sourceTree = "<group>"; };
   A30000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-  A40000000000000000000001 = {isa = PBXGroup; children = (A20000000000000000000001,A10000000000000000000002,A10000000000000000000003,A10000000000000000000004,A40000000000000000000002,); sourceTree = "<group>"; };
-  A40000000000000000000002 = {isa = PBXGroup; children = (A10000000000000000000001,); name = Products; sourceTree = "<group>"; };
+  A40000000000000000000001 = {isa = PBXGroup; children = (C20000000000000000000001,D20000000000000000000001,A20000000000000000000001,A10000000000000000000002,A10000000000000000000003,A10000000000000000000004,A40000000000000000000002,); sourceTree = "<group>"; };
+  A40000000000000000000002 = {isa = PBXGroup; children = (A10000000000000000000001,C10000000000000000000001,D10000000000000000000001,); name = Products; sourceTree = "<group>"; };
   A60000000000000000000001 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   A70000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   A50000000000000000000001 = {
    isa = PBXNativeTarget;
    buildConfigurationList = A90000000000000000000002;
-   buildPhases = (A70000000000000000000001,A30000000000000000000001,A60000000000000000000001,A70000000000000000000002,);
-   buildRules = (); dependencies = ();
+   buildPhases = (A70000000000000000000001,A30000000000000000000001,A60000000000000000000001,A70000000000000000000002,C60000000000000000000001,D60000000000000000000001,);
+   buildRules = (); dependencies = (C80000000000000000000001,D80000000000000000000001,);
    fileSystemSynchronizedGroups = (A20000000000000000000001,);
    name = Talkies; packageProductDependencies = ();
    productName = Talkies; productReference = A10000000000000000000001;
@@ -44,7 +44,7 @@
     TargetAttributes = {A50000000000000000000001 = {
      CreatedOnToolsVersion = 16.0;
      SystemCapabilities = {com.apple.BackgroundModes = {enabled = 1; }; };
-    }; };
+    }; C50000000000000000000001 = {CreatedOnToolsVersion = 16.0; }; D50000000000000000000001 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.BackgroundModes = {enabled = 1; }; }; }; };
    };
    buildConfigurationList = A90000000000000000000001;
    developmentRegion = en; hasScannedForEncodings = 0;
@@ -52,7 +52,7 @@
    minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77;
    productRefGroup = A40000000000000000000002;
    projectDirPath = ""; projectRoot = "";
-   targets = (A50000000000000000000001,);
+   targets = (A50000000000000000000001,C50000000000000000000001,D50000000000000000000001,);
   };
   B10000000000000000000001 = {
    isa = XCBuildConfiguration;
@@ -99,6 +99,9 @@
    isa = XCBuildConfiguration;
    baseConfigurationReference = A10000000000000000000004;
    buildSettings = {
+    FRAMEWORK_SEARCH_PATHS = ("$(inherited)","$(NANO_FRAMEWORK_SEARCH_PATHS)",);
+    OTHER_LDFLAGS = "$(inherited) $(NANO_OTHER_LDFLAGS)";
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(NANO_SWIFT_CONDITIONS)";
     ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
     CODE_SIGN_ENTITLEMENTS = Talkies.entitlements;
@@ -119,6 +122,9 @@
    isa = XCBuildConfiguration;
    baseConfigurationReference = A10000000000000000000004;
    buildSettings = {
+    FRAMEWORK_SEARCH_PATHS = ("$(inherited)","$(NANO_FRAMEWORK_SEARCH_PATHS)",);
+    OTHER_LDFLAGS = "$(inherited) $(NANO_OTHER_LDFLAGS)";
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(NANO_SWIFT_CONDITIONS)";
     ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
     CODE_SIGN_ENTITLEMENTS = Talkies.entitlements;
@@ -145,6 +151,84 @@
    buildConfigurations = (B20000000000000000000001,B20000000000000000000002,);
    defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
   };
+  C10000000000000000000001 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TalkiesControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+  C10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Talkies/RecordingIntents.swift; sourceTree = SOURCE_ROOT; };
+  C10000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Talkies/RecordingActivity.swift; sourceTree = SOURCE_ROOT; };
+  C20000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C20000000000000000000002,); path = Controls; sourceTree = "<group>"; };
+  C20000000000000000000002 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist,); target = C50000000000000000000001; };
+  C30000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  C40000000000000000000001 = {isa = PBXBuildFile; fileRef = C10000000000000000000001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
+  C40000000000000000000002 = {isa = PBXBuildFile; fileRef = C10000000000000000000002; };
+  C40000000000000000000003 = {isa = PBXBuildFile; fileRef = C10000000000000000000003; };
+  C50000000000000000000001 = {
+   isa = PBXNativeTarget; buildConfigurationList = C90000000000000000000001;
+   buildPhases = (C70000000000000000000001,C30000000000000000000001,C70000000000000000000002,);
+   buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (C20000000000000000000001,);
+   name = TalkiesControls; packageProductDependencies = (); productName = TalkiesControls;
+   productReference = C10000000000000000000001; productType = "com.apple.product-type.app-extension";
+  };
+  C60000000000000000000001 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (C40000000000000000000001,); name = "Embed recording controls"; runOnlyForDeploymentPostprocessing = 0; };
+  C70000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C40000000000000000000002,C40000000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
+  C70000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  C80000000000000000000001 = {isa = PBXTargetDependency; target = C50000000000000000000001; targetProxy = C80000000000000000000002; };
+  C80000000000000000000002 = {isa = PBXContainerItemProxy; containerPortal = A80000000000000000000001; proxyType = 1; remoteGlobalIDString = C50000000000000000000001; remoteInfo = TalkiesControls; };
+  C90000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (C90000000000000000000002,C90000000000000000000003,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  D10000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TalkiesWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  D10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Talkies/Library.swift; sourceTree = SOURCE_ROOT; };
+  D20000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (D20000000000000000000002,); path = Watch; sourceTree = "<group>"; };
+  D20000000000000000000002 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist,); target = D50000000000000000000001; };
+  D30000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  D40000000000000000000001 = {isa = PBXBuildFile; fileRef = D10000000000000000000001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
+  D40000000000000000000002 = {isa = PBXBuildFile; fileRef = D10000000000000000000002; };
+  D50000000000000000000001 = {
+   isa = PBXNativeTarget; buildConfigurationList = D90000000000000000000001;
+   buildPhases = (D70000000000000000000001,D30000000000000000000001,D70000000000000000000002,);
+   buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (D20000000000000000000001,);
+   name = TalkiesWatch; packageProductDependencies = (); productName = TalkiesWatch;
+   productReference = D10000000000000000000001; productType = "com.apple.product-type.application";
+  };
+  D60000000000000000000001 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = "$(CONTENTS_FOLDER_PATH)/Watch"; dstSubfolderSpec = 16; files = (D40000000000000000000001,); name = "Embed Watch content"; runOnlyForDeploymentPostprocessing = 0; };
+  D70000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D40000000000000000000002,); runOnlyForDeploymentPostprocessing = 0; };
+  D70000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  D80000000000000000000001 = {isa = PBXTargetDependency; target = D50000000000000000000001; targetProxy = D80000000000000000000002; };
+  D80000000000000000000002 = {isa = PBXContainerItemProxy; containerPortal = A80000000000000000000001; proxyType = 1; remoteGlobalIDString = D50000000000000000000001; remoteInfo = TalkiesWatch; };
+  D90000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (D90000000000000000000002,D90000000000000000000003,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  C90000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {
+   APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1;
+   GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Controls/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+   LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks","@executable_path/../../Frameworks",);
+   MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = com.talkies.mobile.controls; PRODUCT_NAME = "$(TARGET_NAME)";
+   SDKROOT = iphoneos; SKIP_INSTALL = YES; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+   SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) TALKIES_CONTROLS_EXTENSION";
+   SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;
+  }; name = Debug; };
+  C90000000000000000000003 = {isa = XCBuildConfiguration; buildSettings = {
+   APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1;
+   GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Controls/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+   LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks","@executable_path/../../Frameworks",);
+   MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = com.talkies.mobile.controls; PRODUCT_NAME = "$(TARGET_NAME)";
+   SDKROOT = iphoneos; SKIP_INSTALL = YES; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+   SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) TALKIES_CONTROLS_EXTENSION";
+   SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;
+  }; name = Release; };
+  D90000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {
+   CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; ENABLE_USER_SCRIPT_SANDBOXING = YES;
+   ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+   GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Watch/Info.plist;
+   IPHONEOS_DEPLOYMENT_TARGET = ""; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+   MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = com.talkies.mobile.watchkitapp; PRODUCT_NAME = "$(TARGET_NAME)";
+   SDKROOT = watchos; SKIP_INSTALL = YES; SUPPORTED_PLATFORMS = "watchos watchsimulator";
+   SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 4; WATCHOS_DEPLOYMENT_TARGET = 10.0;
+  }; name = Debug; };
+  D90000000000000000000003 = {isa = XCBuildConfiguration; buildSettings = {
+   CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; ENABLE_USER_SCRIPT_SANDBOXING = YES;
+   ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+   GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Watch/Info.plist;
+   IPHONEOS_DEPLOYMENT_TARGET = ""; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+   MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = com.talkies.mobile.watchkitapp; PRODUCT_NAME = "$(TARGET_NAME)";
+   SDKROOT = watchos; SKIP_INSTALL = YES; SUPPORTED_PLATFORMS = "watchos watchsimulator";
+   SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 4; WATCHOS_DEPLOYMENT_TARGET = 10.0;
+  }; name = Release; };
  };
  rootObject = A80000000000000000000001;
 }

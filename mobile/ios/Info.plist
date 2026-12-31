@@ -26,6 +26,8 @@
 	<string>Talkies records your voice and conversations when you choose to start a recording.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Talkies uses speech recognition on this iPhone to create private transcripts when you choose to transcribe. Your recording stays on this device.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

@@ -3,6 +3,8 @@ package com.talkies.mobile;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.StatusBarManager;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -22,6 +24,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
@@ -30,6 +33,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Switch;
 import java.io.IOException;
 import java.text.DateFormat;
 import java.util.ArrayList;
@@ -53,6 +57,10 @@ public final class MainActivity extends Activity {
     private Button record, captionControl;
     private TextView captionText, captionStatus;
     private LiveCaptions liveCaptions;
+    private final RecordingRemote remote = new RecordingRemote();
+    private SharedPreferences controls;
+    private TextView draftStatus;
+    private AlertDialog setupDialog;
     private java.io.File captionSource;
     private EditText search;
     private Meter meter;
@@ -79,6 +87,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        controls = getSharedPreferences("recording_controls", MODE_PRIVATE);
         library = new Library(getNoBackupFilesDir());
         liveCaptions = new LiveCaptions(this);
         boolean dark = (getResources().getConfiguration().uiMode
@@ -129,8 +138,8 @@ public final class MainActivity extends Activity {
         header.setPadding(0, dp(18), 0, dp(16));
         TextView brand = text("Talkies", 28, ink, true);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        Button help = quietButton("Help");
-        help.setContentDescription("Help and recording permissions");
+        Button help = quietButton("Setup");
+        help.setContentDescription("Recording controls, help and permissions");
         help.setOnClickListener(v -> showHelp());
         header.addView(help);
         root.addView(header);
@@ -168,6 +177,10 @@ public final class MainActivity extends Activity {
         privacy = text("Audio stays on this phone until you share it.", 14, secondary, false);
         captureCard.addView(privacy, spaced(-1, -2, 0, 10, 0, 0));
         body.addView(captureCard, spaced(-1, -2, 0, 0, 0, 24));
+        draftStatus = text("", 14, secondary, false);
+        draftStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        draftStatus.setVisibility(View.GONE);
+        body.addView(draftStatus, spaced(-1, -2, 2, 0, 2, 18));
 
         captionPanel = card();
         captionControl = quietButton("Try live captions");
@@ -271,9 +284,35 @@ public final class MainActivity extends Activity {
         updateCapture();
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (visible && hasWindowFocus() && (setupDialog == null || !setupDialog.isShowing())
+                && remote.handle(event, controls.getBoolean("recordingRemoteEnabled", false),
+                        controls.getString("recordingRemoteShortcut", "chord"),
+                        getCurrentFocus() != null && getCurrentFocus().onCheckIsTextEditor(), () -> {
+                            if (record.isEnabled()) record.performClick();
+                        })) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) remote.reset();
+    }
+
+    private void showDraftStatus() {
+        String status = AutoDrafts.status(this);
+        draftStatus.setText(status);
+        draftStatus.setVisibility(status == null || status.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         visible = true;
+        RecordWidget.refresh(this);
+        AutoDrafts.resume(this, () -> {
+            if (visible) { showDraftStatus(); loadLibrary(); }
+        });
+        showDraftStatus();
         updateAccess();
         if (pendingMicrophoneStart && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             pendingMicrophoneStart = false;
@@ -286,6 +325,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         visible = false;
+        remote.reset();
+        AutoDrafts.pause(this);
         stopCaptions();
         handler.removeCallbacks(poll);
         super.onPause();
@@ -293,6 +334,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         stopCaptions();
+        if (setupDialog != null) setupDialog.dismiss();
         requestGeneration++;
         files.shutdown();
         handler.removeCallbacksAndMessages(null);
@@ -396,6 +438,8 @@ public final class MainActivity extends Activity {
         captionPanel.setVisibility(active && LiveCaptions.available() ? View.VISIBLE : View.GONE);
         if (inSession != (active || busy)) {
             inSession = active || busy;
+            AutoDrafts.recordingChanged(this);
+            showDraftStatus();
             intro.setVisibility(inSession ? View.GONE : View.VISIBLE);
             privacy.setVisibility(inSession ? View.GONE : View.VISIBLE);
             updateAccess();
@@ -419,6 +463,7 @@ public final class MainActivity extends Activity {
         record.setContentDescription(active ? "Stop recording, " + duration(CaptureService.elapsedMs) + " recorded"
                 : preparing ? "Cancel preparing the microphone" : busy ? "Saving your recording" : "Record audio");
         if (previousRecording == null || previousRecording != active) {
+            if (active && setupDialog != null && setupDialog.isShowing()) setupDialog.dismiss();
             previousRecording = active;
             meter.clear();
         }
@@ -524,15 +569,105 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private Switch setting(LinearLayout parent, String label, boolean value) {
+        Switch toggle = new Switch(this);
+        toggle.setText(label);
+        toggle.setTextColor(ink);
+        toggle.setTextSize(16);
+        toggle.setSwitchPadding(dp(12));
+        toggle.setMinHeight(dp(52));
+        toggle.setChecked(value);
+        parent.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
+        return toggle;
+    }
+
+    private void hint(LinearLayout parent, String message) {
+        parent.addView(text(message, 14, secondary, false), spaced(-1, -2, 0, 2, 0, 18));
+    }
+
+    private void quickControls(LinearLayout help) {
+        help.addView(text("Recording controls", 21, ink, true));
+        hint(help, "After microphone setup, add Talkies to Quick Settings or add the Record with Talkies widget to your home screen. Tap once to start and again to save.");
+        if (Build.VERSION.SDK_INT >= 33) {
+            Button tile = quietButton("Add recording tile");
+            TextView result = text("", 14, secondary, false);
+            result.setVisibility(View.GONE);
+            result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            tile.setOnClickListener(v -> {
+                tile.setEnabled(false);
+                RecordingTile.requestAdd(this, code -> {
+                    if (isDestroyed()) return;
+                    boolean added = code == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
+                            || code == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED;
+                    tile.setEnabled(!added);
+                    result.setText(added ? "Talkies is in Quick Settings."
+                            : "To add it later, swipe down, edit Quick Settings and choose Talkies.");
+                    result.setVisibility(View.VISIBLE);
+                });
+            });
+            help.addView(tile, spaced(-1, -2, 0, 0, 0, 10));
+            help.addView(result, spaced(-1, -2, 0, 0, 0, 12));
+        } else {
+            hint(help, "Swipe down to edit Quick Settings, then drag Talkies into your tiles.");
+        }
+
+        setting(help, "Vibrate on start and stop", controls.getBoolean("feedback_haptics", true))
+                .setOnCheckedChangeListener((v, value) -> controls.edit().putBoolean("feedback_haptics", value).apply());
+        setting(help, "Recording sounds", controls.getBoolean("feedback_sounds", false))
+                .setOnCheckedChangeListener((v, value) -> controls.edit().putBoolean("feedback_sounds", value).apply());
+        hint(help, "Wait for the timer before speaking. Sound and vibration depend on device settings.");
+
+        if (NativeDraft.available()) {
+            help.addView(text("After recording", 17, ink, true));
+            Switch automatic = setting(help, "Make a draft automatically", AutoDrafts.enabled(this));
+            String[] names = {"English", "Russian", "Ukrainian"};
+            String[] codes = {"en", "ru", "uk"};
+            Button language = quietButton("Draft language · " + names[indexOf(codes, AutoDrafts.language(this))]);
+            language.setVisibility(automatic.isChecked() ? View.VISIBLE : View.GONE);
+            language.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Draft language")
+                    .setItems(names, (dialog, which) -> {
+                        AutoDrafts.configure(this, true, codes[which]);
+                        language.setText("Draft language · " + names[which]);
+                    }).show());
+            automatic.setOnCheckedChangeListener((v, value) -> {
+                AutoDrafts.configure(this, value, AutoDrafts.language(this));
+                language.setVisibility(value ? View.VISIBLE : View.GONE);
+                showDraftStatus();
+            });
+            help.addView(language, spaced(-1, -2, 0, 0, 0, 10));
+            hint(help, "TinyASR drafts new recordings up to one hour on this phone while the recorder is open. Turning this off cancels pending drafts. Your audio and edits stay saved.");
+        }
+
+        help.addView(text("Keyboard or Bluetooth remote", 17, ink, true));
+        Switch enabled = setting(help, "Use a recording key", controls.getBoolean("recordingRemoteEnabled", false));
+        String[] keys = {"chord", "f8", "camera"};
+        String[] labels = {"Ctrl + Shift + R", "F8", "Camera key"};
+        Button shortcut = quietButton(labels[indexOf(keys, controls.getString("recordingRemoteShortcut", "chord"))]);
+        shortcut.setVisibility(enabled.isChecked() ? View.VISIBLE : View.GONE);
+        enabled.setOnCheckedChangeListener((v, value) -> {
+            controls.edit().putBoolean("recordingRemoteEnabled", value).apply();
+            shortcut.setVisibility(value ? View.VISIBLE : View.GONE);
+        });
+        shortcut.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Recording key")
+                .setItems(labels, (dialog, which) -> {
+                    controls.edit().putString("recordingRemoteShortcut", keys[which]).apply();
+                    shortcut.setText(labels[which]);
+                }).show());
+        help.addView(shortcut, spaced(-1, -2, 0, 0, 0, 10));
+        hint(help, "Works on the recorder screen with a keyboard or remote that sends the selected key. Some phones reserve the camera key. Close Setup before trying it.");
+    }
+
+    private static int indexOf(String[] options, String value) {
+        for (int i = 0; i < options.length; i++) if (options[i].equals(value)) return i;
+        return 0;
+    }
+
     private void showHelp() {
         LinearLayout help = column();
-        help.setPadding(dp(24), dp(8), dp(24), dp(12));
-        help.addView(text("A private recorder for your day", 19, ink, true));
-        help.addView(text("Record an idea, interview or room conversation. Keep this phone close to the people speaking and let them know you are recording. The input meter follows the sound reaching the microphone.", 15, secondary, false), spaced(-1, -2, 0, 10, 0, 18));
+        help.setPadding(dp(24), dp(20), dp(24), dp(12));
+        quickControls(help);
         help.addView(text("Bring it to Talkies Desktop", 17, ink, true));
         help.addView(text("Choose Export recording on a saved item. Keep the filename and copy the WAV to your computer by USB or a file service. In Talkies Desktop, add the file or search Help for inbox. The original stays here until you delete it or uninstall Talkies. A file service can access the copy.", 15, secondary, false), spaced(-1, -2, 0, 8, 0, 18));
-        help.addView(text("Start from your home screen", 17, ink, true));
-        help.addView(text("After granting microphone access, add the Talkies widget to your home screen for a recording control. Keep the recording notification available for a Stop control while the screen is locked.", 15, secondary, false), spaced(-1, -2, 0, 8, 0, 18));
         help.addView(text("Optional transcripts", 17, ink, true));
         help.addView(text("Open a saved recording to try an offline draft with TinyASR in English, Russian or Ukrainian. The model is included in the offline build. No audio is uploaded. Review names and important details against the audio. Talkies Desktop can refine the transcript and write meeting notes.", 15, secondary, false), spaced(-1, -2, 0, 8, 0, 18));
         help.addView(text("Recording access", 17, ink, true));
@@ -553,6 +688,8 @@ public final class MainActivity extends Activity {
             dialog.getWindow().setBackgroundDrawable(shape(surface, line, 20));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ink);
         });
+        setupDialog = dialog;
+        dialog.setOnDismissListener(d -> setupDialog = null);
         dialog.show();
     }
 

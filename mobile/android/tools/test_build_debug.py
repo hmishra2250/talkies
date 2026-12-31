@@ -1,11 +1,17 @@
 """Exercise packaging contracts without a Java or Android toolchain."""
 
+import contextlib
 import importlib.util
+import io
+import json
+import os
+import shutil
 import struct
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
     "build_debug", Path(__file__).with_name("build_debug.py")
@@ -15,6 +21,90 @@ SPEC.loader.exec_module(build_debug)
 
 
 class PackagingTests(unittest.TestCase):
+    def test_wear_build_isolated_from_phone_models_and_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = root / "tools"
+            tools.mkdir()
+            for name in ("android-35.jar", "r8.jar", "apksig.jar"):
+                (tools / name).touch()
+            with zipfile.ZipFile(tools / "aapt2.jar", "w") as archive:
+                archive.writestr("aapt2", b"tool")
+            javac = tools / "jdk/Contents/Home/bin/javac"
+            javac.parent.mkdir(parents=True)
+            javac.touch()
+            (tools / "talkies-debug.p12").touch()
+            lock = tools / "lock.json"
+            lock.write_text(
+                json.dumps(
+                    {
+                        name: {"sha256": "unused"}
+                        for name in (
+                            "android-35.jar",
+                            "aapt2.jar",
+                            "r8.jar",
+                            "apksig.jar",
+                        )
+                    }
+                )
+            )
+            for module in ("app", "wear"):
+                main = root / module / "src/main"
+                (main / "java").mkdir(parents=True)
+                (main / "assets").mkdir()
+                (main / "jniLibs/arm64-v8a").mkdir(parents=True)
+                (main / "AndroidManifest.xml").write_text("<manifest><application/></manifest>")
+                (main / "java/Test.java").touch()
+                (main / "assets" / ("model.tzf" if module == "app" else "watch.txt")).write_text(
+                    module
+                )
+                (main / "jniLibs/arm64-v8a/libmodel.so").write_text(module)
+            phone_output = root / "app/build/outputs/apk/debug/talkies-debug.apk"
+            phone_output.parent.mkdir(parents=True)
+            phone_output.write_bytes(b"existing phone APK")
+            (root / "build/standalone").mkdir(parents=True)
+            sentinel = root / "build/standalone/phone-sentinel"
+            sentinel.touch()
+            calls = []
+
+            def fake_run(*args):
+                calls.append(args)
+                if args[1] == "link":
+                    output = args[args.index("-o") + 1]
+                    assets = args[args.index("-A") + 1]
+                    with zipfile.ZipFile(output, "w") as archive:
+                        archive.writestr("AndroidManifest.xml", b"compiled watch manifest")
+                        for asset in assets.iterdir():
+                            archive.writestr("assets/" + asset.name, asset.read_bytes())
+                elif "SignApk" in args:
+                    shutil.copyfile(args[-2], args[-1])
+
+            with (
+                mock.patch.object(build_debug, "PROJECT", root),
+                mock.patch.object(build_debug, "LOCK", lock),
+                mock.patch.object(build_debug, "verify"),
+                mock.patch.object(build_debug, "run", side_effect=fake_run),
+                mock.patch.dict(os.environ, {"JAVA_HOME": str(javac.parent.parent)}),
+                mock.patch("sys.argv", ["build_debug", "--wear", "--tools-dir", str(tools)]),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                build_debug.main()
+            watch = root / "wear/build/outputs/apk/debug/talkies-wear-debug.apk"
+            with zipfile.ZipFile(watch) as archive:
+                self.assertEqual(archive.read("assets/watch.txt"), b"wear")
+                self.assertNotIn("assets/model.tzf", archive.namelist())
+                self.assertFalse(any(name.endswith(".so") for name in archive.namelist()))
+            self.assertEqual(phone_output.read_bytes(), b"existing phone APK")
+            self.assertTrue(sentinel.exists())
+            manifest = root / "wear/build/standalone/AndroidManifest.xml"
+            self.assertIn('package="com.talkies.wear"', manifest.read_text())
+            signing = next(call for call in calls if "SignApk" in call)
+            self.assertEqual(signing[-3], (tools / "talkies-debug.p12").resolve())
+            compilation = next(call for call in calls if "--release" in call)
+            self.assertIn(root / "wear/src/main/java/Test.java", compilation)
+            self.assertIn(root / "app/src/main/java/com/talkies/mobile/Library.java", compilation)
+            self.assertNotIn(root / "app/src/main/java/Test.java", compilation)
+
     def test_native_libraries_and_resources_are_aligned_without_data_loss(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

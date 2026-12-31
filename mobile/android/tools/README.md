@@ -8,10 +8,11 @@ Android SDK 35. Open `mobile/android` in Android Studio or run the following wit
 Gradle installed and `ANDROID_HOME` pointing to the SDK.
 
 ```sh
-gradle -p mobile/android assembleDebug
+gradle -p mobile/android :app:assembleDebug :wear:assembleDebug
 ```
 
-The output is `mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
+The phone APK is in `app/build/outputs/apk/debug/app-debug.apk` and the standalone watch
+APK is in `wear/build/outputs/apk/debug/wear-debug.apk`, relative to `mobile/android`.
 
 ## Standalone build on Apple Silicon
 
@@ -39,6 +40,9 @@ they have already been built. This package can install on other CPU architecture
 require WebAssembly SIMD in Android System WebView. Live captions require a native build.
 Both packages share an application ID. Back up recordings before switching builds.
 
+Pass `--wear` to build only the [watch app](../wear/README.md). Its output is
+`wear/build/outputs/apk/debug/talkies-wear-debug.apk`. No recognition assets are used.
+
 By default the script writes `app/build/outputs/apk/debug/talkies-debug.apk` and its checksum.
 It creates a development signing key in the tools directory and checks APK v2 and
 v3 signatures after signing. Keep that key to install future development builds
@@ -51,7 +55,7 @@ python3 mobile/android/tools/test_build_debug.py
 python3 mobile/android/tools/test_local.py
 ```
 
-The three host packaging tests cover resource and native-library alignment, content
+The four host packaging tests cover watch isolation, resource and native-library alignment, content
 preservation and rejection of modified tools. The builder checks the offsets in local
 ZIP headers again after signing. These checks do not exercise Android audio,
 permissions, WebView execution, UI rendering or device lifecycle behavior.

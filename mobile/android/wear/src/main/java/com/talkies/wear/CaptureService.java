@@ -1,0 +1,479 @@
+package com.talkies.wear;
+
+import com.talkies.mobile.Library;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioRecordingConfiguration;
+import android.media.MediaRecorder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+
+/** A user-started microphone session. Pending PCM survives process death for Library.recover(). */
+public final class CaptureService extends Service {
+    public static final String ACTION_START = "com.talkies.wear.START_RECORDING";
+    public static final String ACTION_STOP = "com.talkies.wear.STOP_RECORDING";
+    public static final String WILL_RECORD = "com.talkies.wear.WILL_RECORD";
+
+    public static volatile boolean recording;
+    public static volatile boolean busy;
+    public static volatile long elapsedMs;
+    public static volatile float level;
+    public static volatile String message;
+    public static volatile int revision;
+
+    private static final String CHANNEL = "talkies_recording";
+    private static final int NOTIFICATION = 101;
+    private static final int SAMPLE_RATE = 16000;
+    private static final long MIN_START_BYTES = 32L * 1024 * 1024;
+    private static final long MIN_FREE_BYTES = 16L * 1024 * 1024;
+    private static final long MAX_RECORDING_MS = 2L * 60 * 60 * 1000;
+    private static final Object GATE = new Object();
+    private static volatile CaptureService instance;
+    private static volatile boolean stopRequested;
+    private static volatile File pendingAudio;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile AudioRecord recorder;
+    private volatile Thread writer;
+    private volatile boolean interrupted;
+    private volatile String stopReason;
+    private volatile long lastFramesAt;
+    private volatile long startedAt;
+    private AudioManager audioManager;
+    private PowerManager.WakeLock wakeLock;
+    private int routedDevice = -1;
+    private boolean monitoring;
+    private volatile boolean destroyed;
+
+    /** Call from a visible activity after microphone permission is granted. */
+    public static void start(Context context) {
+        synchronized (GATE) {
+            if (busy || recording) return;
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                message = "Allow microphone access to record.";
+                revision++;
+                return;
+            }
+            busy = true;
+            recording = false;
+            elapsedMs = 0;
+            level = 0;
+            message = null;
+            pendingAudio = null;
+            stopRequested = false;
+            try {
+                if (context.startForegroundService(new Intent(context, CaptureService.class)
+                        .setAction(ACTION_START)) == null) {
+                    throw new IllegalStateException("Recording service was not found");
+                }
+            } catch (RuntimeException exception) {
+                busy = false;
+                message = "Open Talkies and try Record again. Android did not allow the microphone service to start.";
+                revision++;
+            }
+        }
+    }
+
+    public static void stop(Context context) {
+        synchronized (GATE) {
+            if (!busy && !recording) return;
+            stopRequested = true;
+            CaptureService service = instance;
+            if (service != null) service.main.post(() -> service.requestStop(null));
+        }
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        instance = this;
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Recording",
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("Shows when the microphone is recording and lets you stop.");
+        channel.setSound(null, null);
+        channel.enableVibration(false);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            requestStop(null);
+            return START_NOT_STICKY;
+        }
+        if (intent == null || !ACTION_START.equals(intent.getAction())) {
+            if (writer == null) stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (writer != null) return START_NOT_STICKY;
+        busy = true;
+        interrupted = false;
+        stopReason = null;
+        startedAt = 0;
+        routedDevice = -1;
+        try {
+            Notification notification = notification("Preparing microphone");
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(NOTIFICATION, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                startForeground(NOTIFICATION, notification);
+            }
+            if (stopRequested) {
+                finishState(null, false);
+                return START_NOT_STICKY;
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                throw new SecurityException("Microphone permission is missing");
+            }
+            if (getNoBackupFilesDir().getUsableSpace() < MIN_START_BYTES) {
+                finishState("Free at least 32 MB on this watch before recording.", false);
+                return START_NOT_STICKY;
+            }
+            if (microphoneUnavailable()) {
+                finishState("The microphone is muted or in use by a call. Check access, then try again.", false);
+                return START_NOT_STICKY;
+            }
+            sendBroadcast(new Intent(WILL_RECORD).setPackage(getPackageName()));
+            PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Talkies:Recording");
+            wakeLock.setReferenceCounted(false);
+            wakeLock.acquire(MAX_RECORDING_MS + 60000);
+            lastFramesAt = SystemClock.elapsedRealtime();
+            writer = new Thread(this::writeAudio, "Talkies microphone");
+            writer.start();
+            monitoring = true;
+            main.postDelayed(monitor, 500);
+        } catch (RuntimeException exception) {
+            finishState("Recording could not start. Check microphone access and open Talkies to try again.", false);
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void writeAudio() {
+        File pending = null;
+        FileOutputStream output = null;
+        AudioRecord localRecorder = null;
+        String failure = null;
+        boolean saved = false;
+        long totalSamples = 0;
+        boolean becameReady = false;
+        try {
+            int minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minimum <= 0) throw new IllegalStateException("Unsupported microphone format");
+            localRecorder = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    Math.max(minimum, 6400));
+            recorder = localRecorder;
+            if (localRecorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("Microphone was not initialized");
+            }
+            if (stopRequested) return;
+            Library library = new Library(getNoBackupFilesDir());
+            pending = library.begin();
+            output = new FileOutputStream(pending);
+            output.write(new byte[44]);
+            pendingAudio = pending;
+            if (stopRequested) return;
+            localRecorder.startRecording();
+            if (localRecorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("Microphone did not start");
+            }
+            short[] samples = new short[800];
+            byte[] bytes = new byte[samples.length * 2];
+            long quietSince = 0;
+            long lastSync = SystemClock.elapsedRealtime();
+            while (!stopRequested) {
+                if (!becameReady && microphoneSilenced(localRecorder)) {
+                    failure = "Android silenced the microphone. Check microphone access or other recording apps.";
+                    break;
+                }
+                int count = localRecorder.read(samples, 0, samples.length,
+                        AudioRecord.READ_NON_BLOCKING);
+                if (count < 0) {
+                    if (!stopRequested) failure = "The microphone stopped responding.";
+                    break;
+                }
+                if (count == 0) {
+                    Thread.sleep(20);
+                    continue;
+                }
+                long now = SystemClock.elapsedRealtime();
+                double sum = 0;
+                for (int index = 0; index < count; index++) {
+                    int sample = samples[index];
+                    bytes[index * 2] = (byte) sample;
+                    bytes[index * 2 + 1] = (byte) (sample >> 8);
+                    sum += (double) sample * sample;
+                }
+                output.write(bytes, 0, count * 2);
+                totalSamples += count;
+                elapsedMs = totalSamples * 1000 / SAMPLE_RATE;
+                lastFramesAt = now;
+                float rms = (float) Math.sqrt(sum / count);
+                level = Math.min(1f, rms / 4096f);
+                if (!becameReady) {
+                    becameReady = true;
+                    startedAt = System.currentTimeMillis() - elapsedMs;
+                    main.post(this::microphoneReady);
+                }
+                if (rms < 8) {
+                    if (quietSince == 0) quietSince = now;
+                    if (now - quietSince >= 10000 && message == null) {
+                        message = "The microphone is very quiet. Check that it can hear you.";
+                        main.post(() -> updateNotification("Microphone is very quiet"));
+                    }
+                } else {
+                    quietSince = 0;
+                    if (message != null && message.startsWith("The microphone is very quiet")) {
+                        message = null;
+                        main.post(() -> updateNotification("Recording on this watch"));
+                    }
+                }
+                if (now - lastSync >= 5000) {
+                    output.getFD().sync();
+                    lastSync = now;
+                    if (getNoBackupFilesDir().getUsableSpace() < MIN_FREE_BYTES) {
+                        failure = "Recording stopped because storage is nearly full.";
+                        break;
+                    }
+                }
+                if (elapsedMs >= MAX_RECORDING_MS) {
+                    failure = "Recording reached the two-hour limit.";
+                    break;
+                }
+            }
+        } catch (IOException exception) {
+            failure = "The recording could not be written. Check free storage.";
+        } catch (SecurityException exception) {
+            failure = "Microphone access was removed.";
+        } catch (RuntimeException exception) {
+            failure = "The microphone connection was interrupted.";
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            failure = "Recording was interrupted.";
+        } finally {
+            pendingAudio = null;
+            if (localRecorder != null) {
+                try { localRecorder.stop(); } catch (RuntimeException ignored) { }
+                try { localRecorder.release(); } catch (RuntimeException ignored) { }
+            }
+            recorder = null;
+            if (output != null) {
+                try {
+                    output.getFD().sync();
+                    output.close();
+                } catch (IOException exception) {
+                    if (failure == null) failure = "The recording could not be fully saved.";
+                    try { output.close(); } catch (IOException ignored) { }
+                }
+            }
+            if (pending != null && pending.exists()) {
+                try {
+                    File completed = new Library(getNoBackupFilesDir()).finish(pending,
+                            interrupted || failure != null || destroyed);
+                    saved = completed.length() > 44;
+                } catch (IOException exception) {
+                    if (pending.length() > 44) {
+                        failure = "The recording needs recovery. Your audio is kept on this watch; reopen Talkies to try again.";
+                    } else if (failure == null && !stopRequested) {
+                        failure = "No audio was captured. Check the microphone and try again.";
+                    }
+                }
+            }
+            String reason = failure != null ? failure : stopReason;
+            if (reason != null && saved) reason += " The audio captured so far is saved.";
+            if (reason == null && !saved && !stopRequested) {
+                reason = "No audio was captured. Check the microphone and try again.";
+            }
+            if (reason == null && !saved && stopRequested) {
+                reason = "Recording cancelled before any audio was captured.";
+            }
+            final String result = reason;
+            final boolean wasReady = becameReady && saved;
+            main.post(() -> finishState(result, wasReady));
+        }
+    }
+
+    private void microphoneReady() {
+        if (stopRequested || destroyed || writer == null) return;
+        recording = true;
+        busy = false;
+        haptic(false);
+        updateNotification("Recording on this watch");
+    }
+
+    private final Runnable monitor = new Runnable() {
+        @Override public void run() {
+            if (!monitoring || destroyed || writer == null || stopRequested) return;
+            try {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestStop("Microphone access was removed.");
+                } else if (microphoneUnavailable()) {
+                    requestStop("Recording stopped because the microphone was muted or a call began.");
+                } else if (SystemClock.elapsedRealtime() - lastFramesAt > 3000) {
+                    requestStop("The microphone stopped delivering audio.");
+                } else {
+                    AudioRecord active = recorder;
+                    if (active != null) {
+                        if (microphoneSilenced(active)) {
+                            requestStop("Android silenced the microphone. Check microphone access or other recording apps.");
+                            return;
+                        }
+                        AudioDeviceInfo route = active.getRoutedDevice();
+                        if (route != null) {
+                            if (routedDevice != -1 && route.getId() != routedDevice) {
+                                requestStop("The microphone changed. Start a new recording to use the new microphone.");
+                                return;
+                            }
+                            routedDevice = route.getId();
+                        }
+                    }
+                }
+            } catch (RuntimeException exception) {
+                requestStop("The microphone connection was interrupted.");
+            }
+            if (!stopRequested) main.postDelayed(this, 500);
+        }
+    };
+
+    private boolean microphoneSilenced(AudioRecord active) {
+        if (audioManager != null && audioManager.isMicrophoneMute()) return true;
+        if (Build.VERSION.SDK_INT >= 29) {
+            AudioRecordingConfiguration config = active.getActiveRecordingConfiguration();
+            return config != null && config.isClientSilenced();
+        }
+        return false;
+    }
+
+    private boolean microphoneUnavailable() {
+        if (audioManager == null) return true;
+        int mode = audioManager.getMode();
+        return audioManager.isMicrophoneMute() || mode == AudioManager.MODE_IN_CALL
+                || mode == AudioManager.MODE_IN_COMMUNICATION;
+    }
+
+    private void requestStop(String reason) {
+        if (reason != null) {
+            interrupted = true;
+            if (stopReason == null) stopReason = reason;
+        }
+        stopRequested = true;
+        recording = false;
+        level = 0;
+        monitoring = false;
+        main.removeCallbacks(monitor);
+        if (writer == null) {
+            finishState(reason, false);
+            return;
+        }
+        busy = true;
+        updateNotification("Saving recording");
+        AudioRecord active = recorder;
+        if (active != null) {
+            try { active.stop(); } catch (RuntimeException ignored) { }
+        }
+    }
+
+    private void finishState(String result, boolean wasReady) {
+        pendingAudio = null;
+        monitoring = false;
+        main.removeCallbacks(monitor);
+        if (wakeLock != null) {
+            if (wakeLock.isHeld()) wakeLock.release();
+            wakeLock = null;
+        }
+        writer = null;
+        recording = false;
+        level = 0;
+        message = result;
+        if (wasReady) haptic(true);
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        synchronized (GATE) {
+            revision++;
+            busy = false;
+        }
+    }
+
+    private Notification notification(String text) {
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent show = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, CaptureService.class).setAction(ACTION_STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.mic)
+                .setContentTitle("Talkies")
+                .setContentText(text)
+                .setContentIntent(show)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .addAction(new Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(this,
+                                android.R.drawable.ic_media_pause), "Stop", stop).build());
+        if (startedAt != 0 && recording) builder.setWhen(startedAt).setUsesChronometer(true);
+        else builder.setShowWhen(false);
+        return builder.build();
+    }
+
+    private void updateNotification(String text) {
+        if (destroyed) return;
+        getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(text));
+    }
+
+    private void haptic(boolean stopped) {
+        try {
+            Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+            if (stopped) {
+                vibrator.vibrate(VibrationEffect.createWaveform(new long[] {0, 30, 60, 30}, -1));
+            } else {
+                vibrator.vibrate(VibrationEffect.createOneShot(45,
+                        VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+        } catch (RuntimeException ignored) {
+            // Vibration can be unavailable or disabled without affecting audio capture.
+        }
+    }
+
+    @Override public void onDestroy() {
+        destroyed = true;
+        if (instance == this) instance = null;
+        if (writer != null) requestStop("Android stopped the recording service.");
+        else if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+}

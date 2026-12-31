@@ -35,6 +35,8 @@ enum Library {
         var date: Date
         var interrupted: Bool
         var transcript: String
+        // An intentionally cleared transcript must stay empty after a delayed draft.
+        var transcriptEdited: Bool?
     }
 
     enum Failure: LocalizedError {
@@ -163,7 +165,19 @@ enum Library {
         try locked {
             var metadata = try metadataForExisting(clip)
             metadata.transcript = text
+            metadata.transcriptEdited = true
             try writeMetadata(metadata, for: clip.url)
+        }
+    }
+
+    static func saveTranscriptIfEmpty(_ clip: Clip, text: String) throws -> Bool {
+        try locked {
+            guard clip.metadataWarning == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            var metadata = try metadataForExisting(clip)
+            guard !metadata.interrupted, metadata.transcriptEdited != true, metadata.transcript.isEmpty else { return false }
+            metadata.transcript = text
+            try writeMetadata(metadata, for: clip.url)
+            return true
         }
     }
 
