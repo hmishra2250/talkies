@@ -282,3 +282,25 @@ def test_a_second_pass_goes_by_the_model_that_made_it(
     kept = json.loads(talkies.store.get(item)["metadata_json"])
     assert kept["backend"] == now and again["text"] == written
     assert [line["text"] for line in kept["segments"]] == [written]
+
+
+def test_removing_fillers_preserves_word_times_across_a_speaker_change(tmp_path, monkeypatch):
+    from talkies import diarize
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remove_fillers = True
+    original = {
+        "speaker": "them",
+        "text": "Um we meet today uh they leave tomorrow.",
+        "start": 0.0,
+        "end": 8.0,
+        "words": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+    }
+    [line] = instance._clean_segments([original])
+    assert line["text"] == "We meet today they leave tomorrow."
+    assert line["words"] == [1, 2, 3, 5, 6, 7]
+    assert len(original["words"]) == 8
+    first, second = diarize.assign([line], [[0, 5, 1], [5, 8, 2]])
+    assert (first["voice"], first["text"]) == ("them-1", "We meet today")
+    assert (second["voice"], second["text"]) == ("them-2", "they leave tomorrow.")
+    assert first["end"] == second["start"] == 5.0

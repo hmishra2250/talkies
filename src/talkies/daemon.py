@@ -7309,9 +7309,9 @@ class TalkiesService:
         heard = " ".join(str(item.get("text") or "") for item in items) if whole else ""
         cleaned = []
         for item in items:
-            item["text"] = clean(str(item.get("text") or ""))
-            if item["text"]:  # a segment that was only "Um." is gone
-                cleaned.append(item)
+            text = clean(str(item.get("text") or ""))
+            if text:  # a segment that was only "Um." is gone
+                cleaned.append(fixed_lines.cleaned(item, text))
         return fixed_lines.agreed(cleaned, clean(heard))[0] if whole else cleaned
 
     def _kept_segments(

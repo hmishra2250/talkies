@@ -102,6 +102,32 @@ def mended(lines: list[Any], before: str | None, after: str) -> list[dict[str, A
     return _with(lines, now) or None
 
 
+def cleaned(line: dict[str, Any], text: str) -> dict[str, Any]:
+    """Keep the surviving word starts when cleanup removes fillers from a timed line."""
+
+    result = {**line, "text": text}
+    times = line.get("words")
+    if not isinstance(times, list) or text == line.get("text"):
+        return result
+    before, after = _words(line), text.split()
+    if len(times) == len(before) == len(after):
+        return result
+    # Changed word counts would make speaker assignment treat the entire line as one
+    # turn. Only reuse exact surviving words, with the same alignment from both ends.
+    result.pop("words", None)
+    if len(times) != len(before) or len(after) >= len(before):
+        return result
+    old, new = _plain(before), _plain(after)
+    if len(old) != len(before) or len(new) != len(after):
+        return result
+    left, right = iter(range(len(old))), reversed(range(len(old)))
+    first = [next((i for i in left if old[i] == word), -1) for word in new]
+    last = [next((i for i in right if old[i] == word), -1) for word in reversed(new)]
+    if -1 not in first and first == last[::-1]:
+        result["words"] = [times[i] for i in first]
+    return result
+
+
 def agreed(lines: list[dict[str, Any]], text: str) -> tuple[list[dict[str, Any]], str]:
     """``lines``, each cleaned by itself, and their ``text``, cleaned as a whole, with the same
     words: a name said over the end of a line ("we use lang", "chain here") is only found in the

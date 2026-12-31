@@ -14,7 +14,7 @@ from test_service import service
 
 from talkies import exports, joining
 from talkies.dashboard import _DashboardContext
-from talkies.fixed_lines import agreed, mended
+from talkies.fixed_lines import agreed, cleaned, mended
 from talkies.found import found
 from talkies.passages import meeting_lines
 
@@ -375,3 +375,26 @@ def test_the_two_have_the_same_words_after_any_cleaning() -> None:
         whose = {line["start"]: line["speaker"] for line in lines}
         assert all(whose[line["start"]] == line["speaker"] for line in kept)
     assert same > 950
+
+
+@pytest.mark.parametrize(
+    ("said", "starts", "text", "expected"),
+    [
+        ("Um, alright.", [2, 3], "Alright.", [3]),
+        ("Um um so let's start.", [1, 2, 3, 4, 5], "So let's start.", [3, 4, 5]),
+        ("We uh ship Friday.", [1, 2, 3, 4], "We ship Friday.", [1, 3, 4]),
+        ("We ship Friday.", [1, 2, 3], "We ship Friday!", [1, 2, 3]),
+        ("We we ship Friday.", [1, 2, 3, 4], "We ship Friday.", None),
+        ("Use talk ease.", [1, 2, 3], "Use Talkies.", None),
+        ("Atlas", [1], "Project Atlas", None),
+        ("Um ship Friday.", [1, 2], "Ship Friday.", None),
+        ("Uh … yes.", [1, 2, 3], "Yes.", None),
+    ],
+)
+def test_cleanup_preserves_only_unambiguous_word_starts(said, starts, text, expected):
+    original = {"text": said, "words": list(starts), "voice": "them-2"}
+    result = cleaned(original, text)
+    assert result["text"] == text
+    assert result["voice"] == "them-2"
+    assert result.get("words") == expected
+    assert original == {"text": said, "words": starts, "voice": "them-2"}
