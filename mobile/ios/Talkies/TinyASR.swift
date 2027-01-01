@@ -73,7 +73,7 @@ final class TinyASRCancellation: @unchecked Sendable {
 enum TinyASRMemory {
     static let reserve = 300 * 1_024 * 1_024
 
-    static func check(available: Int? = remaining()) throws {
+    static func check(available: Int?) throws {
         guard let available, available < reserve else { return }
         throw TinyASRFailure("There was not enough memory to keep transcribing. Your recording is not affected.")
     }
@@ -145,9 +145,11 @@ final class TinyASRSession {
     private let model: OpaquePointer
     private let session: OpaquePointer
     private var events: TinyASREvents
+    private let remainingMemory: () -> Int?
     private var finished = false
 
-    init(model: URL, vad: URL, language: String, retainTranscript: Bool = true) throws {
+    init(model: URL, vad: URL, language: String, retainTranscript: Bool = true,
+         remainingMemory: @escaping () -> Int? = { TinyASRMemory.remaining() }) throws {
         guard ["en", "ru", "uk"].contains(language) else {
             throw TinyASRFailure("Choose English, Russian or Ukrainian for this TinyASR model.")
         }
@@ -169,6 +171,7 @@ final class TinyASRSession {
         self.model = loaded
         session = created
         events = TinyASREvents(retainTranscript: retainTranscript)
+        self.remainingMemory = remainingMemory
     }
 
     func push(_ samples: [Float]) throws -> String {
@@ -177,7 +180,7 @@ final class TinyASRSession {
               samples.allSatisfy({ $0.isFinite && $0 >= -1 && $0 <= 1 }) else {
             throw TinyASRFailure("TinyASR needs up to one second of finite mono 16 kHz samples per update.")
         }
-        try TinyASRMemory.check()
+        try TinyASRMemory.check(available: remainingMemory())
         let response = samples.withUnsafeBufferPointer { tinyasr_session_push(session, $0.baseAddress, $0.count) }
         try consume(response)
         return events.preview

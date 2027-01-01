@@ -81,6 +81,14 @@ struct TinyASRSmoke {
             fatalError("Expected in-flight cancellation")
         } catch is CancellationError { print("PASS in-flight cancellation") }
 
+        do {
+            var memory: Int? = TinyASRMemory.reserve - 1
+            let limited = try TinyASRSession(model: model, vad: vad, language: "en", remainingMemory: { memory })
+            expectFailure("push with little memory left") { _ = try limited.push([Float](repeating: 0, count: 1_600)) }
+            memory = TinyASRMemory.reserve
+            _ = try limited.push([Float](repeating: 0, count: 1_600))
+        }
+
         let session = try TinyASRSession(model: model, vad: vad, language: "en", retainTranscript: false)
         expectFailure("invalid streaming input") { _ = try session.push([Float.nan]) }
         expectFailure("oversized streaming input") { _ = try session.push([Float](repeating: 0, count: 16_001)) }
