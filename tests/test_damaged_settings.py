@@ -328,7 +328,9 @@ def test_a_heading_that_is_a_value_is_said_and_behavior_is_safe(path) -> None:
 def test_the_file_talkies_writes_has_nothing_to_say(path) -> None:
     path.write_text(DEFAULT_CONFIG, encoding="utf-8")
     config = load_config(path)
-    assert config.troubles == [] and config == settings.Config(replacements=config.replacements)
+    new = settings.TranscriptionConfig(auto_nano=True)  # only a file that names it turns it on
+    assert config.troubles == []
+    assert config == settings.Config(transcription=new, replacements=config.replacements)
     assert tomllib.loads(DEFAULT_CONFIG)
 
 

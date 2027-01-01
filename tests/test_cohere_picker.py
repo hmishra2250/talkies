@@ -96,6 +96,8 @@ def test_only_the_requested_snapshot_is_fetched_and_verified(
     monkeypatch.setattr(nano, "model_path", model_path)
     monkeypatch.setattr(nano, "weights_here", lambda model: model in installed)
     monkeypatch.setattr(nano, "runtime_installed", lambda: True)
+    # An install where Automatic isn't Nano already, whatever this computer could run.
+    monkeypatch.setattr(nano, "automatic", lambda _config: False)
     assert cli._download_model(name) == 0
     assert (False, name) in calls and all(model == name for _, model in calls)
     assert f'model = "{name}"' in capsys.readouterr().out
