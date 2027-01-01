@@ -125,6 +125,20 @@ CODE = {
     "The prefix is https colon slash slash and then the host.": (
         "The prefix is https: slash slash and then the host."
     ),
+    "git commit dash a dash m fix": "git commit -a -m fix",
+    "git commit dash am fix": "git commit -am fix",
+    "docker ps dash a dash q": "docker ps -a -q",
+    "ls dash a dash l": "ls -a -l",
+    "kubectl get pods dash A": "kubectl get pods -A",
+    "grep dash i todo": "grep -i todo",
+    "git add dot and commit": "git add . and commit",
+    "git add dot then commit": "git add . then commit",
+    "cd dot dot and list the files": "cd .. and list the files",
+    "kill dash 9 1234": "kill -9 1234",
+    "head dash 20 notes dot txt": "head -20 notes.txt",
+    "Rename user underscore data": "Rename user_data",
+    "Open the data underscore loader module": "Open the data_loader module",
+    "Set data underscore dir to temp": "Set data_dir to temp",
     # The escape.
     "Write literal dash dash in the title": "Write dash dash in the title",
 }
@@ -207,6 +221,12 @@ PROSE = (
     "Look at the time, it is three thirty.",
     "I dot my notes with stars.",
     "Origin stories and main characters bore me.",
+    "It is late. Our data underscore growing demand.",
+    "Claude dash a few things.",
+    "We use git dash I like it.",
+    "We went head dash 10 minutes later he won.",
+    "Kill the dash 9 entry.",
+    "Go over what we add dot and be done.",
     "The output is snake case json.",
     "The files are kebab case per the style guide.",
     "The keys are camel case right now.",

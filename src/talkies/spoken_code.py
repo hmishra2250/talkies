@@ -142,6 +142,8 @@ _COMMAND_LINES = _one_of(
     " ffmpeg java javac gcc clang swift ruby rails bundle systemctl journalctl kill ps du df mkdir"
     " ip iptables ip6tables"
 )
+# Ordinary words and names too: "Claude dash I need the tests fixed" has no flag in it.
+_WORDY_COMMANDS = _one_of("go make tail head sort find kill cat claude codex java swift ruby")
 
 _EXTENSIONS = _one_of(
     "ts tsx js jsx mjs cjs mts cts d py pyi ipynb rb go rs c h cc cpp hpp cs java kt kts"
@@ -196,6 +198,7 @@ _BEFORE_PATH = _one_of(
     " ping list under path route file folder directory url endpoint try then now also type"
     " say please"
 )
+_UNDERSCORERS = _one_of("data people evidence")  # as what a sentence begins with
 _BRANCHES = _one_of(
     "origin upstream feature feat fix hotfix bugfix release chore docs refactor wip experiment"
 )
@@ -393,6 +396,17 @@ _DASHES = re.compile(
 _VALUE = re.compile(r" equals (?P<value>[\w./:@-]+)", re.IGNORECASE)
 _DASH = re.compile(r"\bdash (?P<letters>[A-Za-z]{1,3})(?=$|[ .,;:!?\n])", re.IGNORECASE)
 _LETTER_GROUPS = _one_of("la al rf fr xe xzf czf zxf it lah aux nr ri rn pr av avz sl fl")
+# After "dash I" and "dash a" these go on with a sentence.
+_SENTENCE_GOES_ON = _one_of(
+    "need think want have am agree would will can could should like love use mean know was hope"
+    " guess feel see saw forgot said don't didn't can't won't great good nice few lot quick better"
+    " bit"
+)
+# "kill dash 9", "head dash 20", where that is how a command begins.
+_DASH_NUMBER = re.compile(
+    r"(?P<command>(?:^|[.;|\n] ?|\b(?:sudo|run|pipe|then|and) )(?:kill|head|tail)) dash (?=\d+\b)",
+    re.IGNORECASE,
+)
 
 
 def _flags(text: str) -> str:
@@ -459,15 +473,24 @@ def _flags(text: str) -> str:
     def short(match: re.Match[str]) -> str:
         letters = match["letters"].casefold()
         before = _clause_words(text, match.start())
-        if len(letters) > 1 and letters not in _LETTER_GROUPS:
+        known = letters in _LETTER_GROUPS or (letters == "am" and "commit" in before)
+        if len(letters) > 1 and not known:
             return match.group()
-        if before and before[-1] in _BEFORE_STYLE | {"em", "en"}:
+        after_flag = before[-2:-1] == ["dash"]  # the "a" of "dash a dash m" is no article
+        if before and before[-1] in _BEFORE_STYLE | {"em", "en"} and not after_flag:
             return match.group()
-        if not set(before) & _COMMAND_LINES and not (before and before[-1].startswith("-")):
+        commands = _COMMAND_LINES
+        if letters in ("a", "i"):
+            commands = _COMMAND_LINES - _WORDY_COMMANDS
+            following = _WORD.match(text, match.end() + 1)
+            goes_on = following.group().casefold().replace("’", "'") if following else ""
+            if match["letters"] in ("I", "a") and goes_on in _SENTENCE_GOES_ON:
+                return match.group()
+        if not set(before) & commands and not (before and before[-1].startswith("-")):
             return match.group()
         return f"-{match['letters']}"
 
-    return _DASH.sub(short, text)
+    return _DASH_NUMBER.sub(r"\g<command> -", _DASH.sub(short, text))
 
 
 def _path_after(words: list[str]) -> bool:
@@ -610,16 +633,18 @@ def _stretch(
     keys = [piece.key for piece in pieces]
     joints = [piece.joint for piece in pieces]
     # "git add dot", "cd dot dot": the folder itself.
-    if keys[-1] == "dot" and joints[0] is None:
-        dots = len(keys) - 1
+    goes_on = keys[-1] in ("and", "then")  # "git add dot and commit"
+    dots = len(keys) - 1 - goes_on
+    if dots and keys[dots] == "dot" and joints[0] is None:
         line = {piece.key for piece in everything[:offset]} | {keys[0]}
+        commands = _COMMAND_LINES - _WORDY_COMMANDS if goes_on else _COMMAND_LINES
         if (
             dots <= 2
-            and set(keys[1:]) == {"dot"}
+            and set(keys[1 : dots + 1]) == {"dot"}
             and keys[0] in {"add", "build", "code", "cd", "ls", "open", "install", "-e", "check"}
-            and (line & _COMMAND_LINES or keys[0] in ("cd", "code"))
+            and (line & commands or keys[0] == "cd" or (keys[0] == "code" and not goes_on))
         ):
-            return offset + 1, offset + len(keys), KEEP + "." * dots + KEEP
+            return offset + 1, offset + dots + 1, KEEP + "." * dots + KEEP
     # A small word at the front is the sentence's ("the slash api ...", "to dot env").
     if joints[0] is None and (
         keys[0] in _NOT_LEFT_OF_DOT - {"this"} and not (keys[0] == "this" and joints[1] == ".")
@@ -635,6 +660,12 @@ def _stretch(
     keys, joints, taken = keys[first:last], joints[first:last], pieces[first:last]
     if len(keys) < 2 or not any(joints):
         return None
+    if keys[0] in _UNDERSCORERS and joints[1] == "_" and joints.count("_") == 1:
+        # "The data underscore growing demand", but "open the data underscore loader".
+        at = offset + first
+        at -= at > 0 and everything[at - 1].key in _BEFORE_STYLE
+        if at == 0 or everything[at].start - everything[at - 1].end > 1:
+            return None
     code = _write(taken, keys, joints, pieces[first - 1].key if first else before)
     if code is None:
         # The front word may be the sentence's after all: "open dot env", "read slash etc slash".
@@ -692,8 +723,14 @@ def _write(
                 reasons += 1
                 at += 5
                 continue
-            # "The results underscore the need": the verb.
-            verb = previous.endswith("s") and joints.count("_") == 1
+            # "The results underscore the need", "I can't underscore enough": the verb.
+            verb = joints.count("_") == 1 and (
+                previous.endswith("s")
+                or previous == "cannot"
+                or "'" in previous
+                or "’" in previous
+                or following == "enough"
+            )
             if run > 1 or not previous or not following or verb or following in _SMALL:
                 return None
             reasons += 1

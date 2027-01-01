@@ -84,6 +84,12 @@ We dash off a note every Friday.
 The project dash which is late dash needs help.
 Claude dash can you check this?
 Claude dash please run the tests.
+Claude dash I need the tests fixed.
+Codex dash I want you to stop.
+Let's go dash I think this works.
+The head of sales dash a great guy.
+Java dash a language I like.
+Let's find dash a better word.
 The runners dash two three times a week.
 We saw a double dash near the finish.
 # "Slash".
@@ -105,6 +111,12 @@ We must underscore safety.
 Let me underscore how big this is.
 Events underscore risk.
 This study will underscore the problem.
+I can't underscore enough how important this is.
+I cannot underscore enough how important this is.
+We didn't underscore security enough.
+I'd underscore one thing here.
+The data underscore growing demand.
+People underscore different things.
 Use an underscore in the name.
 # "Dot", "colon", "pipe" and cases.
 Connect the dots.
