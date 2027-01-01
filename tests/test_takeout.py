@@ -184,8 +184,81 @@ def test_one_made_private_on_the_way_stays_out(tmp_path: Path, monkeypatch) -> N
     plan = daemon.takeout._plan(private=False)
     daemon.store.update_metadata(plan.rows[0]["id"], {"private": True})
     monkeypatch.setattr(daemon.takeout, "_plan", lambda **_: plan)
-    _, folder = take(daemon, out)
+    state, folder = take(daemon, out)
     assert len(json.loads((folder / "Everything.json").read_text())["recordings"]) == 3
+    assert "2 private items" in state["left"]
+
+
+def _changed_once_written(daemon, monkeypatch, change) -> None:
+    """``change`` is done to the first recording once its page is in the folder."""
+
+    recording, changed = takeout._Writer._recording, []
+
+    def changing(writer, row, with_sound):
+        entry = recording(writer, row, with_sound)
+        if not changed:
+            changed.append(row["id"])
+            change(row["id"])
+        return entry
+
+    monkeypatch.setattr(takeout._Writer, "_recording", changing)
+
+
+def _make_private(daemon):
+    return lambda number: daemon.set_private(True, transcript_id=number)
+
+
+def _discard(daemon):
+    return lambda number: daemon.store.set_status(number, "cancelled")
+
+
+@pytest.mark.parametrize(
+    ("change", "said"), [(_make_private, "made private"), (_discard, "discarded")]
+)
+def test_one_that_is_in_it_already_ends_it(tmp_path: Path, monkeypatch, change, said) -> None:
+    """A folder without private items is the one somebody hands over: it kept a meeting made
+    private while it was written, and its Read me gave the old number of those left out."""
+
+    daemon, out = daemon_with_things(tmp_path, monkeypatch)
+    _changed_once_written(daemon, monkeypatch, change(daemon))
+    state, _ = take(daemon, out)
+    assert state["state"] == "failed" and said in state["error"]
+    assert not list(out.iterdir())
+
+
+def test_a_private_one_may_become_private_where_those_go_too(tmp_path: Path, monkeypatch) -> None:
+    daemon, out = daemon_with_things(tmp_path, monkeypatch)
+    _changed_once_written(daemon, monkeypatch, _make_private(daemon))
+    assert take(daemon, out, private=True)[0]["state"] == "done"
+
+
+def test_nothing_is_deleted_for_good_while_it_is_written(tmp_path: Path, monkeypatch) -> None:
+    """Talkies said "Deleted permanently", and the words were in the folder a moment later."""
+
+    daemon, out = daemon_with_things(tmp_path, monkeypatch)
+    gone = daemon.store.save(
+        mode="dictation", text="Old.", audio_path=None, note_path=None, metadata={}
+    )
+    daemon.store.set_status(gone, "cancelled")
+    refused = []
+
+    def delete(_number) -> None:
+        for command in (
+            lambda: daemon.delete_permanently(gone),
+            lambda: daemon._remove_imported("synthetic"),
+        ):
+            with pytest.raises(ValueError, match="taking everything out") as why:
+                command()
+            refused.append(str(why.value))
+        daemon.config.behavior.dictation_text_retention_days = 1
+        monkeypatch.setattr(daemon.store, "old_dictations", lambda _days: [gone])
+        assert daemon.prune_words() == 0
+        daemon.config.behavior.dictation_text_retention_days = 0
+
+    _changed_once_written(daemon, monkeypatch, delete)
+    assert take(daemon, out)[0]["state"] == "done"
+    assert len(refused) == 2 and daemon.store.get(gone) and not daemon._deleting
+    assert daemon.delete_permanently(gone)["deleted"]
 
 
 def test_stopped_or_out_of_room_it_leaves_nothing(tmp_path: Path, monkeypatch) -> None:

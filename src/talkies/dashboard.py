@@ -36,6 +36,7 @@ from . import (
     fixed_lines,
     found,
     gnome_window,
+    meeting_time,
     notefile,
     outbound,
     pauses,
@@ -116,6 +117,7 @@ MEETING_COMMANDS = {
     "/api/meeting/transcript/copy": "copy_live",
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
+    "/api/meetings/analyze": "analyze_meetings",
     "/api/meeting/private": "set_private",
     # Ask about your meetings: a question answered from past meetings (preview: which), all of
     # them or a folder's.
@@ -340,6 +342,11 @@ class _DashboardContext:
         store = getattr(target, "store", target)
         return cls(target=target, store=store)
 
+    @property
+    def meeting_timezone(self) -> str:
+        config = getattr(self.target, "config", None)
+        return getattr(getattr(config, "behavior", None), "meeting_timezone", "")
+
     def history(
         self,
         *,
@@ -394,7 +401,8 @@ class _DashboardContext:
         )
         has_more = len(rows) > limit
         rows = rows[:limit]
-        items = [_normalise_transcript(row) for row in rows]
+        zone = self.meeting_timezone
+        items = [_normalise_transcript(row, zone) for row in rows]
         if looked is not None and looked.words:
             # Only the rows sent are read for this, not all the search looked through.
             for item in items:
@@ -469,7 +477,7 @@ class _DashboardContext:
         out = row.get("status") == "cancelled" or is_private(row)
         pages = collections.showing(transcript_id) if out else {}
         return {
-            **_normalise_transcript(row),
+            **_normalise_transcript(row, self.meeting_timezone),
             "chapters": chapters.for_meeting(row),
             **({"pages": pages} if pages else {}),
         }
@@ -679,7 +687,8 @@ class _DashboardContext:
         pairs = learn_corrections(
             before, after, replacements, vocabulary_terms(prompt, replacements)
         )
-        return modes.offered(pairs, lists)
+        unwanted = getattr(self.target, "unwanted", lambda _pair: False)
+        return [pair for pair in modes.offered(pairs, lists) if not unwanted(pair)]
 
     def set_status(self, transcript_id: int, status: str) -> dict[str, object]:
         if status not in VALID_STATUSES:
@@ -1651,6 +1660,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 request = {"command": MEETING_COMMANDS[parsed.path]}
                 for key in (
+                    "action",
+                    "token",
                     "text",
                     "assistant",
                     "preset",
@@ -1748,7 +1759,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({**answer, "settings": context.settings()})
                 return
             if parsed.path == "/api/learned/dismiss":
-                # A suggestion from a fix made in another app, answered: added, or not now.
+                # A suggestion from a fix made in another app, answered: added, not now, or never
+                # ("again" takes every never back).
                 payload = self._read_json()
                 self._send_json(
                     self.server.context.service_call(
@@ -1757,6 +1769,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                             "heard": str(payload.get("heard") or ""),
                             "written": str(payload.get("written") or ""),
                             "lists": payload.get("lists"),
+                            "never": payload.get("never") is True,
+                            "again": payload.get("again") is True,
                         }
                     )
                 )
@@ -1979,9 +1993,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/live":
-            self._send_json(
-                self.server.context.command({"command": "live_transcript", "include_partial": True})
-            )
+            live = context.command({"command": "live_transcript", "include_partial": True})
+            if live.get("mode") == "meeting":
+                live = {
+                    **live,
+                    **meeting_time.for_window(live.get("started_at"), context.meeting_timezone),
+                }
+            self._send_json(live)
             return
         if path == "/api/meeting/chat":
             # A meeting's chat, and who would answer: ?transcript_id=12, or ?started_at=<the
@@ -2275,7 +2293,7 @@ def _for_window(metadata: dict[str, object]) -> dict[str, object]:
 _LOOKED_AT = ("spoken_edit", "summary", "summary_basis")
 
 
-def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
+def _normalise_transcript(row: dict[str, object], zone: str = "") -> dict[str, object]:
     parsed = _parse_metadata(row)
     metadata = _for_window(parsed)
     # Only what these two look at: an hour's meeting takes milliseconds to parse each time, and
@@ -2293,7 +2311,11 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
     if shapes.KEPT in metadata:  # each with whether the note has changed since
         metadata = {**metadata, shapes.KEPT: shapes.kept(row, parsed)}
     mine = typed.for_window(parsed) if parsed.get("notes") else []
+    clock = {}
+    if row.get("mode") == "meeting":
+        clock = meeting_time.for_window(meeting_time.meeting_start(row, parsed), zone)
     return {
+        **clock,
         "id": int(row.get("id") or 0),
         "created_at": str(row.get("created_at") or ""),
         "mode": str(row.get("mode") or "dictation"),

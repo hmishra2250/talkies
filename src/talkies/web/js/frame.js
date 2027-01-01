@@ -84,8 +84,8 @@ function headerTitle() {
 
 function pageSubtitle() {
   const item = reading();
-  if (item) return whenLong(item.created_at);
-  if (S.page === "meeting") return titleAway && S.meeting?.item ? appName(S.meeting.item) : "";
+  if (item) return item.meeting_stamp || whenLong(item.created_at);
+  if (S.page === "meeting") return titleAway && S.meeting?.item ? datedName(S.meeting.item) : "";
   if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   if (S.page === "history") {
     const gone = goneCount();
@@ -223,7 +223,7 @@ function renderTools() {
 }
 
 function renderHeader() {
-  const name = S.page === "meeting" && S.meeting?.item ? appName(S.meeting.item) : pageLabel(litPage());
+  const name = S.page === "meeting" && S.meeting?.item ? datedName(S.meeting.item) : pageLabel(litPage());
   document.title = S.page === "home" ? "Talkies" : `${name}, Talkies`;
   nodes.page.setAttribute("aria-label", name);
   nodes.pageTitle.textContent = headerTitle();
@@ -420,7 +420,10 @@ function renderBanner() {
   let html = "";
   let tone = "info";
   const starting = startingAgain();
-  if (starting) {
+  if (backendStopped) {
+    tone = "error";
+    html = "<span>Talkies stopped. Copy any unsaved text before closing this window.</span>";
+  } else if (starting) {
     html = `<span>${starting.line}</span>`;
   } else if (S.offline) {
     tone = "error";

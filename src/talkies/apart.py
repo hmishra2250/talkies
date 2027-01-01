@@ -12,20 +12,23 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
+from . import synonyms
 from .fold import fold, fold_find, plain_lines
 from .found import around, invited, names, title
 from .passages import Line, meeting_lines, row_metadata
 from .store import TranscriptStore
 from .terms import IRREGULAR, MAX_TERMS, STOPWORDS, question_words, term_hits
+from .terms import words as cut
 
 SHOWN = 5  # recordings given, at most
 READ = 50  # and looked at line by line: the newest of those that hold the words
 PASSAGES = 3  # shown of each
+MAX_NAME = 3  # words in a row that another name is looked up for
 LONG = 200  # characters: of a longer line of the notes only the words around the match
 
 
@@ -108,6 +111,8 @@ class Subject:
         self._phrase = re.compile(
             rf"\b{re.escape(phrase)}\b" if phrase.isascii() else re.escape(phrase)
         )
+        # Another name for the same thing ("SSO", "single sign-on"), and the words it stands for.
+        self._same = _other_names(query, self._ways)
         self._weight: dict[str, float] = {}
         self.ids: set[int] = set()  # the recordings that can hold an item about it
         self.nowhere: list[str] = []  # the words that none has
@@ -124,6 +129,11 @@ class Subject:
             subject.ids = {int(row["id"]) for row in found}
             return subject
         holding = _holding(store, subject._ways, may_read)
+        for phrase, keys in subject._same.items():
+            if telling := [part for part in phrase if len(part) > 2 and part not in STOPWORDS]:
+                each = _holding(store, {part: (part, {part}) for part in telling}, may_read)
+                for key in keys:
+                    holding[key] |= set.intersection(*each.values())
         subject.nowhere = [subject._ways[key][0] for key, ids in holding.items() if not ids]
         subject._weight = _weights({key: ids for key, ids in holding.items() if ids})
         subject.ids = {
@@ -140,7 +150,7 @@ class Subject:
         subject = cls(query)
         holding: dict[str, set[int]] = {key: set() for key in subject._ways}
         for number, texts in enumerate(items):
-            for key in {key for text in texts for key in term_hits(text, subject._ways)}:
+            for key in subject._held(texts):
                 holding[key].add(number)
         subject._weight = _weights(holding)
         return subject
@@ -154,7 +164,36 @@ class Subject:
 
         if not self._ways:
             return any(self._phrase.search(fold(text)) for text in texts)
-        return self._enough({key for text in texts for key in term_hits(text, self._ways)})
+        return self._enough(self._held(texts))
+
+    def _held(self, texts: Iterable[str]) -> set[str]:
+        """The words of it that are in these, or that another name for them there stands for."""
+
+        held: set[str] = set()
+        for said in map(cut, texts):
+            held |= term_hits(said, self._ways).keys()
+            parts = [part for word in said for part in word.parts] if self._same else []
+            for phrase, keys in self._same.items():
+                size = len(phrase)
+                if any(tuple(parts[at : at + size]) == phrase for at in range(len(parts))):
+                    held |= keys
+        return held
+
+
+def _other_names(query: str, ways: Iterable[str]) -> dict[tuple[str, ...], set[str]]:
+    """What else the things named in ``query`` are called (synonyms.SAME, not what is only near in
+    meaning: "ship" isn't "live"), each with the words of ``ways`` it stands for."""
+
+    asked = [(word.key, part) for word in cut(query) for part in word.parts]
+    found: dict[tuple[str, ...], set[str]] = {}
+    for first in range(len(asked)):
+        for last in range(first + 1, min(first + MAX_NAME, len(asked)) + 1):
+            stretch = asked[first:last]
+            keys = {one for pair in stretch for one in pair} & set(ways)
+            for other, same in synonyms.others(tuple(part for _, part in stretch)).items():
+                if same and keys:
+                    found.setdefault(other, set()).update(keys)
+    return found
 
 
 def _holding(

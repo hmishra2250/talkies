@@ -29,6 +29,10 @@ AIMS = 5  # windows that may come forward one after another before a paste gives
 ARRIVAL_SECONDS = 1.5
 ARRIVAL_POLL_SECONDS = 0.03
 ARRIVED_SECONDS = 0.05
+# An undo on Wayland waits this long for the keys of the shortcut that asked for it to be let go
+# of, and where the keyboards can't be read, as long as letting go usually takes.
+LET_GO_SECONDS = 1.0
+UNSEEN_KEYS_SECONDS = 0.4
 TAKEN_SECONDS = 1.5  # past the usual delay, for a slow app to ask for the text (X11)
 _RETURN_KEYCODE = 36  # kVK_Return
 _DELETE_KEYCODE = 51  # kVK_Delete (backspace)
@@ -119,7 +123,7 @@ class EditRefused(InjectionError):
 
 
 class UndoByHand(InjectionError):
-    """Which key is Z isn't known, so nothing was pressed: the user can still undo."""
+    """Nothing was pressed, as when it isn't known which key is Z: the user can still undo."""
 
     def __init__(self, shortcut: str, why: str = "") -> None:
         self.shortcut = shortcut
@@ -175,6 +179,7 @@ FOCUS_CHANGED = (
     "Another app came to the front, so the result was not pasted there. "
     "It is on the clipboard and in History"
 )
+NOT_IN_FRONT = "The app that received the paste is not in front"
 FIELD_CHANGED = (
     "The selection moved to another window, field or place, so the result was not pasted "
     "there. It is on the clipboard and in History"
@@ -792,6 +797,23 @@ def _wayland_press(combo: str) -> None:
                 "a terminal."
             ) from exc
         raise InjectionError(f"Could not press {combo}: {exc}") from exc
+
+
+def _shortcut_let_go() -> None:
+    """Wait for the modifiers of the desktop shortcut that runs ``talkies undo-paste``: with Shift
+    still down, Ctrl+Z would be Redo. (On X11 xdotool lets go of them itself.)"""
+
+    from . import evdev_keys
+
+    up = evdev_keys.modifiers_up(LET_GO_SECONDS)
+    if up is None:
+        time.sleep(UNSEEN_KEYS_SECONDS)
+    elif not up:
+        raise UndoByHand(
+            "Ctrl+Z",
+            "Nothing was undone: Ctrl, Shift, Alt or Super was still held. Let go of the "
+            "shortcut's keys and try again, or press Ctrl+Z yourself.",
+        )
 
 
 def _wayland_terminal(target: str | None) -> bool:
@@ -1551,8 +1573,9 @@ class TextInjector:
         that shows no text (some apps, and Linux), by first making sure nothing is selected,
         then selecting back over it with Shift+Left and reading what was selected, put back
         as it was with Right if it differs. Returns how it was checked ("accessibility" or
-        "keys"). EditRefused, with the reason, when it can't be found there; nothing in the
-        app has changed then (beyond a selection made and undone).
+        "keys"). EditRefused, with the reason, when it can't be found there, and in an app on
+        Wayland, which those keys don't reach; nothing in the app has changed then (beyond a
+        selection made and undone).
         """
 
         if not old:
@@ -1589,8 +1612,12 @@ class TextInjector:
                 where = Destination(target, field=element, span=(start, length))
                 self._replace_selection(new, target, where)
                 return "accessibility"
-        elif active_window_paste_shortcut(target) != "ctrl+v":
+        elif self._terminal(target):
             raise EditRefused("Not in a terminal", paste=True)
+        elif target.startswith("wayland:"):
+            # xdotool's keys don't reach a Wayland app: nothing would be selected, and the
+            # command would be taken for a dictation. X apps, through Xwayland, hear them.
+            raise EditRefused("Not on Wayland yet")
         # No text to read: select back over it with the keyboard, then read the selection.
         if "\n" in old:
             raise EditRefused("Can’t check text on several lines here")
@@ -1754,8 +1781,9 @@ class TextInjector:
             return str(text) or None
         return None  # nothing selected: the clipboard never changed
 
-    def undo(self) -> None:
-        """Send the platform undo keystroke to the focused app (Command+Z or Ctrl+Z)."""
+    def undo(self, into: str | None = None) -> None:
+        """Send the platform undo keystroke to the focused app (Command+Z or Ctrl+Z). On Linux,
+        where keys are waited for first, only while ``into`` is in front, when it is known."""
 
         if IS_MACOS:
             from . import macos
@@ -1765,8 +1793,12 @@ class TextInjector:
             if not macos.send_undo():
                 raise UndoByHand("⌘Z")
             return
+        self.wait_for_keys()  # the talk key, held for the next dictation
         if wayland.is_wayland():
+            _shortcut_let_go()
             target = wayland.active_target()
+            if into and target != into:
+                raise FocusChanged(NOT_IN_FRONT)
             if _wayland_terminal(target):
                 raise InjectionError("Undo is not available in a terminal")
             if target is None and wayland.unnamed_terminal_runs():
@@ -1783,6 +1815,8 @@ class TextInjector:
         target = active_window_id()
         if not target:
             raise InjectionError("Could not identify the active window")
+        if into and target != into:
+            raise FocusChanged(NOT_IN_FRONT)
         if active_window_paste_shortcut(target) != "ctrl+v":
             # Ctrl+Z in a terminal suspends the running program instead of undoing.
             raise InjectionError("Undo is not available in a terminal")

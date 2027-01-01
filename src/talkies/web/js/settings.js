@@ -85,6 +85,7 @@ const PANE_GROUPS = {
   ],
   meetings: (c) => [
     ["", [...c.opt("meeting_detection"), ...calendarDetectionNote(c.settings, c.options), ...c.opt("always_record"), ...c.sw("calls"), ...recentCallRows(c.settings)]],
+    ["Dates and times", c.opt("meeting_timezone")],
     ...(mac() ? [["Call audio", soundAppRows(c.options)]] : []),
     ["Transcript", [...meetingModelRows(S.speech, c.service), ...c.sw("transcript")]],
     ["Who is speaking", voiceRows(c)],

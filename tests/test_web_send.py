@@ -102,7 +102,7 @@ return { listed, secretless, notion, unsaved, refused, sent, auto, toast: nodes.
             "url": "https://hooks.example/abc",
         },
         "auto": {"action": "auto", "id": "d1", "on": True, "parts": ["notes", "transcript"]},
-        "toast": "Team gets the notes and transcript after each write-up",
+        "toast": "Team gets the notes and transcript after a write-up you ask for",
         "closed": False,
     }
 
@@ -293,3 +293,13 @@ return { with: shown({ private: true, crm: { company_id: "<ACME>" } }),
     assert "company <b>&lt;ACME&gt;</b>" in result["with"]
     assert "<button" not in result["with"]  # the service would refuse both
     assert result["without"] == "" and result["can"] is False
+
+
+def test_sending_by_itself_promises_only_write_ups_that_are_asked_for() -> None:
+    """Notes written automatically are never forwarded (test_meeting_analysis.py)."""
+
+    pages = Path(__file__).parents[1] / "src/talkies/web/js"
+    send = (pages / "send.js").read_text(encoding="utf-8")
+    assert send.count("after a write-up you ask for") == 3
+    assert "Notes that are written automatically are not sent" in send
+    assert "after each write-up" not in send + (pages / "events.js").read_text(encoding="utf-8")

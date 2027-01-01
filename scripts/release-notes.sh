@@ -33,6 +33,7 @@ echo
 echo "## Installing"
 if [[ -n "$signed" ]]; then
   printf '\n**Mac** (Apple Silicon, macOS 14.2 or later): download `%s`, open it, and drag Talkies to Applications.\n' "$signed"
+  printf '\nIf you used an earlier ad hoc preview, quit Talkies before replacing it. Keep your existing data. Open the new copy from Applications and follow its access check. macOS may ask you to allow Microphone, Accessibility and Input Monitoring again for the new developer signature. Talkies cannot grant these permissions for you.\n'
 elif [[ -n "$adhoc" ]]; then
   printf '\n**Mac** (Apple Silicon, macOS 14.2 or later): download `%s`, open it, and drag Talkies to Applications. ' "$adhoc"
   printf 'This build is not signed by a developer registered with Apple, so macOS blocks it the first time: click Done, then open System Settings, Privacy & Security, and click Open Anyway. It cannot update itself.\n'

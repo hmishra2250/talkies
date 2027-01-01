@@ -75,6 +75,24 @@ return { idle, seen, end, sending: S.addingFiles,
     ]
 
 
+def test_a_recording_from_a_phone_says_that_it_is_private(tmp_path: Path) -> None:
+    """Until it is in History, where it can be changed and says so itself."""
+
+    seen = page(
+        tmp_path,
+        """
+jobs = [job({ state: "transcribing", seconds: 60, private: true })];
+go("history");
+await H.advance(0);
+const going = text();
+jobs = [job({ state: "done", transcript_id: 7, private: true })];
+await H.advance(1000);
+return [going, text()];
+""",
+    )
+    assert " · Private" in seen[0] and "Private" not in seen[1]
+
+
 def test_a_file_can_be_cancelled_and_a_failed_one_says_why(tmp_path: Path) -> None:
     result = page(
         tmp_path,

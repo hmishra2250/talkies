@@ -7,7 +7,8 @@
 #     ubuntu:24.04 bash /check-deb.sh /debs/talkies_<build>_amd64.deb [/debs/OLDER.deb]
 #
 # With tests/data/speech at /speech and scripts/hears.py at /hears.py it also fetches the speech
-# model (about 670 MB) and has the package write down two known sentences.
+# model (about 670 MB) and has the package write down two known sentences. Mount the saved
+# tests/fixtures/release-0.2.1/history.sqlite3 at /history.sqlite3 to check History survives too.
 set -euo pipefail
 
 NEW="${1:?check-deb.sh needs a package}"
@@ -23,8 +24,12 @@ as_user() { runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/tmp/run-
 install_deb() {
   local log
   log="$(mktemp)"
-  apt-get install -y "$1" >"$log" 2>&1 || { tail -40 "$log"; die "apt could not install $1"; }
+  apt-get install -y "$@" >"$log" 2>&1 || { tail -40 "$log"; die "apt could not install $*"; }
   grep -E "^Need to get|disk space will be used" "$log" || true
+}
+user_files() { as_user sh -c 'cd ~ && find .local .config -type f -exec sha256sum {} +' | sort; }
+kept_user_files() {
+  [[ "$(user_files)" == "$MINE" ]] || die "the user's recordings, settings or History changed"
 }
 
 step "A clean Ubuntu, and a user with recordings"
@@ -33,17 +38,27 @@ rm -f /etc/dpkg/dpkg.cfg.d/excludes
 apt-get update -qq
 as_user mkdir -p /home/tester/.local/share/talkies/recordings /home/tester/.config/talkies
 as_user sh -c 'echo sound > ~/.local/share/talkies/recordings/a.wav; echo "[behavior]" > ~/.config/talkies/config.toml'
-MINE="$(as_user sh -c 'cd ~ && find .local .config -type f -exec sha256sum {} +' | sort)"
+if [[ -f /history.sqlite3 ]]; then
+  as_user mkdir -p /home/tester/.local/state/talkies
+  as_user cp /history.sqlite3 /home/tester/.local/state/talkies/history.sqlite3
+fi
+MINE="$(user_files)"
 
 if [[ -n "$OLD" ]]; then
   step "The older package"
   install_deb "$OLD"
   as_user talkies --version
+  kept_user_files
 fi
 
 step "The package"
 BUILD="$(dpkg-deb -f "$NEW" Version)"
 install_deb "$NEW"
+kept_user_files
+
+step "Reinstalling the same build keeps the user's files"
+install_deb --reinstall "$NEW"
+kept_user_files
 [[ "$(dpkg-query -W -f '${db:Status-Status} ${Version}' talkies)" == "installed $BUILD" ]] ||
   die "dpkg says $(dpkg-query -W -f '${db:Status-Status} ${Version}' talkies)"
 [[ -z "$(dpkg -V talkies)" ]] || die "files differ from the package: $(dpkg -V talkies)"
@@ -107,8 +122,7 @@ apt-get purge -y -qq talkies >/dev/null
 left="$(find / -xdev \( -path /proc -o -path /home -o -path /debs -o -path /tmp \) -prune -o \
   -iname "*talkies*" -print | grep -v '^/check-deb.sh$' || true)"
 [[ -z "$left" ]] || die "purge left $left"
-[[ "$(as_user sh -c 'cd ~ && find .local .config -type f -exec sha256sum {} +' | sort)" == "$MINE" ]] ||
-  die "the user's own files changed"
+kept_user_files
 
 printf '\nTalkies %s: %s MB to download, %s MB installed. Installs%s, runs, and leaves nothing behind.\n' \
   "$BUILD" "$(($(stat -c %s "$NEW") / 1000000))" "$(($(dpkg-deb -f "$NEW" Installed-Size) / 1000))" \

@@ -85,6 +85,7 @@ const S = {
   // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
   // service said it had when they were fetched.
   appLearned: [],
+  appLearnedRefused: 0, // how many fixes aren't to be suggested again
   appLearnedRevision: null, // the service's learned_revision the list was loaded at
   appLearnedLoading: false,
   // The folders whose projects' names dictation may use, and the one to ask about
@@ -126,6 +127,7 @@ const S = {
   // what is typed kept across redraws, and the service's complaints by field.
   tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
   writing: [],
+  meetingAnalysis: { preview: null, busy: false, error: "" },
   meeting: null, // the past meeting on its own page (meeting.js): { id, item, from, tab, … }
   returning: null, // where Back is taking the reader: { page, top, list, id }
   mtgShape: "",

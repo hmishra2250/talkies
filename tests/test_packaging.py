@@ -361,6 +361,9 @@ def test_packaging_stages_a_private_python_tree_even_through_a_uv_alias(tmp_path
     source.mkdir()
     (source / "lib").mkdir()
     (source / "lib" / "original").write_text("keep")
+    cache = source / "lib" / "__pycache__"
+    cache.mkdir()
+    (cache / "abc.cpython-312.opt-1.pyc").write_bytes(b"builder path")
     (source / "current").symlink_to("lib", target_is_directory=True)
     alias = tmp_path / "python-3.12"
     alias.symlink_to(source, target_is_directory=True)
@@ -368,6 +371,8 @@ def test_packaging_stages_a_private_python_tree_even_through_a_uv_alias(tmp_path
     command = [sys.executable, "-I", str(SCRIPTS / "stage-python.py"), str(alias), str(staged)]
     subprocess.run(command, check=True)
     assert not staged.is_symlink() and (staged / "current").is_symlink()
+    assert not (staged / "lib" / "__pycache__").exists()
+    assert (cache / "abc.cpython-312.opt-1.pyc").read_bytes() == b"builder path"
     (staged / "current" / "original").unlink()
     assert (source / "lib" / "original").read_text() == "keep"
     for name in ("package-macos.sh", "package-linux.sh"):

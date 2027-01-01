@@ -108,3 +108,45 @@ return ['them', 'you', 'mic', ''].map(speaker =>
         "Overlapping voices",
         "Nina",
     ]
+
+
+def test_a_word_said_over_a_sentence_is_marked_in_it_and_can_be_reviewed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const parts = [
+  {start: 0, end: 3, speaker: 'them', voice: 'them-1', text: "Okay so I'll send the"},
+  {start: 3, end: 3.5, speaker: 'them', attribution: 'overlap', text: '<signed>'},
+  {start: 3.5, end: 8, speaker: 'them', voice: 'them-1', text: 'contract on Friday.'},
+];
+await open(talk({segments: parts, voices: {'them-1': {name: 'Priya'}}}));
+const other = [...parts.slice(0, 2), {...parts[2], voice: 'them-2'}];
+return { html: html('mt-lines'), lines: drawn.paras.map(p => p.lines.map(l => l.n)),
+  cut: turnsOf(other, {}).length, compact: transcriptLines(parts, {}) };
+""",
+    )
+    assert result["lines"] == [[0, 1, 2]] and result["cut"] == 3
+    html = result["html"]
+    assert "Overlapping voices" not in html and html.count('class="who"') == 1
+    assert '<span data-line="1"><span class="aside"' in html and "&lt;signed&gt;</span>" in html
+    assert 'data-action="meeting-review-open" data-lines="1"' in html
+    assert result["compact"].count('<div class="ln') == 1
+    assert "&lt;signed&gt;</span> contract on Friday." in result["compact"]
+
+
+def test_a_whole_reply_in_a_language_without_spaces_is_a_turn_of_its_own(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const said = (text, first = "我们今天先看一下预算") => asidesOf([
+  {start: 0, end: 3, speaker: 'them', voice: 'them-1', text: first},
+  {start: 3, end: 3.5, speaker: 'them', attribution: 'overlap', text},
+  {start: 3.5, end: 8, speaker: 'them', voice: 'them-1', text: '然后再谈日期'},
+]).size;
+return [said('对对'), said('signed'), said('不行，这个合同我不会签'), said('ผมไม่เห็นด้วยกับเรื่องนี้'),
+  said('不行。'), said('क्या॥'), said('对对', '先看预算。')];
+""",
+    )
+    assert result == [1, 1, 0, 0, 0, 0, 0]

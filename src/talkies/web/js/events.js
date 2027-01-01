@@ -12,6 +12,7 @@ async function onClick(event) {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
+  if (action.startsWith("meeting-analysis-")) return void await meetingAnalysisAction(action.slice("meeting-analysis-".length));
   if (action === "keys") return void talkiesCommand("keys");
   if (action.startsWith("move-")) {
     await moveAction(action, target);
@@ -409,6 +410,12 @@ async function onClick(event) {
     case "app-learn-add":
     case "app-learn-dismiss":
       await answerAppLearned(Number(target.dataset.index), action === "app-learn-add", target.dataset.list);
+      break;
+    case "app-learn-never":
+      await answerAppLearned(Number(target.dataset.index), false, "", true);
+      break;
+    case "app-learn-again":
+      await offerAppLearnedAgain();
       break;
     case "learn-dismiss":
       S.learned = null;
@@ -1046,7 +1053,7 @@ function onChange(event) {
     const value = event.target.value;
     const name = S.destinations.find((d) => d.id === event.target.dataset.id)?.name || "It";
     changeDestination({ action: "auto", id: event.target.dataset.id, on: Boolean(value), parts: value ? value.split(",") : undefined }, () =>
-      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after each write-up` : `${name} gets meetings only when you press Send`,
+      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after a write-up you ask for` : `${name} gets meetings only when you press Send`,
     );
     return;
   }

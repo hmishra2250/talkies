@@ -8,8 +8,8 @@ as it was or the new text with the old one beside it.
 
 Which one is kept: the text from before the first of several new transcriptions, so that trying one
 mode after another never loses it; but a text the user has corrected always, in place of any other.
-A meeting keeps none: its lines, voices and names hang together, and only the user can say which of
-them to keep. It asks before a corrected transcript is replaced, and says it can't be put back.
+A meeting keeps its timed lines and speaker names with each version so restoring words also
+restores their attribution. Voiceprints and temporary processing state are never archived.
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ WITH_THE_MODE = ("dictation_mode",)
 CORRECTED = "You corrected this text: Talkies replaces it only when you say so"
 MAX_VERSIONS = 5
 NONE_KEPT = "There is no earlier text of this one"
+# These belong to the transcript revision, while notes and privacy belong to the item.
+MEETING_REVISION = frozenset({"voices", "voices_status", "voices_error", "voice_hints"})
 CHANGED = "It has changed since this page showed it. Look at it again, then press the button"
 
 
@@ -94,11 +96,7 @@ def replaced(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any] | 
     """What to keep as ``before`` when a new transcription replaces ``row``'s text. ``kept``: the
     metadata that stays with the item whatever its text is."""
 
-    if (
-        row["mode"] == "meeting"
-        or (row["status"] == "failed" and not delivery_failed(row))
-        or metadata_of(row).get("redacted")
-    ):
+    if (row["status"] == "failed" and not delivery_failed(row)) or metadata_of(row).get("redacted"):
         return None
     older = metadata_of(row).get("before")
     if isinstance(older, dict) and not corrected(row):
@@ -118,7 +116,7 @@ def put_back(row: Mapping[str, Any], kept: Collection[str], version: str = "") -
 
     about = metadata_of(row)
     before = about.get("before")
-    if row.get("mode") == "meeting" or about.get("redacted"):
+    if about.get("redacted"):
         raise ValueError(NONE_KEPT)
     if not isinstance(before, dict) or not isinstance(before.get("text"), str):
         raise ValueError(NONE_KEPT)
@@ -129,6 +127,8 @@ def put_back(row: Mapping[str, Any], kept: Collection[str], version: str = "") -
             raise ValueError(CHANGED)
     else:
         selected = before
+    if row.get("mode") == "meeting" and not _meeting_version(selected):
+        raise ValueError(NONE_KEPT)
     now = _candidates(_of(row, kept), [value for value in choices if _key(value) != _key(selected)])
     if not before.get("newer"):
         now["newer"] = True
@@ -142,13 +142,45 @@ def put_back(row: Mapping[str, Any], kept: Collection[str], version: str = "") -
 
 def _of(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any]:
     stays = {*kept, "before"} - {*WITH_THE_MODE}
+    meeting = row.get("mode") == "meeting"
+    if meeting:
+        stays -= MEETING_REVISION
+        stays.update({"voices_audio", "voices_progress", "voice_hints"})
+    metadata = {key: value for key, value in metadata_of(row).items() if key not in stays}
+    if meeting and metadata.get("voices_status") == "working":
+        metadata["voices_status"] = "failed"
+        metadata["voices_error"] = "Speaker analysis was interrupted. Run it again."
+    if meeting and isinstance(metadata.get("voices"), dict):
+        metadata["voices"] = {
+            key: {field: value for field, value in voice.items() if field != "embedding"}
+            for key, voice in metadata["voices"].items()
+            if isinstance(voice, dict)
+        }
     return {
+        **({"mode": "meeting"} if meeting else {}),
         "saved_at": datetime.now(UTC).isoformat(),
         "text": row["text"],
         "raw_text": row["raw_text"],
         "edited_at": row["edited_at"],
-        "metadata": {key: value for key, value in metadata_of(row).items() if key not in stays},
+        "metadata": metadata,
     }
+
+
+def _meeting_version(value: Mapping[str, Any]) -> bool:
+    """Only complete meeting snapshots produced with a timeline may be restored."""
+
+    if value.get("mode") != "meeting" or (
+        value.get("raw_text") is not None and not isinstance(value.get("raw_text"), str)
+    ):
+        return False
+    metadata = value.get("metadata")
+    if not isinstance(metadata, dict) or metadata.get("redacted"):
+        return False
+    segments = metadata.get("segments")
+    return segments is None or (
+        isinstance(segments, list)
+        and all(isinstance(line, dict) and isinstance(line.get("text"), str) for line in segments)
+    )
 
 
 def for_window(before: Any) -> dict[str, Any] | None:

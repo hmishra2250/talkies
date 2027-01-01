@@ -16,6 +16,7 @@ import pytest
 from test_service import service
 
 from talkies import daemon, decode, files
+from talkies.meeting_time import dated_title
 
 RATE = 16000
 
@@ -56,7 +57,9 @@ def talkies(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(instance, "model_ready", lambda: True)
     instance.length = 50.0
 
-    def to_wav(source: Path, target: Path, *, max_seconds, progress, started) -> float:
+    def to_wav(
+        source: Path, target: Path, *, max_seconds, progress, started, recorded=None
+    ) -> float:
         assert source.read_bytes().startswith(b"sound")
         started(lambda: None)
         progress(1.0, 2.0)
@@ -108,7 +111,8 @@ def test_a_file_joins_history_under_its_name(talkies) -> None:
     # Nobody's side of a call.
     assert {line["speaker"] for line in metadata["segments"]} == {None}
     note = Path(row["note_path"]).read_text()
-    assert note.startswith("# Interview with Asha\n\n- Added: ")
+    heading = dated_title("Interview with Asha", row["created_at"])
+    assert note.startswith(f"# {heading}\n\n- Added: ")
     assert "- File: Interview with Asha.mp4\n" in note
     assert "[00:00] This is piece 1." in note
     # Pieces of at most 25 s, together the whole file.
@@ -126,6 +130,56 @@ def test_the_sound_goes_when_meetings_keep_none(talkies) -> None:
     assert row["audio_path"] is None
     assert "Audio:" not in Path(row["note_path"]).read_text()
     assert list((talkies.files.folder.parent / "recordings").glob("*.wav")) == []
+
+
+@pytest.mark.parametrize("voices", [False, True])
+def test_file_analysis_is_queued_once_after_its_speakers_finish(
+    talkies, monkeypatch, voices
+) -> None:
+    monkeypatch.setattr(talkies, "_can_separate_voices", lambda _segments: voices)
+    events = []
+
+    def separate(_service, key, _sound):
+        events.append(("voices", key))
+
+    def analyze(key):
+        assert job(talkies, added)["state"] == "done"
+        assert key not in talkies._separating
+        events.append(("analysis", key))
+
+    monkeypatch.setattr(files, "_tell_voices_apart", separate)
+    monkeypatch.setattr(talkies, "_auto_analyze_meeting", analyze, raising=False)
+    # _run starts before add returns, so keep it behind this event until the job is known.
+    ready = threading.Event()
+    talkies.transcriber.before = lambda: ready.wait(5)
+    added = add(talkies)
+    ready.set()
+    done = finished(talkies, added)
+    key = done["transcript_id"]
+    wait(lambda: events and events[-1] == ("analysis", key))
+    assert events == ([("voices", key)] if voices else []) + [("analysis", key)]
+
+
+def test_failed_file_import_never_queues_analysis(talkies, monkeypatch) -> None:
+    queued = []
+    monkeypatch.setattr(talkies, "_auto_analyze_meeting", queued.append, raising=False)
+
+    def fails():
+        raise RuntimeError("No transcription")
+
+    talkies.transcriber.before = fails
+    assert finished(talkies, add(talkies))["state"] == "failed"
+    assert queued == []
+
+
+def test_failed_analysis_enqueue_keeps_the_completed_file(talkies, monkeypatch) -> None:
+    def fails(_key):
+        raise RuntimeError("Queue unavailable")
+
+    monkeypatch.setattr(talkies, "_auto_analyze_meeting", fails, raising=False)
+    done = finished(talkies, add(talkies))
+    assert done["state"] == "done" and not done["error"]
+    assert talkies.store.get(done["transcript_id"])["status"] == "saved"
 
 
 @pytest.mark.parametrize("keep", [True, False])
@@ -441,3 +495,101 @@ def test_no_file_is_taken_just_before_an_update_quits_talkies(talkies) -> None:
     assert talkies.handle({"command": "hold_for_update"})["held"] is True
     with pytest.raises(files.FileError, match="updated"):
         talkies.files.add("a.mp4", 100)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_E3494821-DF91-4C8B-BB58-E0B05A9F8310.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 (1).wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 2.wav",
+    ],
+)
+def test_phone_upload_preserves_start_and_is_private(talkies, name):
+    from datetime import datetime
+
+    from talkies.store import is_private
+
+    done = finished(talkies, add(talkies, name))
+    assert done["state"] == "done", done
+    assert done["name"] == name
+    row = talkies.store.get(done["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert is_private(row)
+    assert metadata["title"] == "Phone recording"
+    assert metadata["file"]["name"] == name
+    assert datetime.fromisoformat(row["created_at"]) == datetime.fromisoformat(
+        "2026-03-05T11:10:00+00:00"
+    )
+    assert (
+        Path(row["note_path"])
+        .read_text()
+        .startswith("# Phone recording · Mar 5, 2026, 6:10 AM EST\n\n- Recorded: ")
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Talkies_20990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_19990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260230T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T251000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav.exe",
+        "My Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.mp3",
+    ],
+)
+def test_only_valid_native_phone_export_times_override_the_clock(name):
+    assert files.phone_recording_time(name) is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 copy.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 (copy).wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310-1.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.WAV",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.m4a",
+        "Copy of Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+    ],
+)
+def test_a_copied_or_converted_phone_recording_stays_private(talkies, name):
+    from talkies.store import is_private
+
+    done = finished(talkies, add(talkies, name))
+    assert done["state"] == "done" and done["private"]
+    assert is_private(talkies.store.get(done["transcript_id"]))
+    other = finished(talkies, add(talkies, "Talkies_notes.wav"))
+    assert not other["private"] and not is_private(talkies.store.get(other["transcript_id"]))
+
+
+def test_phone_upload_prefers_valid_embedded_time(talkies, monkeypatch):
+    from datetime import datetime
+
+    decode = files.decode.to_wav
+    made = datetime.fromisoformat("2026-03-05T11:00:00+00:00")
+
+    def dated(source, target, **kwargs):
+        kwargs["recorded"](made)
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr(files.decode, "to_wav", dated)
+    name = "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    done = finished(talkies, add(talkies, name))
+    assert done["state"] == "done", done
+    row = talkies.store.get(done["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == made
+
+
+def test_phone_clock_skew_cannot_make_the_recording_public(talkies):
+    from talkies.store import is_private
+
+    name = "Talkies_20990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    done = finished(talkies, add(talkies, name))
+    row = talkies.store.get(done["transcript_id"])
+    assert is_private(row)
+    assert not row["created_at"].startswith("2099")

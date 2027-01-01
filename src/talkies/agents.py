@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import agent_waiting, place, terminals
+from . import agent_waiting, apps, place, terminals, wayland
 from .menu_rows import cut
 from .platform import IS_MACOS
 from .project_folder import Process, Processes, system_processes
@@ -432,6 +432,10 @@ class Agents:
             message, detail = f"{one.name} is in tmux", "No window shows its session"
         elif reached.trouble == terminals.STAYED:
             message, detail = f"{one.name} is in {app}", f"{app} didn’t come to the front"
+        elif reached.trouble == terminals.NO_WINDOW and not apps.available():
+            message, detail = f"{one.name} is waiting", "To be taken there, install xdotool"
+            if wayland.is_wayland():
+                detail = "Talkies can’t switch apps on Wayland"
         elif reached.trouble == terminals.NO_WINDOW:
             message, detail = f"Couldn’t find {one.name}", "Its window isn’t known"
         self._say({"kind": KIND, "message": message, "detail": detail, "auto_hide_ms": HERE_MS})

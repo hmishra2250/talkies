@@ -83,19 +83,18 @@ TRAY_SERVICE = "talkies-tray.service"
 def tray_service_text(command: list[str] | None = None) -> str:
     """The systemd user unit that runs ``command tray``: Talkies' icon in the top bar.
 
-    A unit of its own, not a thread of the daemon: the daemon's Python has no PyGObject, and
-    apart, the icon outlives a daemon restart (showing that Talkies isn't running meanwhile).
-    Like the daemon's unit it starts and stops with the desktop session, and systemd restarts
-    it if it crashes. scripts/package-linux.sh writes the packaged copy with
-    ``/usr/bin/talkies``.
+    The daemon's Python has no PyGObject, so the icon needs a separate process. Bind its
+    lifetime to the service. Enabling it also starts it with a replacement service after
+    a crash. scripts/package-linux.sh writes the packaged copy with ``/usr/bin/talkies``.
     """
 
     command = command or python_command("talkies")
     executable = " ".join(shlex.quote(part) for part in [*command, "tray"])
     return f"""[Unit]
 Description=Talkies icon in the top bar
-PartOf=graphical-session.target
-After=graphical-session.target
+PartOf=graphical-session.target talkies.service
+BindsTo=talkies.service
+After=graphical-session.target talkies.service
 
 [Service]
 Type=simple
@@ -104,7 +103,7 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=graphical-session.target talkies.service
 """
 
 

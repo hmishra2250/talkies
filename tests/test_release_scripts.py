@@ -3,6 +3,7 @@ pretend gh: nothing here reaches GitHub or a keychain."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import shutil
@@ -45,9 +46,22 @@ def _module(name: str):
 def files(tmp_path) -> Path:
     folder = tmp_path / "files"
     folder.mkdir()
-    for name in ("Talkies-0.1.0+9.gabc-arm64-adhoc.dmg", "talkies_0.1.0+9.gabc_amd64.deb"):
+    for name in (
+        "Talkies-0.1.0+9.gabc-arm64.dmg",
+        "talkies_0.1.0+9.gabc_amd64.deb",
+        "talkies_local-0.1.0-py3-none-any.whl",
+        "Talkies-constraints.txt",
+        "THIRD-PARTY-LICENCES-mac.txt",
+        "THIRD-PARTY-LICENCES-ubuntu.txt",
+        "sbom.cdx.json",
+    ):
         (folder / name).write_text("package")
-    (folder / "SHA256SUMS.txt").write_text("sums")
+    (folder / "SHA256SUMS.txt").write_text(
+        "".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+            for path in sorted(folder.iterdir())
+        )
+    )
     return folder
 
 
@@ -61,15 +75,16 @@ def github(tmp_path):
     bin_.mkdir()
     gh = bin_ / "gh"
     gh.write_text(
-        '#!/bin/bash\n[[ "$2" == view ]] && { [[ -n "$STATE" ]] && echo "$STATE"; exit; }\n'
+        '#!/bin/bash\n[[ "$*" == *"--json assets"* ]] && { printf "%s\\n" $ASSETS; exit; }\n'
+        '[[ "$2" == view ]] && { [[ -n "$STATE" ]] && echo "$STATE"; exit; }\n'
         f'printf "%s\\n" "$*" >> "{said}"\n'
     )
     gh.chmod(0o755)
 
-    def run(state: str | None, tag: str, folder: Path) -> tuple[int, str]:
+    def run(state: str | None, tag: str, folder: Path, assets: str = "") -> tuple[int, str]:
         said.write_text("")
-        path = f"{bin_}:{os.environ['PATH']}"
-        done = _script("release-draft.sh", tag, folder, "notes.md", STATE=state or "", PATH=path)
+        about = {"STATE": state or "", "ASSETS": assets, "PATH": f"{bin_}:{os.environ['PATH']}"}
+        done = _script("release-draft.sh", tag, folder, "notes.md", **about)
         return done.returncode, said.read_text()
 
     return run
@@ -93,7 +108,7 @@ def test_a_release_tag_names_the_version_in_the_code(tag, accepted) -> None:
 def test_a_new_release_is_only_ever_a_draft(github, files) -> None:
     code, said = github(None, "v0.1.0", files)
     assert code == 0 and said.startswith("release create v0.1.0 --draft --verify-tag --title")
-    assert "--prerelease" not in said and "adhoc.dmg" in said
+    assert "--prerelease" not in said and "arm64.dmg" in said
     code, said = github(None, "v0.1.0-preview.3", files)
     assert code == 0 and "--draft --verify-tag --prerelease --title Talkies 0.1.0 preview 3" in said
 
@@ -102,6 +117,18 @@ def test_a_draft_gets_the_new_files_and_keeps_its_notes(github, files) -> None:
     code, said = github("true", "v0.1.0", files)
     assert code == 0 and said.startswith("release upload v0.1.0 --clobber")
     assert "notes" not in said
+
+
+def test_a_draft_loses_the_packages_of_an_earlier_build(github, files) -> None:
+    """The tag was moved to a fixed commit: the updater takes the first package it finds."""
+
+    old = ["Talkies-0.1.0+8.gold-arm64.dmg", "talkies_0.1.0+8.gold_amd64.deb"]
+    kept = ["Talkies-0.1.0+9.gabc-arm64.dmg", "SHA256SUMS.txt", "added-by-hand.pdf"]
+    code, said = github("true", "v0.1.0", files, " ".join([*old, *kept]))
+    assert code == 0
+    *deleted, upload = said.splitlines()
+    assert deleted == [f"release delete-asset v0.1.0 {name} --yes" for name in old]
+    assert upload.startswith("release upload v0.1.0 --clobber")
 
 
 def test_a_published_release_is_never_touched(github, files) -> None:
@@ -127,6 +154,15 @@ def test_nothing_is_drafted_before_the_mac_app_was_opened() -> None:
     assert "    needs: [macos, opens, linux]\n" in draft
     for job in ("macos", "opens", "linux"):
         assert f"needs.{job}.result == 'success'" in draft
+
+
+def test_a_draft_takes_only_the_packages_of_its_run() -> None:
+    """ci.yml runs as part of the release, and its screenshots and logs are of the same run."""
+
+    draft = (ROOT / ".github/workflows/release.yml").read_text().split("\n  draft:\n")[1]
+    downloads = draft.split("uses: actions/download-artifact@")[1:]
+    names = [step.split("      - ")[0].split("name: ")[1].split("\n")[0] for step in downloads]
+    assert names == ["mac", "ubuntu"]
 
 
 @pytest.fixture
@@ -308,6 +344,15 @@ def test_a_release_without_checksums_is_not_drafted(github, files) -> None:
     assert github(None, "v0.1.0", files) == (1, "")
 
 
+def test_a_changed_release_never_reaches_github(github, files) -> None:
+    (files / "talkies_0.1.0+9.gabc_amd64.deb").write_text("changed after checking")
+    assert github(None, "v0.1.0", files) == (1, "")
+
+
+def test_packages_cannot_be_drafted_under_another_version(github, files) -> None:
+    assert github(None, "v0.2.0", files) == (1, "")
+
+
 def test_without_signing_secrets_the_build_is_ad_hoc_and_with_some_it_stops(tmp_path) -> None:
     keychain = tmp_path / "keychain"
     none = _script("release-keychain.sh", keychain)
@@ -391,6 +436,9 @@ def test_the_licence_list_names_each_package_and_library_and_reports_the_unknown
     libs.mkdir()
     for name in ("libavcodec-1a2b3c4d.so.62.28.103", "libdav1d.7.dylib", "libmystery.so.1"):
         (libs / name).write_text("")
+    fonts = site / "talkies/web/fonts"
+    fonts.mkdir(parents=True)
+    (fonts / "FunnelDisplay-OFL.txt").write_text("The font may be used freely.")
     output = tmp_path / "licences.txt"
     assert licences.write(site, output) == ["av.libs/libmystery.so.1"]
     text = output.read_text()
@@ -398,6 +446,23 @@ def test_the_licence_list_names_each_package_and_library_and_reports_the_unknown
     assert "beta 2.0: BSD License" in text and "gamma 3.0: not stated" in text
     assert "libavcodec-1a2b3c4d.so.62.28.103: FFmpeg, LGPL" in text and "dav1d, BSD-2" in text
     assert "talkies-local" not in text
+    assert "Funnel Display: OFL-1.1" in text and "The font may be used freely." in text
+
+    runtime = tmp_path / "runtime/licenses"
+    (runtime / "ggml").mkdir(parents=True)
+    (runtime / "ggml/LICENSE").write_text("As is, says ggml.")
+    licences.add(output, "Native runtime", runtime)
+    assert output.read_text().startswith(text)
+    assert "Native runtime: ggml/LICENSE" in output.read_text()
+    assert "As is, says ggml." in output.read_text()
+    with pytest.raises(SystemExit, match="No licences"):
+        licences.add(output, "Nothing", tmp_path / "missing")
+
+
+def test_the_mac_package_lists_the_licences_of_what_it_adds_later() -> None:
+    script = (ROOT / "scripts/package-macos.sh").read_text()
+    staged = script.index("stage_bundle_runtime(Path")
+    assert staged < script.index("scripts/licences.py --add") < script.index("SIGN=(codesign")
 
 
 def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -> None:

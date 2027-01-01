@@ -3,6 +3,7 @@ package's own statement and texts, and the libraries inside the wheels, which on
 names tell of. Both package scripts put the result in the package; the release has it as a file.
 
     python -I scripts/licences.py SITE_PACKAGES OUTPUT
+    python -I scripts/licences.py --add OUTPUT NAME FOLDER    what was put in later, with its texts
 """
 
 from __future__ import annotations
@@ -55,6 +56,22 @@ def library(name: str) -> str:
     return next((what for known, what in LIBRARIES.items() if re.fullmatch(known, stem)), "")
 
 
+def _text(title: str, path: Path) -> list[str]:
+    text = path.read_text("utf-8", errors="replace").strip()
+    return ["", "=" * 78, title, "=" * 78, "", text]
+
+
+def add(output: Path, name: str, folder: Path) -> None:
+    """Add what isn't a Python package: every licence in ``folder``, and there must be one."""
+
+    found = sorted(path for path in folder.rglob("*") if path.is_file())
+    if not found:
+        raise SystemExit(f"No licences in {folder}")
+    with output.open("a", encoding="utf-8") as file:
+        for path in found:
+            file.write("\n".join(_text(f"{name}: {path.relative_to(folder)}", path)) + "\n")
+
+
 def write(packages: Path, output: Path) -> list[str]:
     """Returns the shared libraries it couldn't name."""
 
@@ -94,13 +111,19 @@ def write(packages: Path, output: Path) -> list[str]:
         for path in sorted(info.rglob("*")):
             if path.is_file() and TEXTS.search(path.name) and path.suffix not in {".py", ".pyc"}:
                 title = f"{name} {version}: {path.relative_to(info)}"
-                text = path.read_text("utf-8", errors="replace").strip()
-                texts += ["", "=" * 78, title, "=" * 78, "", text]
+                texts += _text(title, path)
+    out += ["", "FONTS", ""]
+    for path in sorted((packages / "talkies/web/fonts").glob("*-OFL.txt")):
+        family = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", path.name.removesuffix("-OFL.txt"))
+        out.append(f"{family}: OFL-1.1")
+        texts += _text(family, path)
     output.write_text("\n".join([*out, *texts]) + "\n", encoding="utf-8")
     return unknown
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--add":
+        sys.exit(add(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])))
     unknown = write(Path(sys.argv[1]), Path(sys.argv[2]))
     if unknown:
         print("Libraries scripts/licences.py doesn't know:", *unknown, sep="\n  ", file=sys.stderr)

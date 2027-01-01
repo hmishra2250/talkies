@@ -1,13 +1,16 @@
 """Turning voice memory off stops recognition and saved voiceprints, not speaker labels."""
 
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from test_service import _meeting_with_voices, service
+from test_service import _meeting_with_voices, _per_channel, service
 
+from talkies.finishing import follow_up
 from talkies.live_speakers import LiveSpeakers, carry_live_names
 from talkies.recording import ActiveRecording
 
@@ -46,6 +49,26 @@ def test_live_speakers_use_the_users_profile_only_with_memory_on(tmp_path, monke
     assert active.speakers is speakers
     assert speakers.you == ([1.0, 0.0] if remember else None)
     assert ("you" in looked) == remember
+
+
+def test_forgetting_a_person_during_live_start_does_not_keep_a_stale_profile(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    meeting = _meeting_with_voices(instance)
+    instance.name_voice("them-1", "Priya", meeting)
+    active = SimpleNamespace(path=tmp_path / "meeting.wav", known_voices=None, speakers=None)
+    instance.active = active
+
+    def start():
+        assert instance.forget_person("Priya")["people"] == []
+
+    speakers = SimpleNamespace(you=None, start=start)
+    monkeypatch.setattr(instance, "_live_speakers_on", lambda: True)
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", lambda _path: speakers)
+    instance._tell_apart_live(active)
+    assert active.speakers is speakers
+    assert active.known_voices == {}
+    assert instance.store.voice_samples("them") == []
 
 
 @pytest.mark.parametrize("remember", [False, True])
@@ -317,3 +340,245 @@ def test_forgetting_a_person_named_you_preserves_the_owner_enrollment(tmp_path, 
     assert response["ok"] and response["forgotten"] == 1
     assert response["your_voice"] == {"samples": 1, "seconds": 40}
     assert response["people"] == [] and response["remember"] is True
+
+
+def test_forgetting_a_person_waits_for_an_inflight_match_before_removing_samples(
+    tmp_path, monkeypatch
+):
+    from talkies import diarize
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    original = _meeting_with_voices(instance)
+    instance.name_voice("them-1", "Priya", original)
+    meeting = _meeting_with_voices(instance)
+    recognised = threading.Event()
+    finish_match = threading.Event()
+    forget_checkpoint = threading.Event()
+    forgetting = []
+    lock = instance._voices_lock
+
+    class ObservedLock:
+        def __enter__(self):
+            if forgetting and threading.get_ident() == forgetting[0]:
+                forget_checkpoint.set()
+            return lock.__enter__()
+
+        def __exit__(self, *args):
+            return lock.__exit__(*args)
+
+    monkeypatch.setattr(instance, "_voices_lock", ObservedLock())
+    recognise = diarize.recognise
+    forget = instance.store.forget_person
+
+    def recognise_after_loading(voices, known):
+        assert "priya" in known
+        recognised.set()
+        assert finish_match.wait(5)
+        return recognise(voices, known)
+
+    def forget_samples(name):
+        result = forget(name)
+        forget_checkpoint.set()
+        return result
+
+    def forget_person():
+        forgetting.append(threading.get_ident())
+        return instance.forget_person("Priya")
+
+    monkeypatch.setattr(diarize, "recognise", recognise_after_loading)
+    monkeypatch.setattr(instance.store, "forget_person", forget_samples)
+    found = {"turns": [[2, 4, 1]], "voices": {"1": {"seconds": 60, "embedding": [1.0, 0.0]}}}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        matching = pool.submit(
+            instance._label_voices, meeting, found, None, None, time.perf_counter()
+        )
+        try:
+            assert recognised.wait(5)
+            removed = pool.submit(forget_person)
+            assert forget_checkpoint.wait(5)
+        finally:
+            finish_match.set()
+        assert matching.result(timeout=5)["ok"]
+        assert removed.result(timeout=5)["ok"]
+
+    assert instance.store.voice_samples("them") == []
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["voices"]["them-1"]["name"] == "Priya"
+
+
+def _typed_during_the_call(instance, **about) -> int:
+    """A meeting just saved, its voices told apart live and "Priya" typed for the first."""
+
+    meeting = _meeting_with_voices(instance)
+    lines = [
+        {"start": 0, "end": 60, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+        {"start": 60, "end": 120, "text": "Morning.", "speaker": "them", "voice": "them-2"},
+    ]
+    voices = {
+        "them-1": {"name": "Priya", "seconds": 60, "embedding": [1.0, 0.0], "live": True},
+        "them-2": {"name": None, "seconds": 60, "embedding": [0.0, 1.0], "live": True},
+    }
+    instance.store.update_metadata(meeting, {"segments": lines, "voices": voices, **about})
+    return meeting
+
+
+TOLD_APART = {
+    "turns": [[0, 60, 1], [60, 120, 2]],
+    "voices": {
+        "1": {"seconds": 60, "embedding": [1.0, 0.0]},
+        "2": {"seconds": 60, "embedding": [0.0, 1.0]},
+    },
+}
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("status", ["working", "failed"])
+def test_a_person_forgotten_before_a_call_is_told_apart_is_not_learned_from_it(
+    tmp_path, monkeypatch, status, known
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    if known:
+        instance.name_voice("them-1", "Priya", _meeting_with_voices(instance))
+    meeting = _typed_during_the_call(instance, voices_status=status)
+    assert instance.forget_person(" priya ")["people"] == []
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    assert instance.store.voice_samples("them") == [] and instance.people()["people"] == []
+    voices = json.loads(instance.store.get(meeting)["metadata_json"])["voices"]
+    assert voices["them-1"]["name"] == "Priya"  # the meeting keeps the name
+    # Named again by the user, she is known again.
+    instance.name_voice("them-1", "Priya", meeting)
+    assert [sample["name"] for sample in instance.store.voice_samples("them")] == ["Priya"]
+
+
+def test_a_name_given_again_after_forgetting_is_learned_when_told_apart(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    meeting = _typed_during_the_call(instance)
+    instance.forget_person("Priya")
+    instance.name_voice("them-1", "Priya", meeting)
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    assert [sample["name"] for sample in instance.store.voice_samples("them")] == ["Priya"]
+
+
+def test_a_person_forgotten_while_the_meeting_was_being_saved_is_marked_in_it(
+    tmp_path, monkeypatch
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    meeting = _typed_during_the_call(instance)
+    speakers = LiveSpeakers(tmp_path / "meeting.wav")
+    speakers.names["them-1"] = "Priya"
+    speakers.forget("Priya")
+    follow_up(
+        SimpleNamespace(
+            service=instance,
+            mode="meeting",
+            cancelled=True,
+            active=SimpleNamespace(speakers=speakers),
+        ),
+        SimpleNamespace(path=tmp_path / "meeting.wav"),
+        SimpleNamespace(text="Hi. Morning."),
+        SimpleNamespace(transcript_id=meeting, separating=False, audio=tmp_path / "meeting.wav"),
+        SimpleNamespace(route=None),
+    )
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    assert instance.store.voice_samples("them") == []
+
+
+def test_a_corrected_line_does_not_stop_its_speaker_being_recognised(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    instance.name_voice("them-1", "Priya", _meeting_with_voices(instance))
+    meeting = _meeting_with_voices(instance)
+    lines = [
+        {"start": 0, "end": 60, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+        {"start": 60, "end": 120, "text": "Morning.", "speaker": "them", "voice": "them-2"},
+        {"start": 120, "end": 125, "text": "Yes.", "speaker": "them", "voice": "them-1"},
+    ]
+    lines[2]["voice_corrected"] = True
+    voices = {
+        "them-1": {"name": None, "seconds": 60, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 60, "embedding": [0.0, 1.0]},
+    }
+    instance.store.update_metadata(meeting, {"segments": lines, "voices": voices})
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    after = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert [line["voice"] for line in after["segments"]] == ["them-1", "them-2", "them-1"]
+    assert after["voices"]["them-1"]["name"] == "Priya"
+    assert after["voices"]["them-1"]["named_by"] == "voice"
+
+
+def test_a_corrected_line_does_not_teach_one_persons_voice_as_anothers(tmp_path, monkeypatch):
+    """Told apart again, only Bob is heard, and his print is like Priya's short one."""
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    voices = {
+        "them-1": {"name": None, "seconds": 300, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 35, "embedding": [0.85, 0.527]},
+    }
+    said = [("them-1", 0), ("them-2", 100), ("them-1", 110)]
+    meeting = instance.store.save(
+        mode="meeting",
+        text="Words here. Words here. Words here.",
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "segments": [
+                {"start": at, "end": at + 9, "text": "Words here.", "speaker": "them"}
+                | {"voice": voice}
+                | ({"voice_corrected": True} if voice == "them-2" else {})
+                for voice, at in said
+            ],
+            "voices": voices,
+        },
+    )
+    instance.name_voice("them-1", "Bob", meeting)
+    instance.name_voice("them-2", "Priya", meeting)
+    found = {
+        "turns": [[0, 120, 1]],
+        "voices": {"1": {"seconds": 310, "embedding": [1.0, 0.0]}},
+    }
+    assert instance._label_voices(meeting, found, None, None, time.perf_counter())["ok"]
+    saved = json.loads(instance.store.get(meeting)["metadata_json"])
+    names = [saved["voices"][line["voice"]]["name"] for line in saved["segments"]]
+    assert names == ["Bob", "Priya", "Bob"]
+    learned = {one["name"]: one["embedding"] for one in instance.store.voice_samples("them")}
+    assert learned["Bob"] == pytest.approx([1.0, 0.0])
+    assert learned["Priya"] == pytest.approx([0.85, 0.527])
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_a_person_named_in_one_file_is_known_in_the_next(tmp_path, monkeypatch, remember):
+    """README.md says so, for those who turned voice memory on."""
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = remember
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
+    heard = {}
+    monkeypatch.setattr(
+        "talkies.daemon.diarize.run_channels", _per_channel(lambda _path, *, channel: heard)
+    )
+
+    def add(embedding):
+        line = {"start": 4.0, "end": 7.0, "text": "Morning.", "speaker": None}
+        number = instance.store.save(
+            mode="meeting",
+            text="Morning.",
+            audio_path=None,
+            note_path=None,
+            metadata={"file": {"name": "site.m4a", "bytes": 9}, "segments": [line]},
+        )
+        voice = {"seconds": 90.0, "embedding": embedding}
+        heard.update(turns=[[4.0, 7.0, 1]], voices={"1": voice})
+        instance._separate_voices(number, tmp_path / "x.wav")
+        return number
+
+    first = add([1.0, 0.0, 0.0])
+    name = {"command": "name_voice", "transcript_id": first, "voice": "them-1", "name": "Priya"}
+    assert instance.handle(name)["ok"]
+    metadata = json.loads(instance.store.get(add([0.96, 0.28, 0.0]))["metadata_json"])
+    assert (metadata["voices"]["them-1"].get("name") == "Priya") is remember

@@ -116,7 +116,7 @@ def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
     # A port Talkies used before may be another program's now: the window asks the address's
     # health check first, and shows Talkies as not responding when the answer isn't Talkies'.
     source = macos_window._source().decode()
-    assert "let ok = await Self.isDashboard(base)" in source
+    assert "let ok = await Self.isDashboard(base, token: key)" in source
     assert 'base.appendingPathComponent("api/health")' in source
     # It must prove it holds this launch's key: the HMAC of a fresh nonce, no redirects.
     assert "HMAC<SHA256>.isValidAuthenticationCode(" in source
@@ -124,7 +124,8 @@ def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
     assert 'Data((nonce + ":" + String(port)).utf8)' in source
     assert "completionHandler(nil)" in source and "delegate: refuse" in source
     assert 'statePath("dashboard-token")' in source
-    assert "guard ok else {" in source and "self.offline()" in source
+    assert "guard ok, let token = key, Self.token() == token" in source
+    assert "Self.dashboardBase() == base else {" in source and "self.offline()" in source
     # A page queued for an earlier load isn't replayed over this one.
     assert "pending = nil  // this load shows `page`" in source
 
@@ -348,7 +349,8 @@ def test_access_sheet_blocks_native_navigation_and_resets_for_a_new_page() -> No
     # Closing the checklist restores the same controls; a new page cannot inherit a lock.
     assert "self.accessSheet = accessSheet" in source
     assert "var chromeAside: Bool { aside || accessSheet }" in source
-    assert ".disabled(bridge.accessSheet)" in source and ".disabled(blocked)" in source
+    assert ".disabled(bridge.accessSheet || bridge.engineStopped)" in source
+    assert ".disabled(blocked)" in source
     assert "postMessage({ accessSheet: false })" in source
     assert "        aside = false\n        accessSheet = false" in source
 

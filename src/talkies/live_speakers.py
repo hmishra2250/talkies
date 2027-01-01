@@ -346,6 +346,7 @@ class LiveSpeakers:
         self._recognition_stopped = False
         self.recognised: dict[str, dict[str, Any]] = {}  # voice -> named_by/suggestion fields
         self.cleared: set[str] = set()  # names the user took away: not recognised again
+        self.forgotten: set[str] = set()  # typed names whose voices aren't to be learned
         self.complete = False  # the process heard the whole recording and ended well
         self.sealed = False  # the meeting is being saved: names typed now would be lost
         self.prints: dict[int, list[float]] = {}  # Nemotron's column -> voiceprint
@@ -497,11 +498,13 @@ class LiveSpeakers:
             order.pop(self._user, None)
         voices: dict[str, Any] = {}
         for column, key in order.items():
+            name = self.names.get(key) or None
             voices[key] = {
-                "name": self.names.get(key) or None,
+                "name": name,
                 "seconds": round(talk.get(column, 0.0), 1),
                 "embedding": self.prints.get(column),
                 "live": True,
+                **({"forgotten": True} if name and name.casefold() in self.forgotten else {}),
             }
         with self._lock:
             if known and not self._recognition_stopped:
@@ -607,6 +610,7 @@ class LiveSpeakers:
             name = " ".join(str(name or "").split())[:60]
             if name:
                 self.names[voice] = name
+                self.forgotten.discard(name.casefold())  # named again since: known again
             else:
                 self.names.pop(voice, None)
                 self.cleared.add(voice)  # not named by voice again during this call
@@ -628,8 +632,8 @@ class LiveSpeakers:
             self.recognised.clear()
 
     def forget(self, name: str) -> None:
-        """A person forgotten during the call: no longer named or suggested by voice (a name
-        the user typed stays)."""
+        """A person forgotten during the call: no longer named or suggested by voice. A name
+        the user typed stays, but isn't learned from after the call."""
 
         folded = " ".join(name.split()).casefold()
         with self._lock:
@@ -638,6 +642,8 @@ class LiveSpeakers:
                 if str(said or "").casefold() == folded:
                     del self.recognised[key]
                     self.cleared.add(key)
+            if any(typed.casefold() == folded for typed in self.names.values()):
+                self.forgotten.add(folded)
 
     def seal(self) -> None:
         """The meeting is being saved with the names it has: no more names now."""
@@ -695,7 +701,8 @@ def carry_live_names(
     1.5 times the overlap of either competing match. Otherwise the name needs confirmation.
     A name remembered voices gave live is left to them to give again.
     Only new names typed during the call are returned for learning. Restoring a name from
-    an earlier saved pass must not re-enrol a forgotten person.
+    an earlier saved pass must not re-enrol a forgotten person, nor must a name typed before
+    the user forgot that person's voice ("forgotten", TalkiesService.forget_person).
     """
 
     typed = {
@@ -769,7 +776,7 @@ def carry_live_names(
         if new not in out or out[new].get("name") or new in carried or old in given:
             continue
         out[new]["name"] = typed[old]
-        if live_voices[old].get("live"):
+        if live_voices[old].get("live") and not live_voices[old].get("forgotten"):
             carried.add(new)
         given.add(old)
     return out, carried

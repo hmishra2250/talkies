@@ -38,7 +38,9 @@ const SWITCHES = [
   ["keep_note_audio", "Keeps voice note audio", "Beside the note’s text, to listen to again", "recordings"],
   ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
   ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "transcript"],
-  ["separate_channels", "Transcribes your mic and the call separately", "Keeps more of two people talking at once. Takes about 1.6× the processing time", "transcript"],
+  ["separate_channels", "Transcribe your mic and the call separately", "Keep more of what people say at the same time. Processing the entire call takes about 1.6× as long.", "transcript"],
+  ["adaptive_channels", "Only during interruptions (beta)", "Separate the tracks when voices overlap. If Talkies detects echo, it switches back to mixed audio.", "transcript"],
+  ["auto_analyze_meetings", "Analyze new meetings automatically", "Writes summaries, decisions and action items after a meeting, private ones too, with a local model: the one you name, or one Talkies offers. Cloud providers are run manually.", "meeting-notes"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "voices"],
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript", "voices", "Uses one processor core at most, and about 0.7 GB of memory. The voices are told apart again after the meeting."],
   ["remember_voices", "Remember voices across meetings", "Off by default. Turn on after getting permission to save local voiceprints, including your own", "voices", "When on, Talkies learns your voice from saved dictations and remembers named speakers. Audio retention choices leave this switch unchanged. Turning it off stops learning and matching, and leaves saved profiles in place. Forget voice removes a saved profile."],
@@ -74,7 +76,9 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
   return SWITCHES.filter((spec) => wanted(spec) && spec[0] in switches && (mac() || !MAC_SWITCHES.has(spec[0]))).flatMap(([key, label, detail, , more = ""]) => {
     if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
     if (mac() && MAC_MORE[key]) more = MAC_MORE[key];
+    if (key === "spoken_edits" && onWayland()) detail = `${detail}. Not in Wayland apps yet: log in with Ubuntu on Xorg for it`;
     const on = Boolean(switches[key]);
+    if (key === "adaptive_channels" && !switches.separate_channels) return [];
     if (key === "search_by_meaning") return meaningRows(label, detail, on, more);
     if (key === "search_by_meaning_older") return olderMeaningRow(label, detail, on, switches);
     const row = settingRow(key, label, detail, toggle("option", key, label, on), { more });
@@ -108,6 +112,16 @@ function landingRows(switches, options) {
 
 const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
 const RETENTION_DAYS = [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]];
+
+function meetingTimezoneChoices() {
+  // Older webviews still offer the common zones. The service validates the saved name.
+  let supported = [];
+  try { supported = Intl.supportedValuesOf?.("timeZone") || []; } catch { /* use the common zones */ }
+  const common = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Toronto", "America/Sao_Paulo", "Europe/London", "Europe/Paris", "Europe/Berlin", "Africa/Johannesburg", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Shanghai", "Asia/Tokyo", "Australia/Sydney", "Pacific/Auckland"];
+  const zones = [...new Set([...common, ...supported])].sort();
+  return [["", "EST · UTC−05:00 (default)"], ["UTC", "UTC"], ...zones.map((zone) => [zone, zone.replaceAll("_", " ")])];
+}
+
 // Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
 // field's placeholder, what goes behind its "i"]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
@@ -142,6 +156,7 @@ const OPTIONS = {
   left_retention_days: ["Keeps each line for", "Older lines are removed for good. A new choice takes effect within the hour", [[0, "Always"], [365, "1 year"], [90, "90 days"], [30, "30 days"]]],
   meeting_detection: ["When a call starts", "Automatic recording starts without asking you. Talkies doesn’t notify others. Tell them first and get any permission you need", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all calls, ask for FaceTime"], ["off", "Do nothing"]]],
   always_record: ["Always record these calls", "Apps by name, with commas between", "Zoom, Google Meet", "Recorded whatever the choice above, unless that is Do nothing. Leave it empty for none."],
+  meeting_timezone: ["Meeting time zone", "The date and time shown with each meeting title", meetingTimezoneChoices(), "EST stays at UTC−05:00 all year. Choose America/New_York for Eastern Time with daylight saving. The choice applies to past and future meetings."],
   speaker_separation: ["How voices are told apart", "Two ways to work out who spoke when. Automatic takes the better one you have", [["auto", "Automatic"], ["nemotron", "Newer (Nemotron)"], ["classic", "Older (pyannote)"]], "Both run on this computer. The newer one is a separate download."],
   transform_timeout_seconds: ["Waits for a rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
   cloud_edit_timeout_seconds: ["Waits for a rewrite", "Then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],
@@ -149,7 +164,7 @@ const OPTIONS = {
   // Drawn by shadowGroup, with SHADOW_MODEL's words for the provider chosen.
   shadow_model: ["Model", "The second cleanup’s model, or the editor’s .gguf file", ""],
   notes_model_url: ["Model server", "Leave it empty, and Talkies finds one by itself", "http://127.0.0.1:11434/v1", "It looks for Ollama, LM Studio and llama-server."],
-  notes_model: ["Model for meeting notes", "Leave it empty for the server’s first model", "llama3.2"],
+  notes_model: ["Model for meeting notes", "A model name, or the full path to a local .gguf file", "llama3.2", "Leave it empty for the server’s first model. With Model server empty, a .gguf file runs on this computer using an installed llama-server."],
   notes_provider_model: ["Model for meeting notes", "Leave it empty for your plan’s usual one", "sonnet"],
   clipboard_restore_delay_ms: ["Puts it back after", "Longer, if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Frees the speech model’s memory after", "After this long without using it. Adaptive waits 30 minutes, or 5 when memory is low. The next dictation waits for it to load", [[-1, "Adaptive"], [300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
@@ -266,6 +281,12 @@ async function saveOption(key, value, { within = 0 } = {}) {
   S.settings = response.settings || S.settings;
   delete S.optDraft[key];
   if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+  if (key === "meeting_timezone") {
+    // Re-read dated titles on the next visit, including a previously selected folder.
+    S.lists.history.stale = true;
+    S.meetings = null;
+    S.mtgIn.items = null;
+  }
   if (key === "typing_wpm") {
     S.insights.clear(); // time saved is counted again at the new speed
     await load(S.page);
@@ -295,7 +316,7 @@ async function setOption(button, key = button.dataset.key, value = button.getAtt
     const { pending } = await saveOption(key, value);
     didOption(key, was, value, { quiet: true }); // the switch says it
     // These show or hide a setting of their own.
-    if (/^keep_/.test(key) || ["remember_voices", "separate_speakers", "search_by_meaning"].includes(key)) updatePage();
+    if (/^keep_/.test(key) || ["remember_voices", "separate_speakers", "separate_channels", "search_by_meaning"].includes(key)) updatePage();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
     if (pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {

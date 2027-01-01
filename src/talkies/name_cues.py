@@ -362,7 +362,8 @@ def suggest(
     then the invited people left (for a voice heard LIST_SECONDS or more), ranked by how much
     the voice sounds like those of them known by voice (``known``, from diarize.profiles).
 
-    Never offered: a name a voice in this meeting already has, the user's own (the calendar's
+    Never offered: a name a voice in this meeting already has (but to a voice that sounds the
+    same as that one, which the name then joins to it), the user's own (the calendar's
     ``you``, or a name introduced on the user's microphone), or names for people in the room.
     """
 
@@ -393,8 +394,13 @@ def suggest(
     scores: dict[tuple[str, str], float] = {}
     reasons: dict[tuple[str, str], dict[str, float]] = {}
 
+    def joins(voice: str, name: str) -> bool:
+        # One person heard as two voices (diarize.recognise): the other has the name already.
+        twin = ((voices.get(voice) or {}).get("suggestion") or {}).get("joins")
+        return bool(twin) and clean((voices.get(twin) or {}).get("name")) == name
+
     def add(voice: str, name: str, kind: str, against: bool = False) -> None:
-        if voice not in open_voices or excluded(name):
+        if voice not in open_voices or (excluded(name) and not joins(voice, name)):
             return
         weight = -WEIGHT[kind] if against else WEIGHT[kind]
         scores[voice, name] = scores.get((voice, name), 0.0) + weight

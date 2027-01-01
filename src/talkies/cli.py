@@ -1439,6 +1439,9 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument(
         "transcript_id", nargs="?", type=int, help="its number in talkies history (or the last one)"
     )
+    subparsers.add_parser(
+        "undo-paste", help="undo the dictation just pasted, like Undo on the pill (10 seconds)"
+    )
     dashboard = subparsers.add_parser("dashboard", help="open the Talkies window")
     dashboard.add_argument("--no-open", action="store_true", help="only print its address")
     dashboard.add_argument("--page", help="the window's page to open, such as shortcuts")
@@ -1899,7 +1902,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         "resume",
         "cue",
         "next-agent",
-    }  # nor to pause, nor anyone waiting
+        "undo-paste",
+    }  # nor to pause, nor anyone waiting, nor to undo
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
@@ -2182,6 +2186,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return print_response(ask_running({"command": f"cue_{args.way}"}))
     elif args.command == "next-agent":
         return print_response(ask_running({"command": "next_agent"}))
+    elif args.command == "undo-paste":
+        return print_response(ask_running({"command": "undo_paste"}))
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
     elif args.command == "context":

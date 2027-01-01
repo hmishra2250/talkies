@@ -1,6 +1,8 @@
 import hashlib
+import io
 import json
 import os
+import threading
 import time
 import types
 from datetime import datetime
@@ -279,3 +281,279 @@ def test_a_watch_never_starts_talkies_again(inbox, monkeypatch, capsys):
     assert cli.main(["inbox", "scan", str(folder), "--apply", "--watch"]) == 1
     assert len(started) == 1
     assert capsys.readouterr().err == "Talkies isn't running.\n"
+
+
+def test_inbox_prefers_embedded_date_over_copy_time(inbox, monkeypatch):
+    t, folder = inbox
+    path = folder / "memo.m4a"
+    path.write_bytes(b"sound from a phone")
+    made = datetime.fromisoformat("2026-03-05T11:10:00+00:00")
+    decode = recording_inbox.files.decode.to_wav
+
+    def dated(source, target, **kwargs):
+        kwargs["recorded"](made)
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", dated)
+    result = scan(t, folder, True)
+    row = t.store.get(result["items"][0]["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == made
+    assert "Mar 5, 2026, 6:10 AM EST" in Path(row["note_path"]).read_text().splitlines()[0]
+
+
+def test_manual_file_import_keeps_import_date(inbox, monkeypatch):
+    t, _folder = inbox
+    decode = recording_inbox.files.decode.to_wav
+
+    def manual(source, target, **kwargs):
+        assert kwargs.get("recorded") is None
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", manual)
+    contents = b"sound from a phone"
+    before = datetime.now().astimezone().replace(microsecond=0)
+    key = t.files.add("memo.m4a", len(contents))["file"]["id"]
+    t.files.receive(key, io.BytesIO(contents), len(contents))
+    done = wait(
+        lambda: next(
+            (
+                j
+                for j in t.files.listing()["files"]
+                if j["id"] == key and j["state"] in ("done", "failed")
+            ),
+            None,
+        )
+    )
+    assert done["state"] == "done", done
+    row = t.store.get(done["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) >= before
+    assert "- Added: " in Path(row["note_path"]).read_text()
+
+
+@pytest.mark.parametrize(
+    "uuid", ["e3494821-df91-4c8b-bb58-e0b05a9f8310", "E3494821-DF91-4C8B-BB58-E0B05A9F8310"]
+)
+def test_native_phone_export_keeps_start_title_and_private_receipt(inbox, uuid):
+    t, folder = inbox
+    name = f"Talkies_20260305T111000Z_{uuid}.wav"
+    path = folder / name
+    path.write_bytes(b"sound from Talkies Mobile")
+    copied = datetime.fromisoformat("2026-06-01T12:00:00+00:00").timestamp()
+    os.utime(path, (copied, copied))
+    before = path.read_bytes()
+    assert scan(t, folder)["items"][0]["state"] == "ready"
+    result = scan(t, folder, True)["items"][0]
+    assert result["state"] == "done", result
+    assert result["name"] == name
+    row = t.store.get(result["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert is_private(row)
+    assert metadata["title"] == "Phone recording"
+    assert metadata["file"]["name"] == name
+    assert datetime.fromisoformat(row["created_at"]) == datetime.fromisoformat(
+        "2026-03-05T11:10:00+00:00"
+    )
+    assert (
+        Path(row["note_path"])
+        .read_text()
+        .startswith("# Phone recording · Mar 5, 2026, 6:10 AM EST\n")
+    )
+    assert path.read_bytes() == before
+    (folder / "exported-again.wav").write_bytes(before)
+    assert {item["state"] for item in scan(t, folder, True)["items"]} == {"already imported"}
+    assert len(t.store.recent()) == 1
+
+
+def test_native_phone_embedded_date_takes_precedence(inbox, monkeypatch):
+    t, folder = inbox
+    path = folder / "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    path.write_bytes(b"sound from Talkies Mobile")
+    decode = recording_inbox.files.decode.to_wav
+    recorded = datetime.fromisoformat("2026-03-05T11:00:00+00:00")
+
+    def dated(source, target, **kwargs):
+        kwargs["recorded"](recorded)
+        return decode(source, target, **kwargs)
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", dated)
+    result = scan(t, folder, True)["items"][0]
+    assert result["state"] == "done", result
+    row = t.store.get(result["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == recorded
+
+
+def test_future_phone_filename_uses_plausible_file_time(inbox):
+    t, folder = inbox
+    name = "Talkies_20990305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav"
+    path = folder / name
+    path.write_bytes(b"sound with a bad phone clock")
+    made = datetime.fromisoformat("2026-03-05T11:00:00+00:00")
+    os.utime(path, (made.timestamp(), made.timestamp()))
+    result = scan(t, folder, True)["items"][0]
+    assert result["state"] == "done", result
+    row = t.store.get(result["transcript_id"])
+    assert datetime.fromisoformat(row["created_at"]) == made
+    assert is_private(row)
+    assert json.loads(row["metadata_json"])["title"] == "Phone recording"
+
+
+def test_a_recording_copied_just_now_is_not_called_done(inbox, monkeypatch, capsys):
+    """A script took exit code 0 for "imported", and would have cleared the folder."""
+
+    t, folder = inbox
+    path = folder / "walk.wav"
+    path.write_bytes(b"sound of a walk")
+    monkeypatch.setattr(recording_inbox.time, "time", lambda: path.stat().st_mtime + 1)
+    parse = cli.build_parser().parse_args
+    assert recording_inbox.run(parse(["inbox", "scan", str(folder)]), t.handle) == 0
+    assert capsys.readouterr().err == ""
+    args = parse(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, t.handle) == 1
+    err = capsys.readouterr().err
+    assert "walk.wav" in err and "in 30 seconds" in err and "--watch" in err
+    assert not t.store.recent()
+    monkeypatch.setattr(recording_inbox.time, "time", lambda: 10**11)
+    assert recording_inbox.run(args, t.handle) == 0
+    (folder / "empty.wav").touch()
+    assert recording_inbox.run(args, t.handle) == 1
+    assert "empty.wav" in capsys.readouterr().err
+
+
+def test_recordings_imported_already_do_not_use_up_a_scan(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    monkeypatch.setattr(recording_inbox, "MAX_FILES", 2)
+    for name in ("a", "b", "c"):
+        (folder / f"{name}.wav").write_bytes(b"sound " + name.encode())
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, t.handle) == 1  # two of them, and it says so
+    assert "first 2 new recordings" in capsys.readouterr().err
+    assert recording_inbox.run(args, t.handle) == 0
+    assert len(t.store.recent()) == 3
+    (folder / "d.wav").write_bytes(b"sound d")
+    states = [row["state"] for row in scan(t, folder)["items"]]
+    assert sorted(states) == ["already imported"] * 3 + ["ready"]
+
+
+def test_a_watch_comes_to_the_rest_of_a_large_folder(inbox, monkeypatch):
+    t, folder = inbox
+    monkeypatch.setattr(recording_inbox, "MAX_FILES", 1)
+    for name in ("a", "b"):
+        (folder / f"{name}.wav").write_bytes(b"sound " + name.encode())
+    assert watch(t, folder, passes=3) == 0
+    assert len(t.store.recent()) == 2
+
+
+def test_only_recordings_of_a_phone_are_taken_from_a_folder_of_everything(inbox, capsys):
+    t, folder = inbox
+    (folder / "Podcast episode.mp3").write_bytes(b"sound of somebody else")
+    walk = "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 copy.wav"
+    (folder / walk).write_bytes(b"sound of a walk")
+    parse = cli.build_parser().parse_args
+    args = parse(["inbox", "scan", str(folder), "--apply", "--phone-only"])
+    assert recording_inbox.run(args, t.handle) == 0
+    assert [row["name"] for row in json.loads(capsys.readouterr().out)["items"]] == [walk]
+
+
+@pytest.fixture
+def held(inbox, monkeypatch):
+    """A scan that is at work on a.wav of the phone's folder, until ``held`` is set."""
+
+    t, folder = inbox
+    (folder / "a.wav").write_bytes(b"sound a")
+    go, one = threading.Event(), t.recording_inbox._one
+
+    def slow(path, *args, **how):
+        if path.name == "a.wav":
+            assert go.wait(20)
+        return one(path, *args, **how)
+
+    monkeypatch.setattr(t.recording_inbox, "_one", slow)
+    yield go
+    go.set()
+
+
+@pytest.mark.parametrize("before", ["another folder", "a preview"])
+def test_a_scan_is_never_answered_with_another_one(inbox, held, capsys, before):
+    """It took the running scan for its own, and said 0 for a folder nobody had read."""
+
+    t, folder = inbox
+    mine = folder
+    if before == "another folder":
+        mine = folder.parent / "other"
+        mine.mkdir()
+        (mine / "b.wav").write_bytes(b"sound b")
+    first = {"command": "recording_inbox", "action": "scan", "folder": str(folder)}
+    assert t.handle({**first, "apply": before == "another folder"})["running"]
+    asked = []
+
+    def ask(request):
+        asked.append(request["action"])
+        if len(asked) == 3:
+            held.set()
+        return t.handle(request)
+
+    args = cli.build_parser().parse_args(["inbox", "scan", str(mine), "--apply"])
+    assert recording_inbox.run(args, ask) == 0
+    out, err = capsys.readouterr()
+    said = json.loads(out)
+    assert said["folder"] == str(mine) and "scan" not in said
+    assert [row["state"] for row in said["items"]] == ["done"]
+    assert said["items"][0]["name"] == ("a.wav" if before == "a preview" else "b.wav")
+    assert err == f"Talkies is still checking {folder}. Waiting for that\n"
+    assert len(t.store.recent()) == (1 if before == "a preview" else 2)
+
+
+def test_a_scan_that_follows_at_once_does_not_take_the_place_of_its_result(inbox, capsys):
+    t, folder = inbox
+    (folder / "broken.wav").write_bytes(b"bad audio")
+    other = folder.parent / "other"
+    other.mkdir()
+
+    def ask(request):
+        answer = t.handle(request)
+        if request["action"] == "scan":
+            wait(lambda: not t.recording_inbox.running)
+            scan(t, other)  # a watch of another folder, say
+        return answer
+
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, ask, t.handle) == 1
+    assert "broken.wav" in capsys.readouterr().err
+
+
+def test_a_scan_cut_short_is_not_called_done(inbox, held, monkeypatch, capsys):
+    t, folder = inbox
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+
+    def started_again(request):
+        t.recording_inbox = recording_inbox.RecordingInbox(t)
+        return t.handle(request)
+
+    assert recording_inbox.run(args, t.handle, started_again) == 1
+    assert "cut short" in capsys.readouterr().err
+
+    def stopped(_request):
+        raise KeyboardInterrupt
+
+    assert recording_inbox.run(args, t.handle, stopped) == 1
+
+
+def test_a_preview_of_a_large_folder_does_not_say_that_any_were_taken(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    monkeypatch.setattr(recording_inbox, "MAX_FILES", 1)
+    for name in ("a", "b"):
+        (folder / f"{name}.wav").write_bytes(b"sound " + name.encode())
+    recording_inbox.run(cli.build_parser().parse_args(["inbox", "scan", str(folder)]), t.handle)
+    err = capsys.readouterr().err
+    assert "first 1 new recordings are listed" in err and "--apply" in err and "taken" not in err
+
+
+def test_a_check_of_another_folder_does_not_make_a_watch_try_again(inbox, monkeypatch):
+    t, folder = inbox
+    (folder / "silent.wav").write_bytes(b"bad audio")
+    other = folder.parent / "other"
+    other.mkdir()
+    added, add = [], t.files.add
+    monkeypatch.setattr(t.files, "add", lambda *a, **k: added.append(a[0]) or add(*a, **k))
+    assert watch(t, folder, passes=3, between=lambda _turn: scan(t, other)) == 1
+    assert added == ["silent.wav"]

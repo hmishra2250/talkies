@@ -834,6 +834,18 @@ def runs_here(model: str) -> bool:
     return not parakeet.is_parakeet(model) or parakeet.runtime_installed()
 
 
+def _whole_lines(model: str, language: str) -> dict[str, str]:
+    """What to know before meetings are transcribed with a model without word times: only
+    Parakeet gives them (``transcribe_words``)."""
+
+    if parakeet.is_parakeet(model) or nano.is_nano(model):  # Nano never does meetings
+        return {}
+    name = qwen.LABEL if qwen.is_qwen(model) else "Whisper"
+    note = f"{name} can’t split a line in which the speaker changes: it goes to one person whole"
+    knows = language == AUTO_LANGUAGE or parakeet.speaks(parakeet.DEFAULT, language)
+    return {"note": f"{note}. Parakeet can" if knows else note}
+
+
 def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
     """Settings' "Transcribe meetings with": the same model as dictation (""), then the models
     by name that run here, as the Speech model picker lists them (a model written in
@@ -842,7 +854,11 @@ def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
 
     chosen = config.meeting_model or "auto"
     named = [
-        {**choice, "runs": runs_here(choice["value"])}
+        {
+            **choice,
+            "runs": runs_here(choice["value"]),
+            **_whole_lines(choice["value"], config.language),
+        }
         for choice in model_choices(replace(config, model=chosen))
         if choice["value"] != "auto" and not nano.is_nano(choice["value"])
     ]
@@ -857,6 +873,7 @@ def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         "size": approximate_size(parakeet.DEFAULT) if nano_dictation else None,
         "speaks": True,
         "runs": True,
+        **({} if nano_dictation else _whole_lines(wanted(config), config.language)),
     }
     return [same, *named]
 

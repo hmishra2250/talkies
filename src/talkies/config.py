@@ -166,6 +166,11 @@ class BehaviorConfig:
     # CLI's name for one ("sonnet"); empty for its default (Sonnet for Claude Code).
     notes_provider: str = "local"
     notes_provider_model: str = ""
+    # New meetings get notes from a model on this computer once their transcript and speakers
+    # are ready. Past meetings are only analysed when asked; cloud providers stay manual.
+    auto_analyze_meetings: bool = True
+    # Dates in meeting titles: an IANA time zone, or empty for fixed EST (UTC-05:00).
+    meeting_timezone: str = ""
     # Name meetings after the calendar event they are, and keep who was invited (offered as
     # speaker names). Off by default. Read on this computer: "system" is Calendar on a Mac
     # (EventKit; macOS asks once) or GNOME Calendar on Linux (Evolution Data Server); "ics" is
@@ -222,6 +227,8 @@ class BehaviorConfig:
     # of their words against 36%, against human transcripts) but takes about 1.6x the time, over
     # the 1.5x allowed for it, so it is off until tried on real calls; see live.py.
     separate_channels: bool = False
+    # Only split likely interruptions when channel separation is enabled.
+    adaptive_channels: bool = False
     # Opt in to learning your voice and recognising named speakers across meetings locally.
     remember_voices: bool = False
     # Ask your meetings finds lines by what they mean, not only by their words (meaning.py).
@@ -427,8 +434,10 @@ SWITCHES = (
     "stable_live_words",
     "copy_while_talking",
     "separate_channels",
+    "adaptive_channels",
     "stop_with_call",
     "open_live_panel",
+    "auto_analyze_meetings",
     "hold_hotkey",
     "vad_filter",
     "offline",
@@ -482,6 +491,7 @@ TEXTS: dict[str, int] = {
     "system_audio_app": 200,
     "app_aliases": 500,
     "always_record": 200,
+    "meeting_timezone": 100,
     "your_name": 60,
     "notes_model_url": 300,
     "notes_model": 200,
@@ -719,6 +729,12 @@ notes_model = ""
 # private meetings never are. "local" uses the model above.
 notes_provider = "local"
 notes_provider_model = ""
+# Analyse new meetings automatically with a model on this computer. Older meetings are only
+# analysed when asked. Cloud note providers are used only when you ask for notes.
+auto_analyze_meetings = true
+# Dates in meeting titles. Empty means EST (UTC-05:00 all year). A region such as
+# "America/New_York" follows its daylight-saving rules; "Asia/Kolkata" and "UTC" work too.
+meeting_timezone = ""
 # Name meetings after your calendar's events, and offer who was invited as speaker names.
 # Read on this computer: "system" (Calendar on a Mac, GNOME Calendar on Linux) or "ics" (the
 # https address or .ics file in calendar_ics, fetched by Talkies at most every 15 minutes).
@@ -762,6 +778,8 @@ speaker_separation = "auto"
 # Transcribe your microphone and the call each by itself: more of two people talking at once
 # is kept, but it takes longer.
 separate_channels = false
+# With separate_channels, split only likely interruptions. Experimental, stereo meetings only.
+adaptive_channels = false
 # Opt in after getting permission to remember voices across meetings, including your own.
 # Voiceprints stay on this computer. Audio retention does not enable this.
 remember_voices = false
@@ -1005,6 +1023,10 @@ def _fits(key: str, value: object, default: object) -> bool:
         if not isinstance(value, int | float) or not low <= value <= high:
             return False  # (nan is neither)
         return kind is float or value == int(value)
+    if key == "meeting_timezone":
+        from .meeting_time import valid_zone
+
+        return isinstance(value, str) and valid_zone(value)
     return isinstance(value, str)  # the rest is text
 
 

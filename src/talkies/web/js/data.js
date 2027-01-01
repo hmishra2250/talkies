@@ -7,8 +7,10 @@ const HEALTH_MS = 8000;
 
 let healthAsked = 0;
 async function loadHealth({ refreshSetup = true } = {}) {
+  if (backendStopped) return;
   const asked = ++healthAsked;
   const previousDownload = S.service?.model_download?.state;
+  const previousAnalysis = S.service?.meeting_analysis;
   try {
     const response = await getJson("/api/health", { within: HEALTH_MS });
     if (asked !== healthAsked) return;
@@ -34,6 +36,23 @@ async function loadHealth({ refreshSetup = true } = {}) {
     S.offline = true;
   }
   renderStatus();
+  // A short write-up may start and finish between polls, before writing_up was observed.
+  const analysis = S.service?.meeting_analysis;
+  const analyzed = analysis?.revision ?? analysis?.done ?? 0;
+  const earlier = previousAnalysis?.revision ?? previousAnalysis?.done ?? 0;
+  if (analyzed && analyzed !== earlier) {
+    S.insights.clear();
+    staleLists();
+    // The revision survives separate one-meeting runs. Refresh an open meeting too, even
+    // when writing_up was never observed, while keeping its title and notes drafts intact.
+    const ids = !onList() ? [] : analysis.completed_id && analyzed - earlier === 1 ? [analysis.completed_id]
+      : S.hist.items.filter((item) => item.mode === "meeting").map((item) => item.id);
+    if (S.page === "meeting" && S.meeting?.id) ids.push(S.meeting.id);
+    if (ids.length) await refreshWritten([...new Set(ids)]);
+    S.meetings = null;
+    if (["meetings", "insights", "home"].includes(S.page)) await load(S.page, { fresh: true });
+  }
+  if (S.page === "meetings") updateMeetingAnalysis();
   const writing = S.service?.writing_up || [];
   const finished = S.writing.filter((id) => !writing.includes(id));
   const started = writing.some((id) => !S.writing.includes(id));
@@ -94,6 +113,7 @@ function startingAgain() {
 // notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
+  if ((lookOpen() && L.before.length) || (panelView && panelField()?.value?.trim())) return true;
   if (S.editing || S.drafts.size || notesDraft || S.addingFiles) return true;
   if ([...S.lineDrafts.values()].some(lineChanged) || mineWaits()) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
@@ -141,7 +161,7 @@ async function loadHotkey() {
   try {
     const response = await getJson("/api/hotkey");
     S.hotkey = response.hotkey || {};
-    if (S.page === "shortcuts" || S.page === "home") updatePage();
+    if (S.page === "shortcuts" || S.page === "home" || (S.page === "settings" && onWayland())) updatePage();
   } catch {
     S.hotkey = null;
   }
@@ -401,6 +421,9 @@ async function loadNotesModel({ fresh = false } = {}) {
 }
 
 async function refreshWritten(ids) {
+  // Notes and privacy can change without adding a History row. Retire earlier counts
+  // before fetching the changed items, even when one of those reads fails.
+  if (ids.length) S.insights.clear();
   for (const id of ids) {
     try {
       const { item } = await getJson(`/api/transcripts/${id}`);
@@ -409,7 +432,14 @@ async function refreshWritten(ids) {
       /* it was deleted meanwhile */
     }
   }
+  if (S.page === "insights" && ids.length) {
+    await loadInsights(S.insightDays).catch(() => {});
+    if (S.page === "insights") updatePage();
+  }
   if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
   if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was
-  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
+  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) {
+    updatePage();
+    renderHeader();
+  }
 }

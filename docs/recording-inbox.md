@@ -25,7 +25,9 @@ talkies inbox scan ~/Phone-recordings
 ```
 
 The preview waits for the background scan and lists files ready to import. It does not create
-transcripts. A recording must have stopped changing for at least 30 seconds. A large or slow
+transcripts. Every sound or video file in the folder counts as a recording. In a folder that also
+holds other files, such as Downloads, where a Mac puts what arrives by AirDrop, add `--phone-only`:
+it takes only recordings exported by Talkies on a phone, by the name they were given there. A recording must have stopped changing for at least 30 seconds. A large or slow
 transfer can need longer. Choose `--settle 120` to wait two minutes after its latest change.
 
 ```
@@ -36,12 +38,19 @@ Talkies copies one recording at a time into its existing file transcription queu
 live dictation priority. The source must retain the same size, timestamps and content throughout
 copying. A file that changes is left for a later scan. The same recording under another filename
 is recognized by its contents and imported once. A failed file is tried again when you run the
-command again. The command names the ones that failed and ends with exit code 1, so a script knows
-not to clear the folder.
+command again. With `--apply`, the command names the files it didn't bring in, such as one that
+failed or was copied less than 30 seconds ago, and ends with exit code 1, so a script knows not to
+clear the folder. It also ends with 1 when it is stopped before every recording was looked at.
+Talkies checks one folder at a time. A command given meanwhile says so, waits, and then checks its
+own folder.
 
 Imports are private by default and no summary or integration is sent automatically. Review an
 import in History, give it a title and change its privacy there when you choose to share it.
-It has the date of the recording's file, so History lists it on the day it was made.
+Talkies prefers an embedded recording date with an explicit time zone, including M4A and
+QuickTime creation dates. Missing, invalid, future or pre-2000 dates fall back to the file's
+modification time. A phone export that removes its recording date and resets the file time
+can therefore show its transfer date in History. Files added manually keep their usual import
+date.
 Talkies' normal meeting-audio retention preference applies to its copy, counted from that day. Your source remains in
 the inbox regardless of that preference.
 
@@ -66,8 +75,8 @@ A file's age is a useful readiness check, and the copy is checked for changes. A
 can still look stable, so finish the transfer or use a temporary extension before importing.
 The decoder can reject incomplete or unsupported recordings, which remain available to retry.
 
-Each scan checks at most 500 recordings. Split larger collections into separate folders. Files
-are limited by Talkies' normal upload-size and free-space checks. Folders inside Talkies' own
+Each scan takes at most 500 new recordings. Those imported already don't count. Run the command
+again for the rest. Files are limited by Talkies' normal upload-size and free-space checks. Folders inside Talkies' own
 configuration, state or recordings storage cannot be used as the inbox.
 
 The local database keeps a SHA-256 receipt of successfully imported content. This prevents a

@@ -102,6 +102,43 @@ def mended(lines: list[Any], before: str | None, after: str) -> list[dict[str, A
     return _with(lines, now) or None
 
 
+def cleaned(line: dict[str, Any], text: str) -> dict[str, Any]:
+    """Keep the word starts of a timed line when cleanup takes fillers out of it or makes one
+    word of two ("lang chain", LangChain): that one begins where the first of them did."""
+
+    result = {**line, "text": text}
+    times = line.get("words")
+    if not isinstance(times, list) or text == line.get("text"):
+        return result
+    before, after = _words(line), text.split()
+    if len(times) == len(before) == len(after):
+        return result
+    # Without a time for each word, speaker assignment treats the entire line as one turn.
+    # First the exact surviving words, with the same alignment from both ends.
+    result.pop("words", None)
+    if len(times) != len(before) or len(after) >= len(before):
+        return result
+    old, new = _plain(before), _plain(after)
+    if len(old) != len(before) or len(new) != len(after):
+        return result
+    left, right = iter(range(len(old))), reversed(range(len(old)))
+    first = [next((i for i in left if old[i] == word), -1) for word in new]
+    last = [next((i for i in right if old[i] == word), -1) for word in reversed(new)]
+    if -1 not in first and first == last[::-1]:
+        result["words"] = [times[i] for i in first]
+        return result
+    # Then words that stand for others: each has the time of the first it stands for.
+    changes = changed_words(old, new)
+    if rewritten(changes, len(old)) or any(i1 == i2 for _tag, i1, i2, _j1, _j2 in changes):
+        return result
+    starts, at = [], 0
+    for _tag, i1, i2, j1, j2 in changes:
+        starts += times[at:i1]
+        starts += times[i1:i2] if j2 - j1 == i2 - i1 else [times[i1]] * (j2 - j1)
+        at = i2
+    return {**result, "words": starts + times[at:]}
+
+
 def agreed(lines: list[dict[str, Any]], text: str) -> tuple[list[dict[str, Any]], str]:
     """``lines``, each cleaned by itself, and their ``text``, cleaned as a whole, with the same
     words: a name said over the end of a line ("we use lang", "chain here") is only found in the

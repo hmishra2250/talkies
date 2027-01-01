@@ -24,9 +24,19 @@ function spark(values, from, to) {
 // A meeting's name: the one the user gave it (or the file it was made from), its calendar event's, else the call app's ("Zoom call"), else "Meeting".
 function meetingTitle(item, fallback = "Meeting") {
   const title = String(item?.metadata?.title || item?.metadata?.calendar?.title || item?.calendar?.title || "").trim();
-  if (title) return title;
   const app = item?.app_name || item?.app; // a saved meeting, or the live one
-  return app ? `${app} call` : fallback;
+  const subject = title || (app ? `${app} call` : fallback);
+  return subject && item?.started_at && item.meeting_stamp ? `${subject} · ${item.meeting_stamp}` : subject;
+}
+
+// Keep the start out of the editable subject, including while a write-up renames it.
+function datedName(item) {
+  const subject = appName(item);
+  return item.meeting_stamp ? `${subject} · ${item.meeting_stamp}` : subject;
+}
+
+function meetingTime(item) {
+  return item.meeting_stamp ? `<span class="mt-stamp"> · ${esc(item.meeting_stamp)}</span>` : "";
 }
 
 function appName(item) {

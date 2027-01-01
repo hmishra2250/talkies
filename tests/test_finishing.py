@@ -176,6 +176,56 @@ def test_a_meeting_whose_voices_are_told_apart_keeps_its_audio_until_then(
     assert "voices_audio" not in finished["metadata"]
 
 
+@pytest.mark.parametrize("voices", [False, True])
+def test_new_meeting_analysis_is_queued_after_voice_processing_starts(
+    tmp_path, monkeypatch, voices
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance, "_can_separate_voices", lambda _segments: voices)
+    events = []
+    monkeypatch.setattr(
+        instance,
+        "_separate_voices_later",
+        lambda key, *_args, **_kwargs: events.append(("voices", key)),
+    )
+    monkeypatch.setattr(
+        instance,
+        "_auto_analyze_meeting",
+        lambda key: events.append(("analysis", key)),
+        raising=False,
+    )
+    path = _start(instance, "meeting")
+    finished = instance.handle({"command": "stop"})
+    key = finished["transcript_id"]
+    assert events == ([("voices", key)] if voices else []) + [("analysis", key)]
+    assert not recording_sidecar(path).exists()
+
+
+@pytest.mark.parametrize("mode,cancel", [("dictation", False), ("note", False), ("meeting", True)])
+def test_other_recordings_and_cancelled_meetings_do_not_queue_analysis(
+    tmp_path, monkeypatch, mode, cancel
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    queued = []
+    monkeypatch.setattr(instance, "_auto_analyze_meeting", queued.append, raising=False)
+    _start(instance, mode)
+    instance.handle({"command": "cancel" if cancel else "stop"})
+    assert queued == []
+
+
+def test_failed_analysis_enqueue_does_not_lose_a_saved_meeting(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+
+    def fails(_key):
+        raise RuntimeError("Queue unavailable")
+
+    monkeypatch.setattr(instance, "_auto_analyze_meeting", fails, raising=False)
+    _start(instance, "meeting")
+    result = instance.handle({"command": "stop"})
+    assert result["ok"] and result["status"] == "saved"
+    assert instance.store.get(result["transcript_id"])["status"] == "saved"
+
+
 def test_the_log_follows_a_dictation_without_its_words(tmp_path, monkeypatch, caplog) -> None:
     instance = service(tmp_path, monkeypatch)
     # Each logs a line of its own, sooner or later.

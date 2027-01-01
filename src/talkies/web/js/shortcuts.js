@@ -13,7 +13,7 @@ function appKeys(binding) {
   const calls = [];
   const yours = [];
   const correct = correctCaps();
-  if (correct) after.push(["Correct the last dictation", "Say the right word, and only that is changed; or what to do: “make that a list”. In a terminal, the corrected text is copied for you to paste", correct]);
+  if (correct) after.push(["Correct the last dictation", `Say the right word, and only that is changed; or what to do: “make that a list”. In ${onWayland() ? "a terminal or a Wayland app" : "a terminal"}, the corrected text is copied for you to paste`, correct]);
   // The modes with cue words (cues.py), whose list Tab goes through.
   const cued = listed((S.modes?.modes || []).filter((mode) => mode.cues?.length).map((mode) => mode.name));
   if (mac()) {
@@ -136,8 +136,9 @@ function spokenEdits() {
   const state = on
     ? "On."
     : `Off: turn on “Edits your last dictation when you say so” in <button type="button" class="link" data-page-link="settings" data-setting="spoken_edits">${pageLabel("settings")}</button>.`;
+  const wayland = onWayland() ? " Not in Wayland apps yet: nothing is changed or typed there. Log in with Ubuntu on Xorg for it." : "";
   return `<section><div class="sh"><h2>Spoken edits</h2></div><div class="grp">${rows}</div>
-    <p class="note">${state} Say one on its own, within 2 minutes of a dictation and into the same app; “that” or “this” alike, in English. Talkies first checks that what it pasted is still just before the cursor, and never edits in a terminal; if it can’t, your words go in as you said them.</p></section>`;
+    <p class="note">${state}${wayland} Say one on its own, within 2 minutes of a dictation and into the same app; “that” or “this” alike, in English. Talkies first checks that what it pasted is still just before the cursor, and never edits in a terminal; if it can’t, your words go in as you said them.</p></section>`;
 }
 
 // The button that takes a key as it is pressed, named here alone: the note below points at it.

@@ -204,7 +204,7 @@ function recordingNow(mode) {
   const named = mode === "meeting" && live ? meetingTitle(live, "") : "";
   const title = named ? `Recording ${esc(named)}` : mode === "meeting" ? "Recording a meeting" : mode === "dictation" ? "Recording a dictation" : "Recording a voice note";
   const paused = Boolean(S.service?.paused);
-  const since = live?.started_at ? `${paused ? "Paused. Began" : "Since"} ${timeLabel(live.started_at)}` : paused ? "Paused" : "";
+  const since = live?.meeting_stamp && named ? (paused ? "Paused" : "") : live?.started_at ? `${paused ? "Paused. Began" : "Since"} ${timeLabel(live.started_at)}` : paused ? "Paused" : "";
   const open = mode === "meeting" ? '<button type="button" class="btn" data-page-link="meetings">Open it</button>' : "";
   return `<h2 class="big">${title}</h2><p class="lead">${recordingDot(paused)}${esc(since || "Talkies is listening")}</p>
     <div class="acts home-acts"><button type="button" class="btn pri" data-action="${mode === "meeting" ? "mtg-stop" : mode === "dictation" ? "home-dictation-stop" : "note-stop"}">${mode === "dictation" ? "Finish the dictation" : "Stop and save"}</button>${open}</div>`;

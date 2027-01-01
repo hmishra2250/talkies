@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import ledger, notefile, outbound, published, share
+from . import ledger, meeting_time, notefile, outbound, published, share
 from .config import state_dir
 from .platform import tilde
 from .store import is_private
@@ -166,7 +166,7 @@ def _page(
             raise ValueError(
                 f"Item {item}: {notefile.STALE_SUMMARY.lower()}. Write it up again first"
             )
-        made = share.paper(row, parts=("notes",), me=me)
+        made = share.paper(row, parts=("notes",), me=me, zone=meeting_time.chosen_zone())
         text = share.as_text(made)
         marks = sorted(
             {mark for block in made.blocks for part in block.parts for mark in part.marks}

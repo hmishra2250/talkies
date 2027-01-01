@@ -222,11 +222,27 @@ function moreMenu(item) {
 
 /* ---------- its title and its facts ---------- */
 
+// Read the suggestion from the current notes. Editing, undo and redaction never
+// leave a second copy of an unaccepted title behind.
+function suggestedMeetingTitle(item) {
+  const about = item.metadata || {};
+  if (item.mode !== "meeting" || item.status === "cancelled" || item.status === "failed" ||
+      about.title || about.calendar?.title || item.summary_stale || about.summary_partial ||
+      about.summary_template !== "general" || S.writing.includes(item.id)) return "";
+  const lines = String(about.summary || "").trim().split(/\r?\n/);
+  const title = lines[0].match(/^# +(.+)$/)?.[1].trim();
+  if (!title || title.length > 120 || !lines.slice(1).some((line) => line.trim())) return "";
+  if (/[<>\[\]*`\u0000-\u001f\u202a-\u202e\u2066-\u2069]|https?:\/\//i.test(title)) return "";
+  return /^(?:summary|meeting|meeting (?:summary|notes)|notes|title|key points|decisions|action items)\s*:?$/i.test(title) ? "" : title;
+}
+
 function meetingHead(item) {
   if (S.titleEdit?.id === item.id) {
     return `<form class="mt-rename" data-form="title"><input name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"></form>`;
   }
-  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button></h2>`;
+  const title = suggestedMeetingTitle(item);
+  const offer = title ? `<button type="button" class="link mt-suggestion" data-action="mt-use-title" data-id="${item.id}" data-value="${esc(title)}">Use “${esc(title)}” as title</button>` : "";
+  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button>${meetingTime(item)}</h2>${offer}`;
 }
 
 // "Priya, Leo and 2 more"; "3 voices" while nobody has a name.
@@ -240,7 +256,7 @@ function meetingFacts(item) {
   const seconds = item.duration_seconds;
   const folder = item.folder || "";
   const facts = [
-    esc(whenLong(item.created_at)),
+    item.meeting_stamp ? "" : esc(whenLong(item.created_at)),
     seconds ? (seconds >= 600 ? fmtMin(seconds / 60) : fmtSeconds(seconds)) : "",
     whoWasThere(item),
     `<label class="mt-folder" title="Folder">${folder ? esc(folder) : "Add to a folder"}${svg("down")}<select data-input="item-folder" aria-label="Folder">${folderOptions(item.folder_id ?? null)}</select></label>`,
@@ -287,7 +303,19 @@ function notesTab(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && (kept || S.settings?.switches?.never_send)) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
   const stale = item.summary_stale ? `<p class="why stale">${OUT_OF_DATE}.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
-  return `${stale}${lostLine(item)}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item), lineEditing(item)), " read")}
+  const draw = (text, unit, group) => {
+    // The title or its offer already appears above the notes. Blank just the heading
+    // for display, keeping line numbers intact for evidence, edits and checkboxes.
+    if (about.summary_template === "general" && !lineDraft(item) && !S.titleEdit) {
+      const shown = suggestedMeetingTitle(item) || appName(item);
+      text = text.replace(/^# +([^\n]+)/, (line, title) => {
+        const redundant = about.title && /^(?:meeting (?:notes|summary)|meeting|notes|title)\s*:?$/i.test(title.trim());
+        return title.trim() === shown || redundant ? "" : line;
+      });
+    }
+    return readable(text, unit, group, noteTick(item), lineEditing(item));
+  };
+  return `${stale}${lostLine(item)}${proofSummary(item, draw, " read")}
     <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}${about.corrected ? ", and corrected by you" : ""}.</p>${replaceNotesCard(item) || (canWrite ? writeUpRow(item.id, { privateOnly: kept }) : "")}`;
 }
 
@@ -300,6 +328,18 @@ function failedMeeting(item) {
 }
 
 /* ---------- Transcript ---------- */
+
+function channelNote(item) {
+  const meta = item.metadata;
+  if (item.mode !== "meeting" || meta?.channels !== "adaptive") return "";
+  const count = meta.adaptive_chunks;
+  const split = Number.isSafeInteger(count) && count > 0;
+  const echo = meta.adaptive_echo === true;
+  const what = split
+    ? `Talkies transcribed the mic and call separately for ${fmt(count)} ${plural(count, "passage")}.`
+    : "Talkies used mixed audio throughout.";
+  return `<p class="why">${what}${echo ? " It detected echo and kept the rest of the call mixed." : ""}</p>`;
+}
 
 function wordsTab(item) {
   const segments = item.text_only ? [] : item.metadata?.segments || [];
@@ -321,18 +361,28 @@ function wordsTab(item) {
   const model = item.metadata?.model;
   const facts = [`${fmt(item.words)} ${plural(item.words, "word")}`, model ? esc(modelName(model)) : ""].filter(Boolean).join(" · ");
   const notice = item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : "";
-  paint("mt-foot", `${telling ? "" : segments.length ? voicesNote(item) : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${projectNote(item)}${notice}<p class="why">${facts}${item.audio_path && item.metadata?.segments?.length ? ". Click a word to play from it." : ""}</p>`);
+  paint("mt-foot", `${telling ? "" : segments.length ? voicesNote(item) : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${projectNote(item)}${notice}${channelNote(item)}<p class="why">${facts}${item.audio_path && item.metadata?.segments?.length ? ". Click a word to play from it." : ""}</p>`);
 }
 
 /* One person speaking is one turn: their name, then what they said in paragraphs, each with its
-   time. Uncertain passages stand alone for review. A long silence begins a paragraph; a pause
+   time. Uncertain passages stand alone for review, but for a word or two inside a sentence, which
+   are marked in it. A long silence begins a paragraph; a pause
    in the recording begins a turn. */
 function turnsOf(segments, voices) {
   const turns = [];
+  const within = asidesOf(segments);
   segments.forEach((seg, index) => {
     const who = speakerLabel(seg, voices);
     const attribution = speakerAttribution(seg);
     let turn = turns[turns.length - 1];
+    if (within.has(index)) {
+      const para = turn.paras[turn.paras.length - 1];
+      para.lines.push(index);
+      para.asides = [...(para.asides || []), index];
+      para.length += seg.text.length + 1;
+      para.end = seg.end;
+      return;
+    }
     if (!turn || turn.who !== who || turn.source !== seg.speaker || attribution || turn.attribution || seg.after_pause) {
       turn = { who, source: seg.speaker, attribution, key: segmentVoice(seg), tint: seg.voice ? voiceTint(seg.voice) : seg.speaker || "", gap: seg.after_pause ? pauseGap(seg) : "", paras: [] };
       turns.push(turn);
@@ -362,12 +412,12 @@ function drawLines(item, segments) {
       const cited = at?.kind === "said" ? (seg) => speakerLabel(seg, voices) === at.speaker && seg.start >= at.start && seg.end <= at.end : () => false;
       const html = turns.map((turn) => {
         const paras = turn.paras.map((para, i) => {
-          const entry = { index: drawn.paras.length, lines: para.lines.map((n) => ({ n, text: segments[n].text, cited: cited(segments[n]) })) };
+          const entry = { index: drawn.paras.length, lines: para.lines.map((n) => ({ n, text: segments[n].text, cited: cited(segments[n]), aside: para.asides?.includes(n) ? segments[n] : null })) };
           drawn.paras.push(entry);
           const time = clock(para.start);
           const description = turn.attribution === "overlap" ? "overlapping voices" : "unclear speaker";
           const when = item.audio_path ? `<button type="button" class="when" data-action="play-at" data-start="${para.start}" tabindex="${turn.attribution ? 0 : -1}" aria-label="Play ${turn.attribution ? `${description} ` : ""}from ${time}">${time}</button>` : `<span class="when">${time}</span>`;
-          const check = turn.attribution ? `<span class="attribution-note">${turn.attribution === "overlap" ? "More than one voice was heard here." : "This voice could not be assigned clearly."}${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${para.lines.join(",")}" aria-label="Review ${description} at ${time}">Review passage</button>` : ""}</span>` : "";
+          const check = turn.attribution ? `<span class="attribution-note">${turn.attribution === "overlap" ? "More than one voice was heard here." : "This voice could not be assigned clearly."}${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${para.lines.join(",")}" aria-label="Review ${description} at ${time}">Review passage</button>` : ""}</span>` : para.asides ? asidesNote(item, para.asides, segments, time) : "";
           return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>${lineMore(entry.index, turn.who || "Somebody", time)}${check}${lineForm(entry.index)}`;
         });
         return `${turn.gap}<div class="turn ${turn.tint}" data-voice="${esc(turn.key)}">${paras.join("")}</div>`;
@@ -380,6 +430,12 @@ function drawLines(item, segments) {
     drawn.only = listening.only;
     for (const turn of region("mt-lines").querySelectorAll(".turn")) turn.classList.toggle("pale", Boolean(listening.only) && turn.dataset.voice !== listening.only);
   }
+}
+
+// Under a paragraph with words in it that nobody could be given: which, and to check them.
+function asidesNote(item, asides, segments, time) {
+  const words = asides.map((n) => `“${esc(segments[n].text)}”`).join(", ");
+  return `<span class="attribution-note">Somebody else may have said ${words}.${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${asides.join(",")}" aria-label="Review the unclear words at ${time}">Review passage</button>` : ""}</span>`;
 }
 
 // A paragraph's lines, each in an element of its own; ``hits``: [from, to, index] in its text.
@@ -396,6 +452,7 @@ function paraHtml(para, hits = []) {
       from = b;
     }
     html += esc(line.text.slice(from));
+    if (line.aside) html = asideHtml(line.aside, html);
     base += line.text.length + 1;
     // Two lines cited are one mark, the space between them in it.
     const next = para.lines[i + 1];
@@ -552,6 +609,17 @@ async function meetingAction(action, target, event) {
     startEditing(shownItem());
     updateMeeting();
     nodes.page.querySelector('[data-input="draft"]')?.focus();
+  } else if (action === "mt-use-title") {
+    const item = shownItem();
+    if (!item || Number(target.dataset.id) !== item.id || S.titleEdit) return true;
+    const title = suggestedMeetingTitle(item);
+    if (!title || title !== target.dataset.value || target.disabled) return true;
+    target.disabled = true;
+    try {
+      await saveTitle(item.id, title);
+    } finally {
+      target.disabled = false;
+    }
   } else if (action === "title-edit") {
     S.titleEdit = { id: shownItem().id, text: String(shownItem().metadata?.title || "") };
     updateMeeting();

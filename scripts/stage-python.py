@@ -11,7 +11,11 @@ def stage(source: Path, destination: Path) -> None:
     source = source.resolve(strict=True)
     if destination.resolve().is_relative_to(source):
         raise SystemExit("The staging directory must be outside the Python installation")
-    shutil.copytree(source, destination, symlinks=True)
+    # compileall rewrites the default bytecode, but an optimized cache from the
+    # builder can still contain absolute source paths. Start with fresh caches.
+    shutil.copytree(
+        source, destination, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
+    )
     root = destination.resolve(strict=True)
     for path in root.rglob("*"):
         if path.is_symlink() and not path.resolve().is_relative_to(root):

@@ -60,6 +60,21 @@ def test_unconfirmed_quiet_audio_is_still_silent(tmp_path, failure, caplog):
     assert "private detector output" not in caplog.text
 
 
+def test_a_failed_check_of_quiet_sound_does_not_end_the_live_transcript(tmp_path):
+    def speech(audio, rate):
+        raise RuntimeError("detector unavailable")
+
+    live, heard = _meeting(tmp_path, speech, meeting=True, chunk_seconds=3, max_chunk_seconds=5)
+    append(live.path, tone(6, level=0.001))
+    live.step()
+    assert live.healthy and not live.segments()
+    append(live.path, tone(6))
+    live.step()
+    assert live.healthy and live.segments()  # what is said next is still written down
+    live.finish()
+    assert not live.healthy  # and all of it is transcribed at the end, the quiet part too
+
+
 @pytest.mark.parametrize("value", [0, 0.001, -0.003])
 def test_zero_or_constant_input_never_starts_detection(tmp_path, value):
     live, heard = _meeting(tmp_path, lambda *_: pytest.fail("constant input"), meeting=True)

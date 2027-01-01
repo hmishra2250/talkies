@@ -239,7 +239,7 @@ def review(service: Any, number: int, request: dict[str, Any]) -> dict[str, Any]
             "original": line["text"],
             "start": start,
             "end": end,
-            "voice": line.get("voice") or "",
+            "voice": passage_edit.voice_of(meta, line),
             "voices": passage_edit.voice_choices(meta, line),
             "models": _models(service.config.transcription, bool(audio), end - start, bool(joins)),
         }

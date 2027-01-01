@@ -61,15 +61,15 @@ function dayMonth(iso) {
   return parseDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-function dayLabel(value) {
+function dayLabel(value, today = new Date()) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Earlier";
   const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((start(new Date()) - start(date)) / 86400000);
+  const days = Math.round((start(today) - start(date)) / 86400000);
   if (days <= 0) return "Today";
   if (days === 1) return "Yesterday";
   if (days < 7) return date.toLocaleDateString(undefined, { weekday: "long" });
-  const sameYear = date.getFullYear() === new Date().getFullYear();
+  const sameYear = date.getFullYear() === today.getFullYear();
   return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
 }
 

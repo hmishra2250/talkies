@@ -36,6 +36,8 @@ Mac account before release.
 
 Once, in this order:
 
+The Mac distribution uses Apple's [Developer ID and notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+
 1. Join the [Apple Developer Program](https://developer.apple.com/programs/) (paid, yearly). Note
    the ten-character Team ID under Membership details.
 2. Make the certificate: Xcode → Settings → Accounts → Manage Certificates → + → **Developer ID
@@ -52,7 +54,7 @@ Once, in this order:
 
    ```sh
    scripts/package-macos.sh --sign "Developer ID Application: Your Name (TEAMID)" --notarize talkies-notary
-   scripts/check-dmg.sh dist/Talkies-*-arm64.dmg
+   scripts/check-dmg.sh --release dist/Talkies-*-arm64.dmg
    ```
 
 5. In Keychain Access, export the certificate with its private key as a `.p12` file, with a
@@ -67,8 +69,9 @@ Once, in this order:
    | `APPLE_TEAM_ID` | the Team ID |
    | `APPLE_APP_PASSWORD` | the app-specific password from step 3 |
 
-   With none of them the workflow signs the Mac app ad hoc and says so in its name and in the
-   notes. With only some it stops and names the missing ones.
+   A tag build requires all five secrets. Missing signing credentials stop the Mac job before
+   packaging. A manual workflow rehearsal with none of them can still produce an ad hoc image
+   for testing. With only some secrets, either workflow stops and names the missing ones.
 
 For each release:
 
@@ -101,12 +104,21 @@ For each release:
    ```
 
 4. Wait for the Release workflow. It runs the tests, builds every file, installs the Ubuntu package
-   in a clean container over the one released before, removes it, checks the Mac app inside the disk
+   in a clean container over the one released before, reinstalls the same build, removes it,
+   checks the Mac app inside the disk
    image and opens it on another machine, and makes a **draft** release with checksums, the licences
    in each file and a parts list (SBOM). Both apps also write down two known sentences. The Ubuntu
    package uses Parakeet v3 and the Mac app uses Whisper small.en. Parakeet on a Mac still needs a
    separate test. When any check fails there is no draft. It never publishes or changes a release
    that is published.
+   Ubuntu checks compare recordings, configuration and an existing History database immediately
+   after installation, upgrade and reinstall, and after removal. The package check uses an
+   archived synthetic History fixture, separate from the disposable speech-test profile.
+   Before changing a draft, `scripts/check-release.py` requires one signed Mac image and one
+   Ubuntu package with the same clean build, the matching Python wheel, constraints, licences
+   and SBOM. It verifies every asset against `SHA256SUMS.txt` and rejects missing, empty,
+   duplicated or linked assets. The Mac job separately checks the actual Developer ID
+   signature, Gatekeeper acceptance and stapled notarization tickets with `--release`.
 5. Open the draft on GitHub, read the notes through, and download and try the disk image and the
    Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.
 6. Click **Publish release**. From then on Talkies offers it to people who check for updates.
@@ -124,12 +136,21 @@ the source to every release, with the same install scripts.
 
 The first signed release can't be offered to earlier copies of the Mac app: those are signed ad
 hoc, so they have no team to compare it with, and Talkies tells their users to download it from
-GitHub. With the second, check that **Settings → Updates** in the first installs it: that step has
+GitHub. Quit the old copy, replace it in Applications and reopen the installed copy. Preserve
+the existing recordings and settings. The app's access check guides permission recovery if
+macOS treats the new signature as a different installation. Only macOS can grant those approvals.
+The generated release notes include these migration steps. With the second signed release,
+check that **Settings → Updates** in the first installs it. That step has
 only been tested with pretend signatures.
 
 To rehearse without a tag, run the workflow by hand (Actions → Release → Run workflow). It does
 everything except the draft, and the files are at the foot of the run's page. If the `release`
 environment only admits tags, the Mac job will be refused there.
+
+For a local release candidate, use `scripts/check-dmg.sh --release FILE.dmg`. An ad hoc image
+is rejected before mounting. Keep `scripts/check-dmg.sh FILE.dmg` for ordinary local previews.
+Neither check installs or opens the app. The portable release-file check does not verify Apple
+signatures on Linux, so it supplements the Mac check and the separate packaged-app opening job.
 
 ## macOS: one Talkies.app in a disk image
 
@@ -155,8 +176,8 @@ suites, headers and command-line tools, and a second copy of ONNX Runtime), stri
 symbols from the binaries before signing them, and imports every module Talkies runs from the
 result before it signs (`scripts/trim-site-packages.sh` is shared with the Linux package).
 
-`Contents/Resources/THIRD-PARTY-LICENCES.txt` lists every Python package and library in the app
-with its licence (`scripts/licences.py`); the Ubuntu package has the same in
+`Contents/Resources/THIRD-PARTY-LICENCES.txt` lists every Python package and library in the app,
+the fonts and the native Nano runtime, with their licences (`scripts/licences.py`); the Ubuntu package has the same in
 `/usr/share/doc/talkies`. PyAV's wheels also carry x264 and x265, which are GPL and which Talkies
 never uses. Both packages have small libraries in their place that answer "no encoder", so
 FFmpeg loads and every file still opens.

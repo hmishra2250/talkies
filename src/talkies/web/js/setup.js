@@ -27,7 +27,7 @@ const LINES = [
   "Thanks for meeting today. Please send the revised draft by Friday.",
 ];
 
-const NO_TRIAL = { phase: "", latest: null, here: true, item: null, did: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0, before: "", presses: null, since: 0 };
+const NO_TRIAL = { phase: "", latest: null, here: true, item: null, did: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0, before: "", presses: null, since: 0, attempt: 0, pastedHere: null };
 
 // true: setup is on Home. false: the usual Home. null: not known yet.
 function settingUp() {
@@ -838,7 +838,9 @@ function tryState(trial) {
       : `<p class="heard">Review what Talkies transcribed before using it.</p>`;
     const kept = mindKept(trial) ? '<p class="p dim">This time your change of mind was written as you said it. Another line may show it.</p>' : "";
     const hand = trial.byHand ? `<p class="p dim">Pasting is turned off in ${pageLabel("settings")}, so your words are on the clipboard. This page put them in the box for you.</p>` : "";
-    return `${did}${heard}${kept}${hand}<div class="acts">${again}</div>`;
+    const received = trial.pastedHere === trial.item.id && !trial.byHand && trial.item.status === "pasted"
+      ? `<p class="p">${svg("check")}Pasted into this box. Try another app below to check that Talkies can write there too.</p>` : "";
+    return `${received}${did}${heard}${kept}${hand}<div class="acts">${again}</div>`;
   }
   return "";
 }
@@ -869,7 +871,9 @@ function tryFailure(trial) {
     case "nothing":
       return { what: "Talkies heard sound, but no words.", how: "Speak a little louder, or closer to this microphone.", pick: true, ...microphone };
     case "blocked":
-      return { what: "The paste was blocked.", how: trial.here ? "Talkies wrote your words down but couldn’t paste them. This page put them in the box for you." : `Talkies wrote your words down but couldn’t paste them into ${appLabel(trial.item?.app_name) || "the other app"}. They’re in History.`, ...(setupSteps().some(([step]) => step === "access") ? permissions : {}) };
+      return { what: "The paste was blocked.", how: trial.here ? "Talkies wrote your words down but couldn’t paste them. This page put them in the box for you. Automatic pasting still needs a check." : `Talkies wrote your words down but couldn’t paste them into ${appLabel(trial.item?.app_name) || "the other app"}. They’re in History.`, restart: mac() && Boolean(S.setup?.talk_key?.needs_restart || S.service?.needs_restart), ...(setupSteps().some(([step]) => step === "access") ? permissions : {}) };
+    case "cancelled":
+      return { what: "That dictation was cancelled.", how: "This attempt doesn’t confirm automatic pasting. Your text is still here. Try the line again when you’re ready." };
     case "strayed":
       return { what: "The cursor wasn’t in the box.", how: "Talkies pasted your words where the cursor was. Click into the box above, then talk." };
     case "unmatched":
@@ -937,16 +941,22 @@ async function confirmExternal(target, { copy = false } = {}) {
 // The dictation just finished: into the field here, or into whichever app was in front.
 async function trialFinished(id) {
   const trial = S.trial;
+  const attempt = trial.attempt, step = S.step;
+  const current = () => S.trial === trial && trial.attempt === attempt && S.step === step && region("setup");
   let item;
   try {
     ({ item } = await getJson(`/api/transcripts/${id}`));
   } catch {
     return;
   }
-  if (!item || S.trial !== trial || (item.mode && item.mode !== "dictation")) return;
+  if (!current() || !item || item.id !== id || (item.mode && item.mode !== "dictation")) return;
   const words = compact(item.text);
-  if (words) trial.did = await loadDid(id);
-  if (S.trial !== trial) return;
+  if (words) {
+    const did = await loadDid(id);
+    if (!current()) return;
+    trial.did = did;
+  }
+  if (!current()) return;
   if (!trial.here) {
     trial.externalConfirmed = null;
     trial.copied = false;
@@ -960,6 +970,11 @@ async function trialFinished(id) {
     } else if (words && ["pasted", "saved"].includes(item.status)) {
       markStep("try");
     }
+    return;
+  }
+  if (item.status === "cancelled") {
+    trial.item = item;
+    trial.phase = "cancelled";
     return;
   }
   if (!words) {
@@ -981,8 +996,10 @@ async function trialFinished(id) {
   };
   const inBox = document.activeElement === box();
   if (item.status !== "failed" && !arrived()) await sleep(PASTE_WAIT_MS);
-  if (S.trial !== trial || !region("setup") || !box()) return;
+  if (!current() || !box()) return;
   if (item.status !== "failed" && arrived()) {
+    trial.pastedHere = item.id;
+    trial.text = box().value;
     trial.phase = "landed";
     markStep("try");
     return;
@@ -1052,6 +1069,8 @@ function followTrial(live) {
 const pageHasFocus = () => typeof document.hasFocus !== "function" || document.hasFocus();
 
 function rememberInsertion(trial, field) {
+  trial.attempt = (trial.attempt || 0) + 1;
+  trial.pastedHere = null;
   trial.before = field?.value || "";
   trial.selectionStart = field?.selectionStart;
   trial.selectionEnd = field?.selectionEnd;

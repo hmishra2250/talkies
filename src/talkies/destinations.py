@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import outbound
+from . import meeting_time, outbound
 from .config import config_dir, locked_file, write_private_file
 from .platform import settings_page
 
@@ -400,6 +400,8 @@ class Item:
     transcript: str  # one line per turn, with who spoke and when, for a meeting
     crm: dict[str, str] = field(default_factory=dict)
     sync_key: str = ""
+    # When a meeting began, in the chosen time zone; ``created_at`` is when it was saved.
+    started_at: datetime | None = None
 
     def has(self, part: str) -> bool:
         if part == "notes":
@@ -566,6 +568,9 @@ def webhook_body(item: Item, parts: list[str]) -> dict[str, Any]:
         "id": item.id,
         "title": item.title,
         "created_at": item.created_at,
+        **(
+            {"started_at": item.started_at.isoformat(timespec="seconds")} if item.started_at else {}
+        ),
         "duration_seconds": round(item.duration_seconds, 1) if item.duration_seconds else None,
         "folder": item.folder,
     }
@@ -582,11 +587,14 @@ def webhook_body(item: Item, parts: list[str]) -> dict[str, Any]:
 
 
 def _when(item: Item) -> str:
-    try:
-        stamp = datetime.fromisoformat(item.created_at)
-    except ValueError:
-        return item.created_at
-    text = stamp.strftime("%a %d %b %Y, %H:%M")
+    if item.started_at:
+        text = meeting_time.told(item.started_at)
+    else:
+        try:
+            stamp = datetime.fromisoformat(item.created_at)
+        except ValueError:
+            return item.created_at
+        text = stamp.strftime("%a %d %b %Y, %H:%M")
     if item.duration_seconds:
         minutes = max(1, round(item.duration_seconds / 60))
         text += f", {minutes} min"

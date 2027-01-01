@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from talkies import fixed_lines, passage_edit
+from talkies import diarize, fixed_lines, passage_edit
 from talkies.notefile import summary_is_stale
 from talkies.store import TranscriptStore
 from talkies.taking_back import CHANGED, GONE, Replaced
@@ -149,7 +149,8 @@ def test_choices_are_known_voices_on_same_physical_source(meeting):
         {"value": "them-1", "label": "Bob"},
     ]
     assert passage_edit.voice_choices(metadata, metadata["segments"][2]) == [
-        {"value": "room-0", "label": "Me"}
+        {"value": "you", "label": "You"},
+        {"value": "room-0", "label": "Me"},
     ]
     for voice in ("room-0", "them-999", "", 2):
         with pytest.raises(ValueError, match="same recording source"):
@@ -288,6 +289,7 @@ def test_microphone_origin_takes_precedence_over_attributed_call_side(meeting):
     before = service.store.get(before["id"])
     metadata = _about(before)
     assert passage_edit.voice_choices(metadata, metadata["segments"][1]) == [
+        {"value": "you", "label": "You"},
         {"value": "room-0", "label": "Me"},
         {"value": "them-1", "label": "Bob"},
     ]
@@ -329,3 +331,119 @@ def test_later_full_text_correction_cannot_be_undone_by_a_passage_key(meeting):
     with pytest.raises(ValueError, match=CHANGED):
         service.replaced.put_back(service.store, result["undo"])
     assert service.store.get(before["id"]) == current
+
+
+@pytest.mark.parametrize(
+    ("line", "after"),
+    [
+        ({"speaker": "you", "voice": "room-0"}, {"speaker": "you"}),
+        ({"speaker": "you", "attribution": "overlap"}, {"speaker": "you"}),
+        ({"speaker": "mic", "attribution": "uncertain"}, {"speaker": "you", "heard": "mic"}),
+        (
+            {"speaker": "them", "voice": "them-1", "heard": "mic"},
+            {"speaker": "you", "heard": "mic"},
+        ),
+    ],
+)
+def test_a_line_from_the_microphone_can_be_given_back_to_the_user(meeting, line, after):
+    service, before = meeting
+    times = {"text": "My answer.", "start": 4, "end": 6, "words": [4, 5]}
+    _change(service, before, lambda metadata: metadata["segments"].__setitem__(2, times | line))
+    before = service.store.get(before["id"])
+    metadata = _about(before)
+    assert passage_edit.voice_of(metadata, metadata["segments"][2]) == line.get("voice", "")
+    assert passage_edit.voice_choices(metadata, metadata["segments"][2])[0]["value"] == "you"
+    result = passage_edit.apply(service, before, 2, "My answer.", "you")
+    saved = _about(service.store.get(before["id"]))
+    assert saved["segments"][2] == times | after | {passage_edit.VOICE_FIXED: True}
+    assert passage_edit.voice_of(saved, saved["segments"][2]) == "you"
+    service.replaced.put_back(service.store, result["undo"])
+    assert _about(service.store.get(before["id"]))["segments"][2] == times | line
+
+
+def test_the_user_is_no_choice_on_the_call_in_a_file_or_alone_on_their_own_line(meeting):
+    service, before = meeting
+    with pytest.raises(ValueError, match="same recording source"):
+        passage_edit.apply(service, before, 1, "Same words.", "you")
+    own = {"speaker": "you", "text": "Mine."}
+    assert passage_edit.voice_choices({"voices": {"them-1": {}}}, own) == []
+    assert passage_edit.voice_choices({}, {"speaker": "mic"}) == [{"value": "you", "label": "You"}]
+    assert passage_edit.voice_choices({"file": {"name": "a.wav"}}, {"speaker": "mic"}) == []
+
+
+def _again(before, analysed, found, previous, **rest):
+    lines = [
+        {**line, "voice": voice} if voice else {k: v for k, v in line.items() if k != "voice"}
+        for line, voice in zip(passage_edit.for_analysis(before), analysed, strict=True)
+    ]
+    return passage_edit.keep_voices(before, lines, found, previous, **rest)
+
+
+def _spoken(*voices, fixed):
+    return [
+        {"start": at * 10, "end": at * 10 + 10, "text": f"Line {at}.", "speaker": "them"}
+        | {"voice": voice}
+        | ({passage_edit.VOICE_FIXED: True} if at == fixed else {})
+        for at, voice in enumerate(voices)
+    ]
+
+
+@pytest.mark.parametrize("prints", [True, False])
+def test_a_corrected_line_does_not_split_its_speaker_in_two(prints):
+    one, two = ({"embedding": [1.0, 0.0]}, {"embedding": [0.0, 1.0]}) if prints else ({}, {})
+    before = _spoken("them-1", "them-2", "them-1", "them-1", fixed=3)
+    previous = {"them-1": {"name": "Priya", **one}, "them-2": {"name": None, **two}}
+    # The analysis numbers them the other way round this time, and hears the last line wrong.
+    found = {"them-1": {"name": None, "seconds": 9, **two}, "them-2": {"name": None, **one}}
+    found["them-2"]["seconds"] = 70
+    lines, voices, named = _again(
+        before, ["them-2", "them-1", "them-2", "them-1"], found, previous, named={"them-2"}
+    )
+    assert [line["voice"] for line in lines] == ["them-1", "them-3", "them-1", "them-1"]
+    assert voices["them-1"] == {"name": "Priya", "seconds": 70, **one}
+    assert voices["them-3"] == {"name": None, "seconds": 9, **two} and named == {"them-1"}
+
+
+def test_somebody_else_who_gets_the_corrected_speakers_number_is_still_renumbered():
+    before = _spoken("them-1", "them-1", fixed=1)
+    previous = {"them-1": {"name": "Priya", "embedding": [1.0, 0.0]}}
+    found = {"them-1": {"name": None, "seconds": 70, "embedding": [0.0, 1.0]}}
+    lines, voices, _named = _again(before, ["them-1", "them-1"], found, previous)
+    assert [line["voice"] for line in lines] == ["them-2", "them-1"]
+    assert voices["them-1"] == previous["them-1"] and voices["them-2"] == found["them-1"]
+
+
+def test_a_line_given_back_to_the_user_stays_theirs_when_told_apart_again():
+    before = [
+        {"start": 0, "end": 5, "text": "Mine.", "speaker": "you", passage_edit.VOICE_FIXED: True},
+        {"start": 5, "end": 9, "text": "Theirs.", "speaker": "you", "voice": "room-1"},
+    ]
+    found = {"room-1": {"name": None, "seconds": 30}}
+    lines, voices, _named = _again(before, ["room-1", "room-1"], found, {})
+    assert lines == before and voices == found
+
+
+@pytest.mark.parametrize("bob", ["Bob", None])
+def test_somebody_who_sounds_like_the_corrected_speaker_keeps_their_lines(bob):
+    """A short voice's print can match another person's: here the analysis hears only Bob."""
+
+    before = _spoken("them-1", "them-2", "them-1", fixed=1)
+    previous = {
+        "them-1": {"name": bob, "seconds": 300, "embedding": [1.0, 0.0]},
+        "them-2": {"name": "Priya", "seconds": 15, "embedding": [0.85, 0.527]},
+    }
+    found = {"them-1": {"name": None, "seconds": 310, "embedding": [1.0, 0.0]}}
+    found = diarize.carry_names(found, previous)
+    lines, voices, _named = _again(before, ["them-1"] * 3, found, previous)
+    assert [line["voice"] for line in lines] == ["them-1", "them-2", "them-1"]
+    assert voices["them-1"]["name"] == bob and voices["them-2"] == previous["them-2"]
+
+
+def test_an_unnamed_corrected_speaker_takes_no_voice_that_is_nearer_to_somebody_else():
+    before = _spoken("them-1", "them-2", "them-1", fixed=1)
+    previous = {"them-1": {"embedding": [1.0, 0.0]}, "them-2": {"embedding": [0.85, 0.527]}}
+    lines, voices, _named = _again(
+        before, ["them-1"] * 3, {"them-1": {"embedding": [1.0, 0.0]}}, previous
+    )
+    assert [line["voice"] for line in lines] == ["them-1", "them-2", "them-1"]
+    assert voices == previous

@@ -188,6 +188,7 @@ def command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
             )
             service.drop_held(number)
             service.replaced.forget(number)
+            service.drop_from_briefs(number)
             for key in [key for key in service._compared if key[0] == number]:
                 service._compared.pop(key, None)
         kept, waiting, left = [], [], set()

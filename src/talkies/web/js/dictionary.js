@@ -283,7 +283,7 @@ function updateDictionary() {
   const list = region("dict");
   if (!list) return;
   const suggested = region("app-learned");
-  if (suggested) draw(suggested, projectOffer() + appLearnedCard());
+  if (suggested) draw(suggested, projectOffer() + appLearnedCard() + appRefusedNote());
   updateMisspelled();
   updateProjects();
   updateSnippets();

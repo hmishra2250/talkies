@@ -64,7 +64,8 @@ With that hook in place Talkies also keeps count. A hook you added before needs 
   which it is. Again goes to the next one, and after the last one back to where you were. A click on
   a line in the menu goes to that one. While none waits the key is the app's you are in (Xcode
   has it for Jump to Definition). Choose another letter, or none, in Settings › Keys. On Ubuntu, give
-  `talkies next-agent` a shortcut in GNOME's keyboard settings.
+  `talkies next-agent` a shortcut in GNOME's keyboard settings. This needs **Ubuntu on Xorg**: on
+  Wayland one app can't bring another to the front, so the menu only shows who waits.
 - **You're taken back** once Return has been pressed for you, after "press enter": to the window
   and field you left. Not if you have gone somewhere else yourself, nor when you typed the answer.
 

@@ -323,6 +323,12 @@ def _is_word(text: str, match: re.Match[str]) -> bool:
         return True  # said as "literal comma"
     ahead = text[end : end + 60]
     before = text[max(0, start - 120) : start]
+    # A flag, path, member or address already written by the recogniser is literal.
+    # Keep the sentence-ending dot eligible: "hello period." still means "hello.".
+    if (before and before[-1] in "./\\@_=+-#") or (
+        ahead and (ahead[0] in "/\\@_=+-" or re.match(r"\.\w", ahead))
+    ):
+        return True
     quote = before[-1:]
     if quote in "\"'“‘`" and quote and ahead[:1] in "\"'”’`" and ahead[:1]:
         return True

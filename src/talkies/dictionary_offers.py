@@ -5,6 +5,8 @@ adds what they accept. It looks when the page is opened, and at most once a day 
 so that it can say that there is something to answer (not when "Learns from your fixes" is off).
 Nothing is added without a click.
 
+It also keeps which fixes the user doesn't want offered again ("Don't suggest again", daemon.py).
+
 What was turned down is kept in a private file on this computer, with when Talkies last looked. The
 names it has told the user about are kept there as digests: History can be deleted, and nothing from
 it should stay behind that the user didn't answer. The log gets counts and never a word.
@@ -260,7 +262,7 @@ class DictionaryOffers:
         said = [form.written for form in offer.forms]
         if offer.source != DICTIONARY:  # a word of theirs can still get other forms
             said.append(offer.name)
-        self._refuse(said)
+        self._refuse(said, sure=True)
         self._drop(offer)
 
     def command(self, request: Mapping[str, Any]) -> dict[str, Any]:
@@ -297,12 +299,30 @@ class DictionaryOffers:
 
     # ---- what is kept ----------------------------------------------------------------------------
 
-    def _refuse(self, words: Iterable[str]) -> None:
+    def _refuse(self, words: Iterable[str], *, sure: bool = False) -> None:
         with self._lock:
             kept = self._read()
             refused = [str(word) for word in kept.get("refused") or ()]
             refused += [word for word in map(squashed, words) if word and word not in refused]
-            self._write({**kept, "refused": refused[-REFUSED_KEPT:]})
+            self._write({**kept, "refused": refused[-REFUSED_KEPT:]}, sure=sure)
+
+    def refuse_fix(self, heard: str, written: str, lists: Iterable[str]) -> None:
+        """A fix made in an app that isn't to be offered for these dictionaries again."""
+
+        fix = [heard.casefold(), written, *lists]
+        with self._lock:
+            kept = self._read()
+            fixes = [each for each in kept.get("fixes") or () if each != fix]
+            self._write({**kept, "fixes": [*fixes, fix][-REFUSED_KEPT:]}, sure=True)
+
+    def refused_fixes(self) -> list[list[str]]:
+        """Each as [heard, written, dictionary, ...]."""
+
+        return self._read().get("fixes") or []
+
+    def offer_fixes_again(self) -> None:
+        with self._lock:
+            self._write({**self._read(), "fixes": []}, sure=True)
 
     def _change(self, **values: object) -> None:
         with self._lock:
@@ -316,15 +336,18 @@ class DictionaryOffers:
                     key: value
                     for key, value in kept.items()
                     if isinstance(
-                        value, list if key in ("refused", "told", "added") else (int, float)
+                        value,
+                        list if key in ("refused", "told", "added", "fixes") else (int, float),
                     )
                 }
         return {}
 
-    def _write(self, kept: Mapping[str, Any]) -> None:
+    def _write(self, kept: Mapping[str, Any], *, sure: bool = False) -> None:
+        """``sure``: an answer of the user's, who is told when it can't be kept."""
+
         self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = self._path.with_suffix(".tmp")
-        with contextlib.suppress(OSError):
+        with contextlib.nullcontext() if sure else contextlib.suppress(OSError):
             handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(handle, "w", encoding="utf-8") as file:
                 json.dump(dict(kept), file, ensure_ascii=False)

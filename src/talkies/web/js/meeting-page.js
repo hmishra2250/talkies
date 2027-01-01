@@ -67,6 +67,7 @@ function updateMeetings() {
       );
     }
   }
+  updateMeetingAnalysis();
   const pastRegion = region("mtg-past");
   if (pastRegion) {
     draw(pastRegion, pastMeetings() /* by folder: clients.js */

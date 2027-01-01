@@ -59,7 +59,7 @@ def test_markdown_has_the_write_up_the_notes_and_the_transcript() -> None:
         row(notes="Ask about *June*"), "md", lines=LINES, notes="## Decided\n- Go"
     )
     assert text == (
-        "# Interview: part 1/2\n\n23 December 2026, 10:05\n\n"
+        "# Interview: part 1/2 · Dec 22, 2026, 11:35 PM EST\n\n"
         "## Notes\n\n### Decided\n- Go\n\n"
         "## My notes\n\nAsk about *June*\n\n"
         "## Transcript\n\n[00:00] Asha: Good morning.\n\n"

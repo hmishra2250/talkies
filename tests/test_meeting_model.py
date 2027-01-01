@@ -202,6 +202,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
             *,
             fill_holes=None,
             by_channel=False,
+            adaptive_channels=False,
             preview=None,
             poll_seconds=2.0,
             tries=None,
@@ -634,3 +635,45 @@ return { asks: (page().match(/data-action="speech-confirm"/g) || []).length };
 """,
     )
     assert result == {"asks": 1}
+
+
+def test_settings_says_which_models_leave_a_line_of_two_speakers_whole(monkeypatch) -> None:
+    from talkies import parakeet, speech_model, transcriber
+
+    def notes(**about) -> dict[str, str]:
+        config = TranscriptionConfig(**about)
+        choices = speech_model.meeting_model_choices(config)
+        return {choice["value"]: choice.get("note", "") for choice in choices}
+
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: False)
+    plain = notes()
+    assert plain[""] == "" == plain[parakeet.DEFAULT]
+    assert "Parakeet can" in notes(model="whisper:small.en")[""]
+    # English on an NVIDIA GPU: dictation, and so meetings, go to Whisper.
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: True)
+    monkeypatch.setattr(transcriber, "room_for_accurate", lambda: True)
+    gpu = notes()
+    assert "Whisper can’t split a line" in gpu[""] and gpu[parakeet.DEFAULT] == ""
+    # Nor does it name Parakeet for a language it doesn't know.
+    hindi = notes(model="whisper:small", language="hi")[""]
+    assert "can’t split a line" in hindi and "Parakeet" not in hindi
+
+
+@needs_node
+def test_settings_shows_the_limit_of_the_model_chosen_for_meetings(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + MEETINGS
+        + """
+speech.meeting_models[0].note = "Whisper can’t split a line";
+go("settings");
+await H.advance(0);
+const told = page().includes("use the dictation model. Whisper can’t split a line");
+pick("meeting-model", "parakeet-tdt-0.6b-v2");
+await H.advance(0);
+return { told };
+""",
+    )
+    assert result == {"told": True}

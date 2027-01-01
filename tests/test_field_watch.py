@@ -4,6 +4,7 @@ and the Linux helper's side. Every text here is invented."""
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeTranscriber, service
 
-from talkies import daemon, field_watch, linux_context
+from talkies import daemon, dictionary_offers, field_watch, linux_context
 from talkies.config import load_config
 
 PASTED = "ask kriya about the zephyr in build"
@@ -342,6 +343,44 @@ def test_a_fix_in_the_app_is_offered_and_kept_until_answered(tmp_path: Path, mon
     )
     assert left["suggestions"] == [] and instance.handle({"command": "status"})["learned"] == 0
     assert instance.store.get(transcript_id)["text"] == PASTED
+
+
+def _no_room(*_args) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_fix_is_not_suggested_again_once_the_user_says_so(tmp_path: Path, monkeypatch) -> None:
+    fixed = "ask Priya about the zephyr in build"
+    instance, _watched, notes = _learning_service(tmp_path, monkeypatch, fixed)
+
+    def offered(service) -> list[str]:
+        at = _dictate(service)
+        _wait_for(lambda: at not in service._learning_sources)
+        return [item["written"] for item in service.handle({"command": "learned"})["suggestions"]]
+
+    def asked(notes: list[tuple]) -> int:
+        return sum("dictionary" in note[0] for note in notes)
+
+    answer = {"command": "dismiss_learned", "heard": "kriya", "written": "Priya", "lists": [""]}
+    assert offered(instance) == ["Priya"]
+    assert instance.handle(answer)["suggestions"] == []  # "Not now"
+    assert offered(instance) == ["Priya"] and asked(notes) == 2
+    with monkeypatch.context() as disk:  # not kept: said, and the suggestion stays
+        disk.setattr(dictionary_offers.os, "replace", _no_room)
+        failed = instance.handle({**answer, "never": True})
+        assert not failed["ok"] and "disk is full" in failed["error"]
+        assert [item["written"] for item in instance.learned()["suggestions"]] == ["Priya"]
+    left = instance.handle({**answer, "never": True})
+    assert left["suggestions"] == [] and left["refused"] == 1
+    assert offered(instance) == [] and asked(notes) == 2
+    # For another client's dictionary it is a question of its own.
+    pair = {"heard": "Kriya", "written": "Priya"}
+    assert instance.unwanted(pair) and not instance.unwanted({**pair, "lists": ["Acme"]})
+    # Kept over a restart, until taken back.
+    again, _watched, more = _learning_service(tmp_path, monkeypatch, fixed)
+    assert offered(again) == [] and not asked(more)
+    assert again.handle({"command": "dismiss_learned", "again": True})["refused"] == 0
+    assert offered(again) == ["Priya"]
 
 
 def test_only_how_a_fix_was_left_is_offered_and_the_log_says_why_not(
@@ -715,3 +754,48 @@ def test_the_helper_reads_no_window_of_another_app(monkeypatch) -> None:
     assert linux_context.active_window(Atspi) is desktop[0].windows[0]
     assert linux_context.active_window(Atspi, 9) is desktop[2].windows[0]
     assert linux_context.active_window(Atspi, 7) is None  # focus moved: read nothing
+
+
+def test_a_fix_can_be_refused_for_good_and_offered_again(tmp_path: Path) -> None:
+    from test_web_app import NODE, run_page
+
+    if NODE is None:
+        pytest.skip("node runs the window's script")
+
+    result = run_page(
+        tmp_path,
+        """
+let suggestions = [{ heard: "kriya", written: "Priya", transcript_id: 7, app: "Slack" }];
+let refused = 0;
+H.routes["/api/health"] = () => ({ ok: true, build: "b1",
+  service: { state: "idle", model_ready: true, learned: suggestions.length } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], snippets: [] } });
+H.routes["/api/learned"] = () => ({ ok: true, suggestions, refused });
+H.routes["/api/learned/dismiss"] = ({ body }) => {
+  refused = body.again ? 0 : 1;
+  suggestions = [];
+  return { ok: true, suggestions, refused };
+};
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+go("dictionary");
+await loadHealth();
+await H.advance(0);
+const page = () => region("app-learned").innerHTML;
+const before = page();
+await click({ action: "app-learn-never", index: "0" });
+await H.advance(0);
+const after = page();
+await click({ action: "app-learn-again" });
+await H.advance(0);
+return { before, after, last: page(), sent: H.sent("/api/learned/dismiss").map((r) => r.body) };
+""",
+    )
+    assert "Don’t suggest again" in result["before"] and "Offer it again" not in result["before"]
+    assert "You asked not to be offered 1 fix again." in result["after"]
+    assert "Offer it again" in result["after"] and "You fixed" not in result["after"]
+    assert "again" not in result["last"]
+    assert result["sent"] == [
+        {"heard": "kriya", "written": "Priya", "lists": [""], "never": True},
+        {"again": True},
+    ]

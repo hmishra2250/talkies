@@ -267,3 +267,23 @@ return { at, keys, closed: key(document.body) };
 """,
     )
     assert result == {"at": [True, "copy", True], "keys": [True, False], "closed": False}
+
+
+def test_without_an_email_it_says_how_to_send_it_all_the_same(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SHEET
+        + """
+view = { mail: { no: "No email: “Never send anything” is on", to: [], fits: true } };
+await openShare(shownItem());
+const off = html();
+await shareSheet.close();
+view = { private: true, mail: { no: "It is private", to: [], fits: true } };
+await openShare(shownItem());
+return { off, secret: html() };
+""",
+    )
+    assert "You can still copy it and paste it into a message yourself." in result["off"]
+    # A private one is not for sending at all.
+    assert "paste it into a message" not in result["secret"]
+    assert "Copy stays on" in result["secret"]

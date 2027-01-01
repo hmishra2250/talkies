@@ -469,6 +469,8 @@ class SecondKey:
             pairs = modes.offered(learn_corrections(last.text, text, replacements, known), lists)
             if len(pairs) != 1:
                 return None, lists
+            if service.unwanted(pairs[0]):
+                return None, lists
             pair = {"heard": pairs[0]["heard"], "written": pairs[0]["written"]}
             with service._learned_lock:
                 if not service._learning_valid_locked(last.transcript_id, source):

@@ -45,9 +45,10 @@ function notesGroup(settings) {
   const choices = settings.notes_providers || [];
   const values = settings.options || {};
   const provider = settings.notes_provider || "local";
+  const automatic = switchRows(settings.switches || {}, "meeting-notes");
   // The model on this computer, or the subscription's model: typed, saved when the field is left.
   const models = provider === "local" ? optionRows(values, ["notes_model_url", "notes_model"]) : optionRows(values, ["notes_provider_model"]);
-  if (choices.length < 2 && provider === "local") return models.length ? ["Meeting notes", models] : null;
+  if (choices.length < 2 && provider === "local") return models.length || automatic.length ? ["Meeting notes", [...automatic, ...models]] : null;
   const current = S.notesPending || settings.notes_provider || "local";
   const options = choices
     .map((choice) => {
@@ -67,7 +68,7 @@ function notesGroup(settings) {
     const chosen = choices.find((choice) => choice.id === settings.notes_provider && choice.consent);
     if (chosen) rows.push(`<div class="fr"><span><span class="s">${sendingOff(settings, chosen.name) || esc(chosen.consent)}</span></span></div>`);
   }
-  return ["Meeting notes", [...rows, ...models]];
+  return ["Meeting notes", [...automatic, ...rows, ...models]];
 }
 
 async function chooseNotesProvider(value) {

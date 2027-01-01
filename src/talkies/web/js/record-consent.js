@@ -22,7 +22,14 @@ function meetingRecordingInfo(settings) {
     ? app ? `Your microphone and sound from ${S.soundApps?.find((one) => one.id === app)?.name || app}.` : "Your microphone and all of this Mac’s sound, including other apps."
     : "Your microphone and computer playback, including other apps.";
   const voices = settings.switches?.remember_voices ?? settings.retention?.voices;
-  return { source, prompts: switches.meeting_prompts === true, remembers: voices === true, retention: `${retention} Meeting text stays until you delete it.`,
+  const choice = settings.notes_provider || "local";
+  const writer = (settings.notes_providers || []).find((one) => one.id === choice);
+  const notes = switches.never_send === true
+    ? "Talkies is set to send nothing to other companies."
+    : settings.notes_provider === undefined ? ""
+      : choice === "local" ? "Talkies writes the notes on my computer too."
+        : `If I ask for written notes, the transcript goes to ${writer?.name || "an AI service"}.`;
+  return { source, notes, prompts: switches.meeting_prompts === true, remembers: voices === true, retention: `${retention} Meeting text stays until you delete it.`,
     voices: voices === undefined ? "Review voice memory in Meetings settings before remembering participants." : voices ? "Voice memory is on. Get permission before saving voices for recognition in later meetings." : "Voice memory is off. Speakers can still be labelled within this meeting." };
 }
 
@@ -30,7 +37,7 @@ function defaultRecordingNotice(info) {
   const source = info.source.replace(/^Your microphone/, "my microphone");
   const retention = info.retention.replaceAll("you delete", "I delete");
   const voices = info.remembers ? " May I also save local voiceprints of named speakers so Talkies can recognise them in later meetings?" : "";
-  return `May I record this meeting to prepare a transcript and notes? Talkies will capture ${source} ${retention} Let’s agree on who can access the recording and notes before I start.${voices}`;
+  return `May I record this meeting to prepare a transcript and notes? Talkies will capture ${source} It is transcribed on my computer. ${info.notes ? `${info.notes} ` : ""}${retention} Let’s agree on who can access the recording and notes before I start.${voices}`;
 }
 
 function unattendedRecording(key, value) {

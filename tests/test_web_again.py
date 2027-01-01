@@ -92,7 +92,7 @@ return { kept, after, asks, cancelled, before, sent: sent("put-back") };
     [
         ("dictation", "Yours is kept, and you can put it back."),
         ("note", "Yours is kept, and you can put it back."),
-        ("meeting", "Yours can’t be put back afterwards."),
+        ("meeting", "Your corrected words and speaker labels are kept so you can restore them."),
     ],
 )
 def test_another_models_words_replace_a_corrected_text_only_when_agreed_to(
@@ -277,3 +277,24 @@ return { html, confirmation, sent: sent("put-back") };
     assert "&lt;model&gt;" in result["html"] and "&lt;Exact&gt;" in result["html"]
     assert result["confirmation"]
     assert result["sent"] == [{"shown": "print", "replace_corrected": True, "version": "candidate"}]
+
+
+def test_meeting_versions_offer_restore_in_the_recording_details(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+item = { ...item, mode: "meeting", status: "saved" };
+S.hist.items = [item];
+updateHistory();
+const offered = page().includes(">Put it back<");
+await click({ action: "put-back" });
+await H.advance(0);
+return { offered, requests: sent("put-back"), restored: S.hist.items[0].text };
+""",
+    )
+    assert result == {
+        "offered": True,
+        "requests": [{"shown": "print"}],
+        "restored": "The old text",
+    }

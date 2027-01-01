@@ -78,6 +78,7 @@ FILES = [
 # Every other command: it records, changes something, opens the window, or is about the service.
 ACTS = {
     *("toggle", "note", "command", "meeting", "start", "stop", "cancel", "undo", "ask"),
+    "undo-paste",
     *("pause", "resume", "read", "next-agent", "cue"),
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
@@ -227,6 +228,17 @@ def test_ending_a_recording_starts_nothing_to_end(
     )
     assert cli.main([command]) == 0
     assert sent == [{"command": command}] and started == []
+
+
+def test_undoing_a_paste_is_not_pasting_a_cancelled_dictation(monkeypatch, capsys) -> None:
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        cli,
+        "ask_running",
+        lambda request: sent.append(request) or {"ok": False, "error": "Nothing to undo"},
+    )
+    assert cli.main(["undo-paste"]) == 1
+    assert sent == [{"command": "undo_paste"}] and "Nothing to undo" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("line", ASKS)

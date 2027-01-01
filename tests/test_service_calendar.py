@@ -15,6 +15,7 @@ from talkies import name_cues
 from talkies.calendars import CalendarError, CalendarReader, FeedCache
 from talkies.config import config_dir, load_config
 from talkies.ics import Attendee, Event
+from talkies.meeting_time import dated_title
 from talkies.meetings import MeetingSignal, MeetingWatcher
 
 ANA = Attendee("Ana Lopez", "ana@example.com")
@@ -90,7 +91,7 @@ def test_a_meeting_is_named_after_its_calendar_event(tmp_path: Path, monkeypatch
     assert metadata["calendar"]["title"] == "Launch sync"
     assert metadata["calendar"]["source"] in {"eventkit", "eds"}
     note = Path(saved["note_path"]).read_text()
-    assert note.startswith("# Launch sync\n")
+    assert note.startswith(f"# {dated_title('Launch sync', active.started_at)}\n")
     assert "- Invited: Ana Lopez, Ben Okafor\n" in note
 
 

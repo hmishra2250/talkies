@@ -154,3 +154,21 @@ def test_main_keeps_the_first_failure_and_does_not_start_the_next_scenario(
     assert raised.value is failure
     assert len(seen) == 1 and seen[0][1] == "onboarding"
     assert not seen[0][0].exists()
+
+
+def test_wait_for_chrome_handles_an_empty_or_partial_port_file(checks, monkeypatch, tmp_path):
+    port = tmp_path / "DevToolsActivePort"
+    writes = iter(["", "5050\n", "5050\n/devtools/browser/ready"])
+    monkeypatch.setattr(checks.time, "sleep", lambda _: port.write_text(next(writes)))
+    assert checks.browser_endpoint(port, lambda: None) == ("5050", "/devtools/browser/ready")
+
+
+def test_wait_for_chrome_stops_on_exit_or_timeout(checks, monkeypatch, tmp_path):
+    port = tmp_path / "DevToolsActivePort"
+    port.write_text("5050\n")
+    with pytest.raises(RuntimeError, match="Chromium"):
+        checks.browser_endpoint(port, lambda: 1)
+    ticks = iter([0, 21])
+    monkeypatch.setattr(checks.time, "monotonic", lambda: next(ticks))
+    with pytest.raises(RuntimeError, match="Chromium"):
+        checks.browser_endpoint(port, lambda: None)

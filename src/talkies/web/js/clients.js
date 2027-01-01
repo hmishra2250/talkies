@@ -84,7 +84,7 @@ function pastMeetings() {
   if (!items.length) return "";
   const listed = dayGroups(items, (item) => {
     const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text.slice(0, 400)) || "No speech");
-    return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span><span class="tm">${esc(timeLabel(item.created_at))}</span></button>`;
+    return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span>${item.meeting_stamp ? "" : `<span class="tm">${esc(timeLabel(item.created_at))}</span>`}</button>`;
   });
   const older = chosen ? S.mtgIn.older : S.olderMeetings;
   const button = older ? `<button type="button" class="btn older" data-action="${chosen ? "mtg-in-older" : "mtg-older"}">Show older</button>` : "";

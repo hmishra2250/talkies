@@ -481,3 +481,95 @@ return { waiting, query: find.query, hits: find.hits.length };
 """,
     )
     assert result == {"waiting": ["", 0], "query": "screens", "hits": 2}
+
+
+def test_a_fresh_general_writeup_offers_its_title_and_renaming_is_undoable(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + r"""
+const title = 'Atlas release & approval';
+const item = talk({ summary_template: "general",
+  summary: "# " + title + "\n\n**Summary**\nOnly a pilot." });
+const changes = [];
+H.routes["/api/transcripts/7/title"] = ({ body }) => {
+  changes.push(body.title);
+  item.metadata.title = body.title;
+  return { ok: true, item };
+};
+await open(item);
+const offered = html("mt-title");
+const before = changes.length;
+await press({ action: "mt-use-title", id: "7", value: title });
+await H.advance(0);
+const renamed = html("mt-title");
+await takeBack("undo");
+await H.advance(0);
+return { before, changes, offered, renamed, undone: html("mt-title") };
+""",
+    )
+    assert result["before"] == 0
+    assert 'data-action="mt-use-title"' in result["offered"]
+    assert "Atlas release &amp; approval" in result["offered"]
+    assert result["changes"] == ["Atlas release & approval", ""]
+    assert "Atlas release &amp; approval" in result["renamed"]
+    assert "mt-use-title" not in result["renamed"]
+    assert "mt-use-title" in result["undone"]
+
+
+def test_title_suggestion_respects_existing_titles_and_the_current_writeup(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + r"""
+const notes = {summary_template: "general", summary: "# Atlas test\n\n**Summary**\nFriday."};
+const blocked = [
+  {title:"Kept"}, {calendar:{title:"Already planned"}}, {summary_template:"interview"},
+  {summary_partial:true}, {summary:"# Summary\nHello"}, {summary:"# " + "X".repeat(121)},
+  {summary:"# <span>Title</span>\nHello"}, {summary:"# [Link](https://example.org)\nHello"},
+  {summary:"## Summary\n# Another section"}, {summary:"# Title only"},
+].map(o => talk({...notes, ...o}));
+blocked.push(talk(notes, {summary_stale:true}), talk(notes, {status:"cancelled"}));
+const found = blocked.filter(m => meetingHead(m).includes('data-action="mt-use-title"')).length;
+const calls = [];
+H.routes["/api/transcripts/7/title"] = ({ body }) => {
+  calls.push(body);
+  return {ok:true, item:talk(notes)};
+};
+await open(talk(notes));
+await press({action:"mt-use-title", id:"7", value:"Superseded heading"});
+await press({action:"mt-use-title", id:"9", value:"Atlas test"});
+return {found, calls};
+""",
+    )
+    assert result == {"found": 0, "calls": []}
+
+
+def test_the_suggested_or_accepted_title_appears_once_without_shifting_lines(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + r"""
+const summary = "# Atlas release\n\n**Summary**\nKeep the pilot.";
+const item = talk({summary_template: "general", summary});
+await open(item);
+const render = () => notesTab(item);
+const before = render();
+item.metadata.title = "Atlas release";
+const accepted = render();
+item.metadata.title = "Management review";
+const other = render();
+return {before, accepted, other, saved:item.metadata.summary};
+""",
+    )
+    for name in ("before", "accepted"):
+        assert "Atlas release" not in result[name]
+        assert 'data-at="3"' in result[name]
+        assert "Keep the pilot." in result[name]
+    assert "Atlas release" in result["other"]
+    assert result["saved"].startswith("# Atlas release\n")

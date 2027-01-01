@@ -20,6 +20,7 @@ COMMANDS = {
     "pause": ("pause",),
     "resume": ("resume",),
     "cancel": ("cancel",),
+    "undo": ("undo-paste",),
     "exact": ("mode", "Exact"),
     "everyday": ("mode", "Everyday"),
     "clear": ("mode", "--clear"),

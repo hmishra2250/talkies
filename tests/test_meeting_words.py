@@ -282,3 +282,52 @@ def test_a_second_pass_goes_by_the_model_that_made_it(
     kept = json.loads(talkies.store.get(item)["metadata_json"])
     assert kept["backend"] == now and again["text"] == written
     assert [line["text"] for line in kept["segments"]] == [written]
+
+
+def test_removing_fillers_preserves_word_times_across_a_speaker_change(tmp_path, monkeypatch):
+    from talkies import diarize
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remove_fillers = True
+    original = {
+        "speaker": "them",
+        "text": "Um we meet today uh they leave tomorrow.",
+        "start": 0.0,
+        "end": 8.0,
+        "words": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+    }
+    [line] = instance._clean_segments([original])
+    assert line["text"] == "We meet today they leave tomorrow."
+    assert line["words"] == [1, 2, 3, 5, 6, 7]
+    assert len(original["words"]) == 8
+    first, second = diarize.assign([line], [[0, 5, 1], [5, 8, 2]])
+    assert (first["voice"], first["text"]) == ("them-1", "We meet today")
+    assert (second["voice"], second["text"]) == ("them-2", "they leave tomorrow.")
+    assert first["end"] == second["start"] == 5.0
+
+
+@pytest.mark.parametrize(
+    ("glossary", "replacements", "said", "spelled"),
+    [
+        ("LangChain", {}, "lang chain", "LangChain"),
+        ("Priya", {"cooper netties": "Kubernetes"}, "cooper netties", "Kubernetes"),
+    ],
+)
+def test_a_word_made_of_two_keeps_a_line_of_two_speakers_apart(
+    tmp_path, monkeypatch, glossary, replacements, said, spelled
+):
+    from talkies import diarize
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transcription.initial_prompt = f"Glossary: {glossary}."
+    instance.config.replacements = replacements
+    text = f"we deploy on {said} every tuesday no the board has not signed off yet"
+    words = [float(at) for at in range(len(text.split()))]
+    line = {"start": 0.0, "end": 15.0, "speaker": "them", "text": text, "words": words}
+    [cleaned] = instance._clean_segments([line])
+    assert spelled in cleaned["text"] and len(cleaned["words"]) == len(cleaned["text"].split())
+    lines = diarize.assign([cleaned], [[0.0, 7.0, 1], [7.0, 15.0, 2]])
+    assert [(one["voice"], one["text"].split()[-1]) for one in lines] == [
+        ("them-1", "tuesday"),
+        ("them-2", "yet"),
+    ]

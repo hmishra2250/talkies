@@ -18,11 +18,26 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def browser_endpoint(port_file: Path, poll: Callable[[], int | None]) -> tuple[str, str]:
+    """Chromium creates DevToolsActivePort before writing the port and socket path."""
+
+    deadline = time.monotonic() + 20
+    while poll() is None and time.monotonic() < deadline:
+        try:
+            lines = port_file.read_text().splitlines()
+        except FileNotFoundError:
+            lines = []
+        if len(lines) >= 2 and lines[0].isdigit() and lines[1].startswith("/devtools/browser/"):
+            return lines[0], lines[1]
+        time.sleep(0.05)
+    raise RuntimeError("Chromium did not expose its local debugging socket")
 
 
 def remove_work(work: Path) -> None:
@@ -129,13 +144,7 @@ def check_scenario(browser: str, output: Path, work: Path, scenario: str) -> Non
                 stdout=browser_log,
                 stderr=browser_log,
             )
-            deadline = time.monotonic() + 20
-            port_file = profile / "DevToolsActivePort"
-            while not port_file.exists():
-                if chrome.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("Chromium did not expose its local debugging socket")
-                time.sleep(0.05)
-            port, path = port_file.read_text().splitlines()[:2]
+            port, path = browser_endpoint(profile / "DevToolsActivePort", chrome.poll)
             subprocess.run(
                 [
                     "node",

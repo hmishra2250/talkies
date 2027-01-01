@@ -194,12 +194,29 @@ def test_headings_of_to_dos(heading: str) -> None:
     ["## Summary", "**Discussion**", "**Open questions**", "**Risks & blockers**", "Notes:"]
     + ["**Open questions:** who pays?", "4. **Discussion**", "**Questions for Ana**", NEXT_WRITE_UP]
     + ["## Budget review", "# Cloud", "**Open decisions**", "**Decisions needed**"]
-    + ["**Previous action items**", "**Undecided**", "**Follow-up questions**"],
+    + ["**Previous action items**", "**Undecided**", "**Follow-up questions**"]
+    + ["**Check recording**", "**Check the recording:**", "## Check recording"],
 )
 def test_a_section_of_its_own_ends_the_one_before(heading: str) -> None:
     after = f"\n\n{heading}\n- The second region is slow\n\nIt costs too much.\n"
     assert decisions(f"## Decisions\n- Stop it{after}") == ["Stop it"]
     assert actions(f"## Next steps\n- Ben: stop it{after}") == ["Ben: stop it"]
+
+
+@pytest.mark.parametrize("heading", ["**Decisions**", "**Action items**"])
+def test_an_unclear_commitment_never_becomes_a_confirmed_outcome(heading: str) -> None:
+    summary = f'{heading}\n- Check the logs\n\n**Check recording**\n- [01:24] "Cancel the launch."'
+    assert actions(summary) + decisions(summary) == ["Check the logs"]
+
+
+def test_review_checkboxes_are_excluded_from_the_loose_checklist_fallback() -> None:
+    summary = (
+        "- [ ] Leo: email the team\n\n**Check recording**\n- [ ] Cancel the launch?\n"
+        "## Decisions\n- Retain the backup"
+    )
+    assert actions(summary) == ["Leo: email the team"]
+    assert decisions(summary) == ["Retain the backup"]
+    assert brief.tick(summary, "Cancel the launch?") is None
 
 
 @pytest.mark.parametrize("heading", ["**Cloud**", "### Cloud", "**Cloud:**", "Cloud:", "__Cloud__"])

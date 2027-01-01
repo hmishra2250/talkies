@@ -53,7 +53,8 @@ _DO = (
     r"(?:send|share|write|draft|check|look into|look at|follow up|update|create|make|fix|review"
     r"|set up|schedule|book|investigate|test|deploy|merge|ping|email|call|talk to|speak to"
     r"|prepare|raise|file|open|add|move|get|find|figure out|put together|document|confirm"
-    r"|circle back|take|handle|own|finish|ship|push|run|work on)\b"
+    r"|circle back|take|handle|own|finish|ship|push|run|work on|rename|remove|delete|refactor"
+    r"|migrate|change|reply)\b"
 )
 _SOON = r"(?:(?:also|then|just|probably|quickly|definitely|go|ahead|and) ){0,3}"
 _TAKEN = re.compile(
@@ -67,12 +68,22 @@ _ASKED = re.compile(
     rf"|you(?:'ll need to| need to| should) {_SOON}{_DO})",
     re.IGNORECASE,
 )
-# "Priya will draft it": of someone, by name.
+# "Priya will draft it": of someone, by name. "Prices will change" is of nobody.
 _OF_SOMEONE = re.compile(
     r"\b(?!(?:I|It|This|That|These|Those|They|We|You|He|She|There|Then|What|Who|Which|Everyone"
-    rf"|Nobody|Someone)\b)[A-Z]\w+(?:'ll| will| needs to| is going to) {_SOON}{_DO}"
+    r"|Everybody|Nobody|Someone|Somebody|Everything|Nothing|Something|Anything|Things)\b)"
+    rf"[A-Z]\w+(?:'ll| will| needs to| is going to) {_SOON}(?!change\b){_DO}"
 )
 _ACTION_ITEM = re.compile(r"\baction items? (?:is|for|here|on)\b", re.IGNORECASE)
+# A voice note is the user talking to themselves: what they need to do is theirs to do, where in a
+# meeting "I need to" is as often about how things are.
+_NOTE_TO_DO = re.compile(
+    rf"(?<!do )\bI(?:'ve got| have got| need| have|'ve) to {_SOON}{_DO}"
+    rf"|\b(?:remember|don't forget) to {_SOON}{_DO}"
+    rf"|^\W*(?:(?:ok|okay|so)\b,? )?to[ -]?do(?:: ?\w|,? {_DO})",
+    re.IGNORECASE,
+)
+_NOTE_DECIDED = re.compile(r"^\W*(?:(?:ok|okay|so)\b,? )?decision: ?\w", re.IGNORECASE)
 # Said about the call itself, not work to do after it.
 _FILLER = re.compile(
     r"\b(?:share (?:my|the) screen|move on|run (?:you |us )?through|get (?:started|going|into)"
@@ -191,7 +202,7 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
     lines = transcript_lines(row, metadata, voices)
     summary = str(metadata.get("summary") or "").strip()
     if not summary:
-        items = _heard(lines, kind)
+        items = _heard(lines, kind, note=row.get("mode") == "note")
         return Outcomes(TRANSCRIPT, items[:MAX_GUESSES], left_out=max(0, len(items) - MAX_GUESSES))
     found = Outcomes(WRITE_UP, stale=notefile.summary_is_stale(row))
     said = proof.transcript(row, {**metadata, "voices": voices})
@@ -286,25 +297,28 @@ def _cut(text: str) -> str:
 # A transcript with no write-up -------------------------------------------------------------------
 
 
-def _heard(lines: Iterable[Line], kind: str) -> list[Item]:
+def _heard(lines: Iterable[Line], kind: str, *, note: bool = False) -> list[Item]:
     items = []
     for line in lines:
         for sentence in _SENTENCE_END.split(line.text):
-            heard = _sounds_like(sentence.replace("’", "'"), kind)
+            heard = _sounds_like(sentence.replace("’", "'"), kind, note=note)
             if heard:
                 items.append(Item("", heard=heard, line=line, quote=_cut(sentence)))
     return items
 
 
-def _sounds_like(sentence: str, kind: str) -> str:
+def _sounds_like(sentence: str, kind: str, *, note: bool = False) -> str:
+    """``note``: in a voice note, which has more ways to say it."""
+
     asking = sentence.rstrip().endswith("?")
     if _OPEN.search(sentence):
         return ""
     if kind == DECISIONS:
-        return "decided" if _DECIDED.search(sentence) and not asking else ""
+        settled = _DECIDED.search(sentence) or (note and _NOTE_DECIDED.search(sentence))
+        return "decided" if settled and not asking else ""
     if _FILLER.search(sentence):
         return ""
-    if _TAKEN.search(sentence) and not asking:
+    if (_TAKEN.search(sentence) or (note and _NOTE_TO_DO.search(sentence))) and not asking:
         return "taken on"
     if _ASKED.search(sentence):  # "Can you send it?" is a question, and still asked for
         return "asked for"

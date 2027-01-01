@@ -23,7 +23,7 @@ import hashlib
 import math
 import re
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import pairwise
@@ -88,8 +88,15 @@ _CLAUSES = re.compile(
 )
 _PARTS = re.compile(r"[,;:–—]\s|\b(?:and|but|although|while|then|so|if)\b", re.IGNORECASE)
 _STAMP = re.compile(r"\s*[\[(](\d{1,2}(?::\d{2}){1,2})[\])]")
+_QUOTATION = re.compile(r'“([^”]+)”|"([^"]+)"')
 _OWNER = re.compile(r"^([^\W\d_][\w.'’-]*(?: [^\W\d_][\w.'’-]*){0,2}):\s+(?=\S)")
-UNNAMED = re.compile(r"(?:them|in the room|(?:speaker|room) \d+|mic|)", re.IGNORECASE)
+# As live.speaker_label writes those nobody has named, or nobody could tell apart.
+UNNAMED = re.compile(
+    r"(?:them|in the room|(?:speaker|room) \d+|mic"
+    r"|(?:overlapping voices|speaker unclear)(?: \((?:call|mic)\))?|)",
+    re.IGNORECASE,
+)
+MAYBE_YOU = ("Mic", "Overlapping voices (mic)", "Speaker unclear (mic)")  # the user, perhaps
 _YOU = {"you", "me", "i", "myself"}
 
 
@@ -175,7 +182,10 @@ _QUALIFICATIONS = {
         "condition": (
             r"\b(?:if|unless|pending|provided|until|subject to|depends? on|only after|as long as)\b"
         ),
-        "tentative": r"\b(?:might|may|could|possibly|perhaps|maybe|estimat\w*|assum\w*|not sure)\b",
+        # "may" in lower case only: "May" is the month.
+        "tentative": (
+            r"\b(?:might|(?-i:may)|could|possibly|perhaps|maybe|estimat\w*|assum\w*|not sure)\b"
+        ),
         "approximate": r"\b(?:about|roughly|approximately|around|circa)\b",
         "lower": r"\b(?:at least|no fewer than|minimum(?: of)?)\b",
         "upper": r"\b(?:at most|no more than|maximum(?: of)?)\b",
@@ -762,6 +772,8 @@ class Transcript:
         """Where a line of a write-up was said. ``kind``: "decisions" or "actions" where it is one
         of those: of two places as good, the one where it was settled or promised."""
 
+        if kind == "review":
+            return self._review_quote(text)
         claim = self._claim(text, kind)
         if claim is None:
             return NONE
@@ -774,6 +786,55 @@ class Transcript:
             return self._both(two, claim)
         two = self._two(claim, windows)
         return self._both(two, claim) if two else NONE
+
+    def _review_quote(self, text: str) -> Proof:
+        """Locate an uncertain quotation, excluding the writer's instruction to check it.
+
+        A timestamp is no evidence. Only a distinctive, exact token sequence earns a passage,
+        which remains uncertain because finding the words cannot confirm their transcription.
+        """
+
+        # A provider may put its explanation before or after the quotation. Never
+        # choose arbitrarily between different quotations in the same bullet.
+        matches = _QUOTATION.findall(text)
+        if len(matches) != 1:
+            return NONE
+        curly, straight = matches[0]
+        quote = curly or straight
+        tokens = _claims(quote)
+        claim = self._claim(quote, "")
+        if (
+            len(tokens) < 6
+            or re.search(r"\.{3}|…", quote)
+            or claim is None
+            or len(claim.terms.keys() - _GENERIC) < ENOUGH
+        ):
+            return NONE
+        # Keep each token's sentence so a quote spanning adjacent sentences stays playable.
+        spoken: list[str] = []
+        where: list[int] = []
+        for at, piece in enumerate(self.said):
+            parts = _claims(piece.text)
+            spoken.extend(parts)
+            where.extend([at] * len(parts))
+        found: dict[tuple[int, int], Place] = {}
+        for at in _matches(spoken, tokens):
+            first, last = where[at], where[at + len(tokens) - 1]
+            turns = tuple(self.said[first : last + 1])
+            if (
+                len(turns) > MAX_PIECES
+                or sum(len(turn.text) for turn in turns) > MAX_CHARS
+                or len({turn.speaker for turn in turns}) > 1
+                or (
+                    turns[0].start is not None
+                    and turns[-1].end is not None
+                    and turns[-1].end - turns[0].start > MAX_SECONDS
+                )
+            ):
+                continue
+            found[first, last] = Place(turns, turns[0].speaker, at=turns[0].start)
+        # Repeated wording has no unambiguous source even if the writer supplied a time.
+        return Proof(tuple(found.values())) if len(found) == 1 else NONE
 
     def _both(self, two: list[_Window], claim: _Claim) -> Proof:
         two.sort(key=lambda one: one.first)
@@ -1269,13 +1330,14 @@ class Transcript:
 
     def _maybe_you(self, claim: _Claim, first: int, last: int) -> bool:
         """Whether "Mic" says there that they'll do it, and nobody else does: whoever the user's
-        microphone heard while the call was silent, so it may be the user."""
+        microphone heard while the call was silent, or over or beside somebody else, so it may be
+        the user."""
 
         said = self.said[first : last + 1]
         return any(
-            piece.speaker == "Mic" and _COMMITS.search(_plain(piece.text)) for piece in said
+            piece.speaker in MAYBE_YOU and _COMMITS.search(_plain(piece.text)) for piece in said
         ) and not any(
-            piece.speaker not in ("You", "Mic") and self._takes(piece, claim, {"you"})
+            piece.speaker not in ("You", *MAYBE_YOU) and self._takes(piece, claim, {"you"})
             for piece in said
         )
 
@@ -1447,6 +1509,16 @@ class Transcript:
         return got / (sum(claim.terms.values()) + self.hard * claim.hard)
 
     def _sure(self, chosen: list[_Window], claim: _Claim) -> bool:
+        # A long verbatim quote can swamp a short invented decision in the match score.
+        # Keep the passage for review unless the added wording also appears there.
+        if claim.kind in ("decisions", "actions") and (quote := _QUOTATION.match(claim.text)):
+            added = _claims(claim.text[quote.end() :])
+            if added and not any(
+                next(_matches(_claims(piece.text), added), None) is not None
+                for one in chosen
+                for piece in self.said[one.first : one.last + 1]
+            ):
+                return False
         held = frozenset().union(*(one.held for one in chosen))
         share = chosen[0].share if len(chosen) == 1 else self._share(held, claim)
         if share < SURE or any(
@@ -1667,6 +1739,15 @@ def rests_on(said: Transcript, text: str, first: str | None, *, kind: str = "") 
     return replace(kept, sure=False, original=True)
 
 
+def _matches(spoken: Sequence[str], quote: tuple[str, ...]) -> Iterator[int]:
+    """Start indices of consecutive quoted tokens, including matches at the first word."""
+    if not quote:
+        return
+    for at in range(len(spoken) - len(quote) + 1):
+        if spoken[at] == quote[0] and tuple(spoken[at : at + len(quote)]) == quote:
+            yield at
+
+
 def _claims(text: str) -> tuple[str, ...]:
     """Only unchanged token order can reuse a source without another match.
 
@@ -1697,10 +1778,15 @@ def of_meeting(row: dict[str, Any]) -> list[Written]:
         kinds = brief.sections(summary)
         kind = {text: name for name in ("decisions", "actions") for text, _done in kinds[name]}
         before = first_words(metadata)
+        review = {
+            number for number, name, _text, _done in brief._items(summary) if name == "review"
+        }
         for one in lines(summary):
             text = one.item or one.raw
             first = before.get(text.strip())
-            proof = rests_on(said, text, first, kind=kind.get(one.item, ""))
+            proof = rests_on(
+                said, text, first, kind="review" if one.line in review else kind.get(one.item, "")
+            )
             found.append(Written(one.line, one.raw, one.item, proof, yours=first == ""))
     with _lock:
         _kept[key] = found

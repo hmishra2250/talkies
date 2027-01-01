@@ -155,6 +155,7 @@ option separate_channels|option separate_speakers|option sound_cues
 option speaker_separation|option spell_vocabulary|option spoken_cues
 option spoken_code|option spoken_commands|option spoken_edits|option spoken_lists
 option spoken_numbers|option stop_with_call|option talk_button|option transform_timeout_seconds
+option meeting_timezone
 option typing_wpm|option vad_filter|option voice_routing|option voice_routing_return
 option-text always_record|option-text app_aliases|option-text initial_prompt
 option-text notes_model|option-text notes_model_url|option-text shadow_model|pill-reset|setup-open
@@ -199,6 +200,50 @@ return panes;
     twice = {control for control in CONTROLS if found.count(control) > 1}
     assert twice == {"calendar-ics"}  # the form and its field share a name
     assert len({pane for control, pane in places if control == "calendar-ics"}) == 1
+
+
+def test_meeting_timezone_picker_saves_a_named_zone_and_can_return_to_est(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+go("settings"); await H.advance(0);
+openPane("meetings");
+const before = settingsBody();
+onChange({ target: { dataset: { input: "option", key: "meeting_timezone", number: "false" },
+  value: "Asia/Kolkata", closest: () => null } });
+await H.advance(0);
+const chosen = S.settings.options.meeting_timezone;
+const after = settingsBody();
+onChange({ target: { dataset: { input: "option", key: "meeting_timezone", number: "false" },
+  value: "", closest: () => null } });
+await H.advance(0);
+return { before, chosen, after, reset: S.settings.options.meeting_timezone,
+  sent: H.sent("/api/options").map(r => r.body) };
+""",
+    )
+    assert 'value="" selected>EST' in result["before"]
+    assert 'value="America/New_York"' in result["before"]
+    assert result["chosen"] == "Asia/Kolkata"
+    assert 'value="Asia/Kolkata" selected' in result["after"]
+    assert result["reset"] == ""
+    assert result["sent"] == [
+        {"key": "meeting_timezone", "value": "Asia/Kolkata"},
+        {"key": "meeting_timezone", "value": ""},
+    ]
+
+
+def test_meeting_timezone_picker_offers_common_zones_in_older_webviews(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+Intl.supportedValuesOf = undefined;
+return meetingTimezoneChoices();
+""",
+    )
+    zones = dict(result)
+    assert zones[""].startswith("EST")
+    assert "UTC" in zones and "America/New_York" in zones and "Asia/Kolkata" in zones
 
 
 def test_every_row_has_a_name_of_its_own_and_no_heading_says_it_again(tmp_path: Path) -> None:
@@ -249,6 +294,8 @@ return { rows: settingRows().map(({ html, ...row }) => row), words: Object.keys(
         ("slack", "destination-new", False),
         ("grammar", "transform-Fix grammar", True),
         ("update", "updates", False),
+        ("timezone", "meeting_timezone", True),
+        ("EST", "meeting_timezone", False),
     ],
 )
 def test_a_search_finds_a_row_by_its_name_or_other_words_people_use(

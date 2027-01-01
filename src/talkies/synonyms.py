@@ -32,6 +32,10 @@ SAME = """
     api, एपीआई
     database, db, डेटाबेस, डाटाबेस
     authentication, auth
+    single sign on, sso
+    two factor authentication, two factor, 2fa
+    service level agreement, sla
+    command line, cli
     configuration, config
     production, prod
     repository, repo

@@ -17,7 +17,9 @@ function insightsPage() {
   const dates = data.since && data.until ? `<p class="note"><time datetime="${esc(data.since)}">${esc(dateLabel(data.since))}</time> to <time datetime="${esc(data.until)}">${esc(dateLabel(data.until))}</time></p>` : "";
   const offer = worthFixing();
   const fix = offer ? fixFirst(offer) : "";
+  const meetings = meetingInsights(data);
   if (!data.words && !data.failed) {
+    if (meetings) return `${range}${fix}${meetings}`;
     const never = !data.first_day;
     return `${range}${fix}<div class="ins-total"><h2 class="${offer ? "mid" : "big"}">${never ? "Nothing to count yet" : `Nothing dictated ${RANGE_NAMES[S.insightDays]}`}</h2><p class="lead">${
       never ? `How much you dictate, in which apps, and the names it gets wrong show here. Hold ${esc(talkKey())} in any text field and talk.` : "A longer time may have more."
@@ -33,7 +35,19 @@ function insightsPage() {
       <div><div class="sh"><h2>Recording outcomes</h2></div>${writtenRows(data)}${sinceRows()}</div>
     </div>
     ${data.words ? `<div class="grp ins-speed">${optionRows(S.settings?.options || {}, ["typing_wpm"]).join("")}</div>` : ""}
-    <p class="note">Counted on ${where()} from your dictations and voice notes. Meetings aren’t counted.${data.words ? ' <button type="button" class="link" data-page-link="year">Your year as a picture</button>' : ""}</p>`;
+    <p class="note">Counted on ${where()} from your dictations and voice notes. These figures exclude meetings.${data.words ? ' <button type="button" class="link" data-page-link="year">Your year as a picture</button>' : ""}</p>
+    ${meetings}`;
+}
+
+function meetingInsights(data) {
+  const calls = data.meetings;
+  if (!calls?.count) return "";
+  return `<section class="grp pad" aria-label="Meeting notes">
+    <h2>${fmt(calls.count)} ${plural(calls.count, "meeting")} ${RANGE_NAMES[S.insightDays]}</h2>
+    <p class="lead">${fmt(calls.with_notes)} with notes · ${fmt(calls.without_notes)} without notes</p>
+    <p class="note">Completed calls with a transcript. Private and discarded meetings are excluded.</p>
+    <div class="acts"><button type="button" class="btn" data-page-link="meetings">Review meetings</button></div>
+  </section>`;
 }
 
 /* ---------- opening what was counted ---------- */

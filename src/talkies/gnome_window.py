@@ -48,6 +48,7 @@ import colorsys
 import contextlib
 import ctypes
 import ctypes.util
+import fcntl
 import hashlib
 import hmac
 import http.client
@@ -57,6 +58,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import threading
@@ -145,6 +147,63 @@ def read_token(env: dict[str, str] | None = None) -> str | None:
         return None
     allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
     return token if 32 <= len(token) <= 128 and set(token) <= allowed else None
+
+
+def dashboard_base(fallback: str = DEFAULT_BASE, env: dict[str, str] | None = None) -> str:
+    """Read this launch's port on every retry; a replacement service may bind elsewhere.
+
+    The owner-only record contains only a port, never a URL. Its listener must still prove
+    possession of the current token before either window gives it a page or a key.
+    """
+
+    try:
+        with token_path(env).with_name("dashboard-port").open(encoding="ascii") as record:
+            text = record.read(32).strip()
+        if re.fullmatch(r"[0-9]{1,5}", text) and 1 <= int(text) <= 65535:
+            return f"http://127.0.0.1:{int(text)}/"
+    except (OSError, UnicodeError):
+        pass
+    return local_dashboard(fallback) or DEFAULT_BASE
+
+
+@dataclass
+class BackendWatch:
+    """Observe the service's lifetime lock, never an HTTP timeout or a reusable PID.
+
+    The service keeps this lock even while busy or shutting down. A brief unlocked interval
+    permits a supervised restart; an unreadable lock supplies no evidence of process death.
+    This file also runs outside Talkies' Python, so it cannot import one_service.held().
+    """
+
+    path: Path = field(default_factory=lambda: token_path().with_name("service.lock"))
+    grace: float = 8.0  # systemd waits 2 s (install.service_text), then Python has to start
+    seen: bool = False
+    missing_since: float | None = None
+
+    def poll(self, now: float | None = None) -> str:
+        try:
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                    return "unknown"
+                self.seen = True
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.missing_since = None
+                    return "running"
+            finally:
+                os.close(fd)  # also releases the shared probe, without changing the file
+        except FileNotFoundError:
+            if not self.seen:
+                return "unknown"  # an older service may never have created the lock
+        except OSError:
+            return "unknown"
+        now = time.monotonic() if now is None else now
+        if self.missing_since is None:
+            self.missing_since = now
+        return "stopped" if now - self.missing_since >= self.grace else "waiting"
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -602,6 +661,8 @@ class Bridge:
     check: Callable[[str, Callable[[bool], None]], None] | None = None
     access_insets: Callable[[], tuple[float, float]] | None = None
     key: Callable[[], str | None] = read_token
+    reload: Callable[[], None] | None = None
+    available: bool = True
     page: str = "home"
     counts: dict[str, str] = field(default_factory=dict)
     status: Status = field(default_factory=Status)
@@ -641,6 +702,8 @@ class Bridge:
             self.go(wanted)
 
     def load(self) -> None:
+        if not self.available:
+            return
         self.started = True
         restore = self.access_sheet
         self.ready = self.aside = self.access_sheet = False
@@ -656,7 +719,7 @@ class Bridge:
         attempt = self.loads
 
         def answered(ok: bool) -> None:
-            if attempt != self.loads:
+            if attempt != self.loads or not self.available:
                 return  # a newer load (another address, a retry) took over
             if ok:
                 # The key read now: a daemon started since the last load has a new one.
@@ -667,7 +730,7 @@ class Bridge:
         self.check(self.base, answered)
 
     def go(self, key: str) -> None:
-        if self.access_sheet or not section(key):
+        if not self.available or self.access_sheet or not section(key):
             return
         self.page = key
         self.title = self.subtitle = None
@@ -682,7 +745,7 @@ class Bridge:
         """One of the page's commands (COMMAND_KEYS). While the page is loading only a page can be
         asked for: it opens there."""
 
-        if self.access_sheet:
+        if not self.available or self.access_sheet:
             return
         if self.ready:
             self.run(f"typeof talkiesCommand === 'function' && talkiesCommand({json.dumps(name)})")
@@ -697,10 +760,12 @@ class Bridge:
 
         if not isinstance(body, dict):
             return
+        if not self.available:
+            return  # an old page cannot report ready or reload over a retained draft
         # The service refused the page's key (Talkies restarted since it loaded): load the
         # page again with the key the new daemon wrote.
         if body.get("reload") is True:
-            self.load()
+            (self.reload or self.load)()
             return
         if "accessSheet" in body:
             self.access_sheet = body.get("accessSheet") is True
@@ -764,6 +829,8 @@ class Bridge:
         self.changed()
 
     def failed(self) -> None:
+        if not self.available:
+            return
         self.status = OFFLINE
         self.ready = False
         self.changed()
@@ -1132,14 +1199,16 @@ def _check() -> int:
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
         gi.require_version("WebKit", "6.0")
-        from gi.repository import Adw, Gtk, WebKit
+        from gi.repository import Adw, Gdk, Gtk, WebKit
     except (ImportError, ValueError):
         return 1
     missing = missing_apis(Gtk, Adw, WebKit)
     if missing:
         print("This desktop's GTK is too old for the window: no " + ", ".join(missing))
         return 1
-    return 0 if Gtk.init_check() else 1
+    # GTK can already be initialized on import, even in a headless session. Only
+    # advertise a native window when there is a display on which to open one.
+    return 0 if Gtk.init_check() and Gdk.Display.get_default() is not None else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1192,6 +1261,9 @@ def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
             self.base = base
             self.loaded_key: str | None = None
             self.loads = 0
+            self.backend = BackendWatch()
+            self.backend_state = "unknown"
+            self.closed = False
             self.web = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
             clear = Gdk.RGBA()
             clear.parse("rgba(0,0,0,0)")
@@ -1203,7 +1275,8 @@ def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
             self.web.connect("decide-policy", self.on_policy)
             self.web.connect("load-failed", self.on_load_failed)
             self.web.connect("web-process-terminated", lambda *_: self.load())
-            header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Live", subtitle=""))
+            self.heading = Adw.WindowTitle(title="Live", subtitle="")
+            header = Adw.HeaderBar(title_widget=self.heading)
             header.add_css_class("flat")
             view = Adw.ToolbarView(content=self.web)
             view.add_top_bar(header)
@@ -1216,6 +1289,7 @@ def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
             app.set_accels_for_action("win.close", ["<Control>w"])
             # A restarted daemon has a new key: the page is loaded again with it.
             GLib.timeout_add_seconds(2, self.watch_key)
+            GLib.timeout_add(250, self.watch_backend)
             self.load()
 
         def stay_above(self) -> bool:
@@ -1237,21 +1311,25 @@ def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
         def load(self) -> None:
             """Load the page once the address answers as Talkies' dashboard (is_dashboard)."""
 
+            if self.closed or self.backend_state in {"waiting", "stopped"}:
+                return
             self.loads += 1
             attempt = self.loads
+            base, token = dashboard_base(self.base), read_token()
 
             def answered(ok: bool) -> bool:
-                if attempt != self.loads:
+                if self.closed or attempt != self.loads:
                     return False
+                ok = ok and token == read_token() and base == dashboard_base(self.base)
                 if ok:
-                    self.loaded_key = read_token()
-                    self.web.load_uri(live_panel_url(self.base, self.loaded_key))
+                    self.base, self.loaded_key = base, token
+                    self.web.load_uri(live_panel_url(base, token))
                 else:
                     GLib.timeout_add_seconds(2, self.retry)
                 return False
 
             threading.Thread(
-                target=lambda: GLib.idle_add(answered, is_dashboard(self.base)), daemon=True
+                target=lambda: GLib.idle_add(answered, is_dashboard(base, token)), daemon=True
             ).start()
 
         def retry(self) -> bool:
@@ -1259,8 +1337,34 @@ def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
             return False
 
         def watch_key(self) -> bool:
-            if self.loaded_key is not None and read_token() != self.loaded_key:
+            if self.closed:
+                return False
+            if self.loaded_key is not None and (
+                read_token() != self.loaded_key or dashboard_base(self.base) != self.base
+            ):
                 self.loaded_key = None
+                self.load()
+            return True
+
+        def watch_backend(self) -> bool:
+            if self.closed:
+                return False
+            state = self.backend.poll()
+            if state == "unknown":
+                return True
+            previous, self.backend_state = self.backend_state, state
+            if state in {"waiting", "stopped"}:
+                if previous not in {"waiting", "stopped"}:
+                    self.loads += 1  # invalidate in-flight HTTP callbacks
+                    self.web.set_sensitive(False)
+                    self.heading.set_subtitle("Talkies stopped · waiting for restart")
+                if state == "stopped":
+                    self.close()
+                    return False
+            elif previous in {"waiting", "stopped"}:
+                self.loaded_key = None
+                self.heading.set_subtitle("")
+                self.web.set_sensitive(True)
                 self.load()
             return True
 
@@ -1289,6 +1393,7 @@ def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
             return True
 
         def on_close(self, _window) -> bool:
+            self.closed = True
             width, height = self.get_default_size()
             save_live_panel_size(width, height)
             return False
@@ -1326,6 +1431,11 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.set_size_request(360, 480)
             self.closing = False
             self.asking = False
+            self.backend = BackendWatch()
+            self.backend_state = "unknown"
+            self.exit_checked = False
+            self.reconnecting = False
+            self.loaded_key: str | None = None
             self.grain = grain_url()
             self.css = Gtk.CssProvider()
             Gtk.StyleContext.add_provider_for_display(
@@ -1360,6 +1470,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 changed=self.refresh,
                 check=self.check_dashboard,
                 access_insets=self.access_insets,
+                reload=self.reconnect,
+                key=lambda: self.loaded_key,
             )
 
             self.size = load_text_size()
@@ -1386,6 +1498,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             for name, keys, handler in (
                 ("close", ["<Control>w", "<Control>q"], lambda *_: self.close()),
                 ("open-in-browser", [], lambda *_: self.open_in_browser()),
+                ("reconnect", [], lambda *_: self.reconnect()),
                 (
                     "bigger-text",
                     ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
@@ -1409,6 +1522,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 app.set_accels_for_action(f"win.{name}", list(keys))
             self.restyle()
             self.refresh()
+            GLib.timeout_add(250, self.watch_backend)
 
         def on_command(self, _action, _parameter, command: str) -> None:
             if self.bridge.access_sheet:
@@ -1432,6 +1546,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             menu.append("Smaller Text", "win.smaller-text")
             menu.append("Normal Text Size", "win.text-size")
             menu.append("Open in Browser", "win.open-in-browser")
+            menu.append("Reconnect to Talkies", "win.reconnect")
             menu.append("Close Window", "win.close")
             header.pack_end(
                 Gtk.MenuButton(
@@ -1515,7 +1630,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             # Leave window controls and text-size actions available. Navigation stays in the
             # checklist, including when an accelerator invokes an otherwise disabled control.
             for part in (self.main_list, self.end_list, self.back_button, self.sidebar_button):
-                part.set_sensitive(not bridge.access_sheet)
+                part.set_sensitive(bridge.available and not bridge.access_sheet)
             self.heading.set_title(title)
             self.heading.set_subtitle(subtitle)
             self.content.set_title(title)
@@ -1583,8 +1698,12 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 toast.set_timeout(0)
                 toast.set_priority(Adw.ToastPriority.HIGH)
                 self.error = toast
-                if hasattr(self, "announce"):  # GTK 4.14: read out wherever the focus is
-                    self.announce(text, Gtk.AccessibleAnnouncementPriority.HIGH)
+                # GTK 4.14 can install a dummy accessibility context if the session has
+                # no AT-SPI bus. Calling announce on it crashes the whole process.
+                if hasattr(self, "announce"):
+                    context = self.get_at_context()
+                    if context is not None and type(context).__name__ != "GtkTestATContext":
+                        self.announce(text, Gtk.AccessibleAnnouncementPriority.HIGH)
             self.toasts.add_toast(toast)
 
         def resize_text(self, step: int) -> None:
@@ -1630,6 +1749,119 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 self.resize_text(int(body["size"]))  # Settings, Text size
                 return
             self.bridge.receive(body)
+
+        def watch_backend(self) -> bool:
+            if self.closing:
+                return False
+            state = self.backend.poll()
+            if state == "unknown":
+                return True  # a failed observation cannot establish process death
+            previous, self.backend_state = self.backend_state, state
+            if state in {"waiting", "stopped"}:
+                if previous not in {"waiting", "stopped"}:
+                    self.bridge.available = False
+                    self.bridge.loads += 1  # discard pending dashboard checks
+                    self.bridge.status = Status(
+                        "offline", "Talkies stopped", "Waiting briefly for a restart"
+                    )
+                    self.bridge.run(
+                        "if (typeof window.talkiesBackendStopped === 'function') "
+                        "window.talkiesBackendStopped(); else document.body.inert = true"
+                    )
+                    self.refresh()
+                if state == "stopped" and not self.exit_checked:
+                    self.exit_checked = True
+
+                    def checked(unsaved: bool) -> None:
+                        if self.backend_state != "stopped" or self.closing:
+                            return
+                        if unsaved:
+                            self.bridge.status = Status(
+                                "offline", "Talkies stopped", "Unsaved changes kept in this window"
+                            )
+                            self.refresh()
+                            self.say(
+                                "Talkies stopped. Copy your changes before closing "
+                                "or reconnecting.",
+                                error=True,
+                            )
+                        else:
+                            self.close_now()
+
+                    self.ask_unsaved(checked)
+            elif previous in {"waiting", "stopped"}:
+                self.exit_checked = False
+                self.reconnect()
+            elif (
+                self.bridge.ready
+                and self.bridge.available
+                and self.loaded_key is not None
+                and (
+                    read_token() != self.loaded_key
+                    or dashboard_base(self.bridge.base) != self.bridge.base
+                )
+            ):
+                self.reconnect()  # even a restart whose unlocked interval fell between polls
+            return True
+
+        def reconnect(self) -> None:
+            """A new key needs a reload, which must never silently discard a draft."""
+
+            if self.closing or self.reconnecting or self.backend_state in {"waiting", "stopped"}:
+                return
+            self.reconnecting = True
+            if self.bridge.available:
+                self.bridge.available = False
+                self.bridge.status = Status("starting", "Reconnecting", "Checking unsaved changes")
+                self.bridge.run(
+                    "if (typeof window.talkiesBackendStopped === 'function') "
+                    "window.talkiesBackendStopped(); else document.body.inert = true"
+                )
+                self.refresh()
+
+            def reload_page() -> None:
+                self.reconnecting = False
+                if self.closing or self.backend_state in {"waiting", "stopped"}:
+                    return
+                self.bridge.available = True
+                self.bridge.run(
+                    "if (typeof window.talkiesBackendRestored === 'function') "
+                    "window.talkiesBackendRestored(); else document.body.inert = false"
+                )
+                self.bridge.load()
+                self.refresh()
+
+            def checked(unsaved: bool) -> None:
+                if self.closing or self.backend_state in {"waiting", "stopped"}:
+                    self.reconnecting = False
+                    return
+                if not unsaved:
+                    reload_page()
+                    return
+                dialog = Adw.AlertDialog(
+                    heading="Reconnect to Talkies?",
+                    body="Copy your unsaved changes first. Reloading will discard them.",
+                )
+                dialog.add_response("keep", "Keep Changes")
+                dialog.add_response("reload", "Discard and Reload")
+                dialog.set_response_appearance("reload", Adw.ResponseAppearance.DESTRUCTIVE)
+                dialog.set_default_response("keep")
+                dialog.set_close_response("keep")
+
+                def chosen(_dialog, response) -> None:
+                    if response == "reload":
+                        reload_page()
+                    else:
+                        self.reconnecting = False
+                        self.bridge.status = Status(
+                            "offline", "Changes kept · read only", "Copy, then choose Reconnect"
+                        )
+                        self.refresh()
+
+                dialog.connect("response", chosen)
+                dialog.present(self)
+
+            self.ask_unsaved(checked)
 
         def on_save(self, _manager, value) -> None:
             """A transcript or a picture (the year's) to save as a file, where the user says."""
@@ -1713,8 +1945,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
             return True  # no error page: the sidebar says Talkies isn't responding
 
         def retry(self) -> bool:
-            if not self.bridge.ready:
-                self.bridge.load()
+            if not self.bridge.ready and self.bridge.available and not self.closing:
+                self.reconnect()
             return False
 
         def check_dashboard(self, base: str, then: Callable[[bool], None]) -> None:
@@ -1722,15 +1954,21 @@ def _application():  # noqa: C901 - the window is one piece of UI
             when it isn't, the sidebar says Talkies isn't responding and it asks again."""
 
             attempt = self.bridge.loads
+            base, token = dashboard_base(base), read_token()
 
             def answered(ok: bool) -> bool:
+                if self.closing or attempt != self.bridge.loads or not self.bridge.available:
+                    return False
+                ok = ok and token == read_token() and base == dashboard_base(self.bridge.base)
+                if ok:
+                    self.bridge.base, self.loaded_key = base, token
                 then(ok)
                 if not ok and attempt == self.bridge.loads:
                     GLib.timeout_add_seconds(2, self.retry)
                 return False
 
             threading.Thread(
-                target=lambda: GLib.idle_add(answered, is_dashboard(base)), daemon=True
+                target=lambda: GLib.idle_add(answered, is_dashboard(base, token)), daemon=True
             ).start()
 
         def ask_unsaved(self, then: Callable[[bool], None]) -> None:
@@ -1739,7 +1977,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                     value = web.evaluate_javascript_finish(result)
                     unsaved = value.is_boolean() and value.to_boolean()
                 except GLib.Error:
-                    unsaved = False
+                    unsaved = True  # uncertainty must not discard typing on backend exit
                 then(unsaved)
 
             self.web.evaluate_javascript(UNSAVED_WORK, -1, None, None, None, answered)
@@ -1786,6 +2024,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
 
         def close_now(self) -> None:
             self.closing = True
+            self.bridge.available = False
+            self.bridge.loads += 1
             self.close()
 
         def terminate(self) -> bool:

@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import command_key, macos_window, menu_rows, why_not
+from . import command_key, macos_window, menu_rows, one_service, why_not
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
 from .exports import file_bytes
@@ -50,6 +50,7 @@ TOGGLE_PANEL_NOTIFICATION = "dev.talkies.app.togglePanel"
 LOOK_OVER_NOTIFICATION = "dev.talkies.app.lookOver"
 CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
+RESTART_GRACE_SECONDS = 2.0  # for the poll to start the service, once its restart is due
 STATUS_TIMEOUT_SECONDS = 1.5
 MENU_STATUS_SECONDS = 0.2  # what a menu about to open waits for a fresh status, at most
 LATE_SECONDS = 5.0  # without an answer this long, the service is busy with something, not late
@@ -668,6 +669,17 @@ class DaemonSupervisor:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
         return True
+
+    def stop_restarting_if_absent(self) -> bool:
+        """Retire a stranded owner without racing the poller's next spawn or killing a child."""
+
+        with self._lock:
+            if self.process is not None or one_service.held() is not False:
+                return False  # also one that has just ended, which the poll will start again
+            if self._clock() < self.next_start + RESTART_GRACE_SECONDS:
+                return False  # it keeps crashing, and the poll is about to try again
+            self.stopping = True
+            return True
 
     def stop(self, timeout: float = 5.0) -> None:
         with self._lock:
@@ -1857,7 +1869,16 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.webview = None
             self.vibrancy: str | bool = False
             self.loaded_url = None
+            self.loaded_token = None
+            self.dashboard_loading = False
+            self.dashboard_generation = 0
             self.needs_load = True
+            self.window_lifetime = macos_window.EngineWindowLifetime()
+            self.engine_stopped = False
+            self.engine_generation = 0
+            self.engine_seen = False
+            self.engine_missing = False
+            self.engine_recheck_at = 0.0
             self.pending_view = None
             self.native_guessed = False  # the SwiftUI window was opened before the port was known
             self.icon_key = None
@@ -1950,6 +1971,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def tick_(self, _timer):
             # An exception escaping a timer callback would abort the whole app.
             try:
+                self.checkWindowEngine()
                 if time.monotonic() - self.mic_at >= MICROPHONE_SECONDS:
                     self.refreshMicrophone()  # allowed or refused with the menu closed
                 state = self.refreshIcon()
@@ -1972,6 +1994,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     )
                 if self.window is not None and self.window.isVisible() and self.needs_load:
                     self.loadDashboard()
+                if self.engine_missing or self.engine_stopped:
+                    return  # the old status must not reopen a stale live/command/look panel
                 status = self.core.last_good_status
                 if self.native_guessed and status.get("dashboard_url"):
                     # The SwiftUI window retries the address it was given: point it at the
@@ -2008,7 +2032,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         @objc.python_method
         def refreshIcon(self):
-            state = self.core.state()
+            state = self.menuState()
             key = (state.icon, state.fallback)
             if key != self.icon_key:
                 self.icon_key = key
@@ -2037,6 +2061,12 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.header_item = render_menu(menu, self.drawn, self)
 
         @objc.python_method
+        def menuState(self):
+            if not self.engine_missing:
+                return self.core.state()
+            return _state("stopped", why=str(self.core.status.get("why") or ""))
+
+        @objc.python_method
         def menuItems(self):
             login = None
             if bundle_path:
@@ -2044,7 +2074,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
                 login = login_agent_enabled()
             return menu_items(
-                self.core.state(),
+                self.menuState(),
                 self.core.last_good_status,
                 microphone=self.mic,
                 last_error=self.core.last_error,
@@ -2372,6 +2402,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             # macOS 14+ may refuse the activation when another app is in front (a reopen from
             # Spotlight arrives as a notification); the window still comes up on top.
             self.window.orderFrontRegardless()
+            if self.engine_stopped:
+                return  # bring the stopped page forward without losing its unsaved text
             if view and not self.needs_load and self.loaded_url not in (None, "placeholder"):
                 # Same-document navigation: the page routes on the hash.
                 go = f"window.location.hash = {('#' + view)!r};"
@@ -2493,7 +2525,92 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             )
 
         @objc.python_method
+        def checkWindowEngine(self):
+            """All owned windows follow the engine lease, even if HTTP is busy or stale."""
+
+            held = one_service.held()
+            if held is not None:
+                self.engine_missing = not held
+                self.engine_seen = self.engine_seen or held
+            now = time.monotonic()
+            event = self.window_lifetime.observe(held, now)
+            if event is None and held is True and not self.engine_stopped and self.loaded_token:
+                from .config import read_dashboard_token
+
+                token = read_dashboard_token()
+                if token is not None and token != self.loaded_token:
+                    event = self.window_lifetime.observe(False, now)  # a missed fast restart
+            if (
+                event is None
+                and held is True
+                and self.engine_stopped
+                and now >= self.engine_recheck_at
+            ):
+                event = "recovered"  # a closed/discarded draft can now reconnect safely
+            if event in {"stopped", "recovered"}:
+                self.engine_generation += 1
+            generation = self.engine_generation
+            if event == "stopped":
+                self.dashboard_generation += 1
+                self.engine_stopped = True
+                if self.live_panel is not None:
+                    self.live_panel.hide()  # no recording can continue without the engine
+                for webview in self.ownedDraftPages():
+                    webview.evaluateJavaScript_completionHandler_(
+                        "window.talkiesBackendStopped?.()", None
+                    )
+            elif event in {"close", "recovered"}:
+                self.engine_recheck_at = now + 2
+                pages = self.ownedDraftPages()
+                remaining = len(pages)
+                busy = False
+
+                def checked(draft, error):
+                    nonlocal remaining, busy
+                    if generation != self.engine_generation:
+                        return  # the old callback cannot shorten a replacement's grace
+                    busy = busy or error is not None or bool(draft)
+                    remaining -= 1
+                    if remaining > 0 or busy:
+                        return  # leave stopped pages copyable if they hold unsaved text
+                    if event == "close" and one_service.held() is False:
+                        if self.window is not None:
+                            self.window.close()
+                        # A previously-live owner with no child and no restart to come must not
+                        # keep pretending the engine is there.
+                        if self.engine_seen and self.core.supervisor.stop_restarting_if_absent():
+                            LOG.warning("Engine stayed stopped; closing its stranded menu app")
+                            nsapp().terminate_(None)
+                    elif event == "recovered" and one_service.held() is True:
+                        self.engine_stopped = False
+                        for webview in pages:
+                            webview.evaluateJavaScript_completionHandler_(
+                                "window.talkiesBackendRestored?.()", None
+                            )
+                        if self.webview is not None:
+                            self.needs_load = True
+                            self.loaded_url = None
+                            self.loadDashboard()  # use the replacement engine's token
+
+                if not pages:
+                    checked(False, None)
+                for webview in pages:
+                    webview.evaluateJavaScript_completionHandler_(
+                        "typeof hasUnsavedWork === 'function' && hasUnsavedWork()", checked
+                    )
+
+        @objc.python_method
+        def ownedDraftPages(self):
+            pages = [self.webview] if self.webview is not None else []
+            for panel in (self.panel, self.look):
+                if panel is not None and panel.web is not None:
+                    pages.append(panel.web)
+            return pages
+
+        @objc.python_method
         def loadDashboard(self):
+            if self.engine_stopped:
+                return  # never replace the DOM holding an unsaved draft with a placeholder
             url = self.core.last_good_status.get("dashboard_url")
             if not url or not self.core.status.get("ok"):
                 if self.loaded_url != "placeholder":
@@ -2508,13 +2625,41 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 return
             from .config import read_dashboard_token
 
-            target = window_url(
-                url, view=self.pending_view, vibrancy=self.vibrancy, token=read_dashboard_token()
-            )
-            self.pending_view = None
-            self.needs_load = False
-            self.loaded_url = target
-            self.webview.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(target)))
+            if self.dashboard_loading:
+                return
+            token = read_dashboard_token()
+            self.dashboard_generation += 1
+            generation = self.dashboard_generation
+            self.dashboard_loading = True
+
+            def verified(ok):
+                self.dashboard_loading = False
+                if (
+                    not ok
+                    or generation != self.dashboard_generation
+                    or self.engine_stopped
+                    or read_dashboard_token() != token
+                    or one_service.held() is False
+                    or self.core.last_good_status.get("dashboard_url") != url
+                ):
+                    return  # retry from a fresh authenticated status; keep existing drafts
+                target = window_url(
+                    url, view=self.pending_view, vibrancy=self.vibrancy, token=token
+                )
+                self.pending_view = None
+                self.needs_load = False
+                self.loaded_token = token
+                self.loaded_url = target
+                self.webview.loadRequest_(
+                    NSURLRequest.requestWithURL_(NSURL.URLWithString_(target))
+                )
+
+            def verify():
+                from .gnome_window import is_dashboard
+
+                AppHelper.callAfter(verified, is_dashboard(url, token))
+
+            threading.Thread(target=verify, name="talkies-window-auth", daemon=True).start()
 
         def reload_(self, _sender):
             if self.webview is not None:

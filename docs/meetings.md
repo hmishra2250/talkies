@@ -119,7 +119,7 @@ needs to install Talkies.
 
 ### Separate channels
 
-With the Settings switch "Transcribes your mic and the call separately" on
+With the Settings switch "Transcribe your mic and the call separately" on
 (`behavior.separate_channels`, off by default) each chunk's two channels are
 transcribed and hole-filled by themselves and labelled by channel. So is a meeting transcribed
 again: with **Try again** where its transcription failed, or, once it is saved, by
@@ -130,6 +130,62 @@ the other side, not only where the voice detector hears speech: it misses quiet 
 Scored against AMI's human word transcripts (three excerpts, four chunk phases) it kept more words said over the other side (correctly attributed overlap words
 36% to 60%) but took 1.58x the wall time live and 1.61x transcribed again, past the
 1.5x limit set beforehand, so mixed stays the default.
+
+### Interruptions and echo
+
+**Only during interruptions (beta)** requires separate transcription and two audio tracks.
+With `behavior.adaptive_channels` enabled, Talkies checks for simultaneous speech of
+comparable level on both sides before decoding them separately. A strongly correlated
+copy on the other side can be speaker bleed. Detecting that switches the rest of the
+meeting to mixed audio. The meeting records the split count and echo decision. A retry
+uses the current settings. Both switches default to off.
+
+The table counts word insertions, deletions and substitutions across paired replays.
+Each row used the same audio in both modes, with Parakeet v3 locally, 12-second target
+chunks and two seconds of new audio per step. Each group used six simulated calls of
+12 Indian English speech clips alternating between microphone and call audio. Overlap
+started 1.2 seconds before the previous clip ended. Other turns had a 450 ms gap.
+
+| Simulated calls | Reference words | Mixed errors | Adaptive errors |
+| --- | ---: | ---: | ---: |
+| Overlap at every handoff | 1,714 | 287 | 159 |
+| Three interruptions per call | 1,732 | 175 | 152 |
+| Same calls with 155 ms echo at 30% | 1,732 | 176 | 176 |
+| Three interruptions, new set held out from tuning | 1,762 | 143 | 117 |
+| Same new set with 118 ms and 158 ms echoes at 32% and 13% | 1,762 | 164 | 164 |
+
+The frequent-interruption replay took 30.8 seconds with adaptive splitting and 24.1
+seconds mixed. On the held-out set, four calls improved, one tied and one worsened
+from 21 to 24 errors. Both echo simulations suppressed all splits. In two gap-only
+controls both modes made 35 errors across 596 words. These are synthetic conversations
+with recorded voices. They do not measure natural exchanges, arbitrary room acoustics,
+microphone capture or speaker attribution. The [product comparison kit](benchmark-products.md)
+provides a separate scripted test of delivered text.
+
+### Recovering missing speech
+
+Whisper can return a plausible first sentence and leave the end of a meeting
+chunk blank. When a meeting shares dictation's Whisper engine, or a file import
+uses the same engine, Talkies checks the remaining audio on that channel. It
+needs at least three seconds without text and two seconds of detected speech
+before trying the ending once. The first transcript stays in place. Recovered
+lines cannot start before its end. Engines with a separate pass for gaps use
+that pass alone. Ordinary push-to-talk dictation skips this check.
+
+There is a second failure mode on long files. A few words can have timestamps
+covering an entire sentence or more. For whole-file transcription in explicit
+English with voice detection enabled, Talkies checks unusually sparse spans
+of 12 to 90 seconds. It decodes detected speech separately inside the span and
+accepts a replacement only if it repeats the original words at the start and
+adds at least four words. The retry budget grows with recording length up to
+eight extra decodes per input. Failed retries leave the first pass intact.
+
+In two interrupted renderings of the same 193-word script, sharing the
+Small.en engine with dictation went from 35 word errors to 18 on each replay.
+The clean version stayed at zero. A clarification was still missing in both
+interrupted versions. Check important decisions against the recording.
+
+### Recording latency
 
 The recorder passes `-flush_packets 1` to ffmpeg. Without it ffmpeg held the WAV back until
 the recording stopped (0 bytes after 3 s from a PulseAudio source, and on macOS), so there was
@@ -270,9 +326,14 @@ A named voice with 30 s of speech or more is kept as a sample (table
 `voice_samples` in the history database: name, meeting, voice, talk time, CAM++ embedding).
 A person's voice is the average of their samples, each weighted by talk time capped at 5 min.
 After the next meeting is told apart, each unnamed voice heard for a minute or more is compared
-with everyone known: 0.7 or more names it (`named_by: "voice"`, shown as "Recognised by voice"),
-0.55-0.7 offers the name (`suggestion`), and each person goes to one voice at most, best match
-first. Recognised voices become samples too; renaming or clearing a voice replaces its sample,
+with everyone known. A score of at least 0.7 can name it (`named_by: "voice"`, shown as
+"Recognised by voice"). The score must also lead the next identity and any other voice
+competing for the same person by at least 0.05, unless the two voices match each other at 0.85
+or more: then it is one person heard as two, the better match is named and the other is offered
+the same name (accepting it joins them). This margin is provisional. A closer contest
+or a weaker score of at least 0.55 can offer a name for confirmation. Tied identities stay
+unnamed. Each person goes to one voice at most, best match first. Taking a name never promotes
+another voice's second choice. Recognised voices become samples too. Renaming or clearing a voice replaces its sample,
 so a corrected mistake doesn't stay in anyone's voice. A discarded meeting's samples stop
 counting (and a discarded meeting is left out of Ask and MCP); **Delete permanently** removes a
 discarded meeting's row, samples, recording, sidecar, Markdown note and the files kept beside the
@@ -283,7 +344,11 @@ and a file another History row names stays. A retry, write-up or voice separatio
 holds deletion off until it ends, and a pending send checks the item's identity (its id and when
 it was recorded: SQLite can give a deleted item's id to the next recording) before each request.
 New notes never take an existing file's name: two recorded in the same second get `-2`. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
-and forget. MCP never returns embeddings.
+and forget. Forgetting waits for in-progress matching to finish and removes the samples. A name typed during
+a call whose voices are still to be told apart (or whose analysis failed) is marked `forgotten`
+on its voice, so a later analysis keeps the name and learns nothing from it, until it is given again.
+Names already written in earlier transcripts stay there. Turning memory on does not scan
+old recordings for people to enrol. MCP never returns embeddings.
 
 Measured on two AMI series (ES2004a-c, four people; IS1009a-c, four women), naming everyone in
 the first meeting: across meetings, the same person's voices (a minute or more each) matched
@@ -367,8 +432,8 @@ slow or hot computer), a step takes up to 27 s at once, so it catches up instead
 further behind.
 
 Every minute the process prints each voice heard for a minute or more (CAM++, read back from
-the recording file), and remembered voices name or suggest it as after a meeting (0.7 names,
-0.55-0.7 suggests). The invitation's one remaining name is offered as after a meeting too. The
+the recording file). The same score and lead requirements apply to remembered voices
+during and after a meeting. The invitation's one remaining name is offered as after a meeting too. The
 Meetings page and floating panel show **Speakers** with the first numbered remote voice. A name typed there
 (`/api/meeting/voices`, command `name_live_voice`) is saved with the meeting. When the
 separation after the meeting replaces the live labels, only a clear match can inherit a typed name
@@ -572,14 +637,86 @@ with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /a
 
 ### 6. Write-ups (done)
 
+**Analyze new meetings automatically** is on by default under Settings → Meeting notes.
+After saving a recording or transcribing a meeting file, Talkies waits for speaker
+separation to finish and uses the local notes model. This switch never downloads a model,
+starts a cloud request or forwards a write-up to another app. It uses the model you named under
+**Model for meeting notes**, or else one Talkies offers itself (Gemma 3 12B or 4B, Llama 3.2 3B)
+if it is there: never another that happens to be installed, such as one for code. If no such
+model is available, the transcript stays saved. Turn the switch off to run write-ups only when you
+choose.
+
+Private meetings get these notes too, as they are written on this computer; they stay private and
+keep their name. Between the parts of a long meeting Talkies waits while you dictate or record, and
+that meeting can be corrected or written up by hand meanwhile. A call that dropped and came back is
+written up once, when its parts are joined: notes you have corrected or ticked, or asked for
+yourself, are left as they are.
+
+**Meetings → Analyze past meetings** previews how many saved transcripts still need
+notes and which model will read them. Confirm to run one at a time, newest first. A cloud
+provider needs explicit confirmation, and the existing sending restrictions still apply.
+Discarded and empty meetings are excluded, and private ones too unless the model runs on this
+computer. Existing write-ups, hand corrections,
+calendar titles and names you chose stay in place. Open a meeting to choose a template or
+replace its notes. **Stop remaining** lets the current meeting finish, unless it is waiting for a
+recording to end; a meeting saved after you press it is still written up. After a restart
+or an interruption, preview again to pick up outstanding meetings. No queue is saved.
+
+For a local model that releases memory between requests, install llama.cpp and put the
+absolute path of a trusted chat model ending in `.gguf` in **Model for meeting notes**.
+Leave **Model server** empty. Talkies runs `llama-server` on loopback only for the
+duration of each request. This is separate from the speech model. Edits, transforms and replies go on
+using the model of a running Ollama or LM Studio.
+
+
 `talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window
 (History and the Meetings page). Templates: general, standup, 1:1, interview, customer call;
 each asks for a summary, decisions and action items grounded in what was said, without
 invented owners or dates.
 
+General asks the selected notes provider for a short title and separates confirmed decisions
+and assigned tasks from open questions. When unclear words could change a commitment, it asks
+for a **Check recording** section with a quote and a timestamp if available. These items stay
+out of the extracted to-dos and decisions. Check the original audio before relying on a quote
+or time, especially when a single transcript segment spans several sentences.
+
+When General notes finish, Talkies names an untitled meeting from the first heading.
+This can also replace an imported recording's default filename in the list. The original
+file keeps its name. A local model gets one short retry on the notes if the heading is
+missing or generic. There is no extra cloud request. If a usable title is unavailable,
+the notes are still saved. A name given this way never puts the meeting in a folder, whatever
+the folder's rule; renaming it yourself does. Talkies skips automatic naming for private meetings, partial
+notes and transcripts changed during analysis.
+
+Meeting titles include the date, start time and time zone, as in
+**Release review · Dec 22, 2026, 9:03 AM EST**. Choose **Settings → Meetings → Dates and times**
+to change the time zone for past and future meetings. The default is fixed EST (UTC−05:00).
+Choose **America/New York** to follow daylight saving. Imported files without a known
+recording date use their saved date. For older recordings, Talkies uses the start in its
+original Markdown note when available and the saved time otherwise.
+
+Until you choose a zone, the days meetings are listed under (Today, Yesterday) are this computer's
+own. What leaves the title behind, such as Share, Slack, Notion, a clip and what an assistant reads
+through MCP, gives the start in the zone you chose, or else this computer's, and names it. A webhook
+has it as `started_at`, beside `created_at`, when the meeting was saved.
+
+The time is separate from the editable name. Changing the time zone refreshes the app and
+new exports. Existing Markdown files keep their date until Talkies next updates the note.
+
+Open a meeting and click its name to rename it. Calendar events and titles you entered
+take priority, even during analysis. An untouched Markdown heading follows the generated
+name. A heading edited in a separate editor stays as you wrote it. Older write-ups may
+still offer **Use … as title** for a heading you can accept manually.
+
+Insights counts completed meetings with transcripts separately for each date range. It shows
+how many have notes and links back to Meetings. A saved write-up counts even if an edit has
+made it out of date. Private and discarded meetings are excluded.
+
 - **On this computer**: an OpenAI-compatible server on the loopback interface (Ollama, LM
   Studio or llama-server, found by itself, or `behavior.notes_model_url`). Only loopback
-  addresses are accepted, and requests never use a proxy or follow a redirect. It runs in the
+  addresses are accepted, and requests never use a proxy or follow a redirect. With no model named in
+  Settings, one that Talkies offers comes first and one made for code or images last. A reply the
+  server cut short is not saved. It runs in the
   background; the write-up goes in the meeting's metadata and as `## Summary` at the top of its
   Markdown note. A local model reads at most 24,000 characters at a time, so a longer meeting
   is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up

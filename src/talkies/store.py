@@ -22,6 +22,7 @@ from . import fixed_lines, notefile
 from .config import data_dir, state_dir
 from .fold import fold, plain_lines
 from .looking import Looking
+from .meeting_time import dated_title
 from .recording_health import inspect_audio
 
 LOG = logging.getLogger(__name__)
@@ -971,6 +972,22 @@ class TranscriptStore:
                 (since.isoformat(),),
             ).fetchone()
         return dict(zip(("id", "created_at", "app_name"), row, strict=True)) if row else None
+
+    def meetings_without_notes(self, *, include_private: bool = False) -> list[tuple[int, str]]:
+        """All eligible saved meetings. Only their identities are retained by the queue.
+        ``include_private``: for a model on this computer alone."""
+        private = "1" if include_private else self._NOT_PRIVATE
+        with self._connect() as connection:
+            return connection.execute(
+                f"""SELECT id, created_at FROM transcripts
+                    WHERE mode = 'meeting' AND status = 'saved' AND {private}
+                    AND trim(text, char(9) || char(10) || char(13) || ' ') != ''
+                    AND CASE WHEN json_valid(metadata_json) THEN
+                        coalesce(json_extract(metadata_json, '$.summary'), '') = ''
+                        AND NOT coalesce(json_extract(metadata_json, '$.corrected'), 0)
+                        ELSE 0 END
+                    ORDER BY created_at DESC, id DESC"""
+            ).fetchall()
 
     def search(
         self,
@@ -1953,25 +1970,29 @@ class TranscriptStore:
     def update_metadata(
         self,
         transcript_id: int,
-        changes: dict[str, object],
+        changes: Mapping[str, object] | Callable[[dict[str, Any]], Mapping[str, object]],
         *,
         drop: tuple[str, ...] = (),
+        only_if: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, object] | None:
         """Merge changes into a transcript's metadata (a meeting's write-up, say).
 
         Read and written in one write transaction: another writer (Private switched on while
         the voices are told apart, say) cannot slip in between and have its change undone.
+        The optional guard and any changes computed from the latest row share that transaction.
         """
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            columns = "*" if only_if or callable(changes) else "metadata_json"
             row = connection.execute(
-                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+                f"SELECT {columns} FROM transcripts WHERE id = ?", (transcript_id,)
             ).fetchone()
-            if row is None:
+            if row is None or (only_if and not only_if(dict(row))):
                 return None
-            metadata = json.loads(row[0] or "{}")
-            metadata.update(changes)
+            metadata = json.loads(row["metadata_json"] or "{}")
+            metadata.update(changes(dict(row)) if callable(changes) else changes)
             for key in drop:
                 metadata.pop(key, None)
             connection.execute(
@@ -2056,6 +2077,44 @@ class TranscriptStore:
                 (name.strip().casefold(),),
             )
         return cursor.rowcount
+
+    def forget_typed_name(self, name: str, transcript_id: int | None = None) -> int:
+        """Mark this name, typed during a call, as forgotten in the meetings (or the one) whose
+        voices weren't told apart since: the name stays there, but nobody is learned from it
+        when they are. How many voices were marked."""
+
+        folded = " ".join(name.split()).casefold()
+        marked = 0
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """SELECT id, metadata_json FROM transcripts
+                   WHERE mode = 'meeting' AND (? IS NULL OR id = ?)
+                     AND CASE WHEN json_valid(metadata_json) THEN EXISTS (
+                       SELECT 1 FROM json_each(metadata_json, '$.voices')
+                       WHERE type = 'object' AND json_extract(value, '$.live')) END""",
+                (transcript_id, transcript_id),
+            ).fetchall()
+            for number, kept in rows:
+                metadata = json.loads(kept)
+                found = [
+                    voice
+                    for voice in metadata["voices"].values()
+                    if isinstance(voice, dict)
+                    and voice.get("live")
+                    and not voice.get("forgotten")
+                    and str(voice.get("name") or "").casefold() == folded
+                ]
+                if not found:
+                    continue
+                for voice in found:
+                    voice["forgotten"] = True
+                marked += len(found)
+                connection.execute(
+                    "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                    (json.dumps(metadata, sort_keys=True), number),
+                )
+        return marked
 
     def forget_own_voice(self) -> int:
         """Remove owner enrollments, including samples on discarded dictations."""
@@ -2576,6 +2635,8 @@ class TranscriptStore:
         ``failed`` includes recognition and delivery problems. Time saved: each dictation
         in the range with a speaking time to measure, typed at ``typing_wpm`` against said in that
         time (never below nothing); voice notes are thinking aloud, not text that would be typed.
+        ``meetings`` separately counts completed, nonprivate calls with a transcript and whether
+        they have write-up notes. These calls never contribute to the dictation figures.
         """
         # Bucket days and hours in the caller's timezone (the machine's own when none is given).
         now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
@@ -2598,6 +2659,17 @@ class TranscriptStore:
                     FROM transcripts WHERE mode IN ('dictation', 'note')
                     AND status != 'cancelled'"""
             ).fetchall()
+            meeting_rows = connection.execute(
+                f"""SELECT created_at,
+                           CASE WHEN json_valid(metadata_json) THEN
+                             json_type(metadata_json, '$.summary') = 'text'
+                             AND trim(coalesce(json_extract(metadata_json, '$.summary'), ''),
+                                      char(9) || char(10) || char(13) || ' ') != ''
+                           ELSE 0 END
+                    FROM transcripts WHERE mode = 'meeting'
+                    AND status IN ('saved', 'pasted') AND {self._NOT_PRIVATE}
+                    AND trim(coalesce(text, ''), char(9) || char(10) || char(13) || ' ') != ''"""
+            ).fetchall()
         dated = [
             (stamp.date(), *row[1:])
             for row in outcomes
@@ -2615,6 +2687,14 @@ class TranscriptStore:
             start = first_day
             previous = []
         current = [entry for entry in entries if entry["day"] >= start]
+        # An all-time meeting range must also include calls older than the first dictation.
+        meetings = [
+            bool(written)
+            for created, written in meeting_rows
+            if (stamp := _local_stamp(created, now)) is not None
+            and stamp <= now + timedelta(minutes=5)
+            and (days == 0 or stamp.date() >= start)
+        ]
         words = sum(entry["words"] for entry in current)
         dictations = [entry for entry in current if entry["mode"] == "dictation"]
         current_outcomes = [row for row in dated if row[0] >= start]
@@ -2680,6 +2760,11 @@ class TranscriptStore:
             "delivery_failed": sum(bool(row[6]) for row in current_outcomes),
             "delivery_copied": sum(bool(row[6]) and bool(row[7]) for row in current_outcomes),
             "notes": len(current) - len(dictations),
+            "meetings": {
+                "count": len(meetings),
+                "with_notes": sum(meetings),
+                "without_notes": len(meetings) - sum(meetings),
+            },
             "fixed": sum(entry["edited"] for entry in dictations),
             "wpm": wpm,
             "previous_wpm": previous_wpm or None,
@@ -3295,6 +3380,7 @@ def write_note(
     title: str = "",
     file: str = "",
     recorded: bool = True,
+    meeting_timezone: str = "",
 ) -> Path:
     """``title`` and ``file``: those of a file added in the window. ``recorded``: whether
     ``started_at`` is when it was recorded, rather than when it was added."""
@@ -3305,6 +3391,8 @@ def write_note(
     event_title = " ".join(str((calendar or {}).get("title") or "").split())
     if mode == "meeting" and event_title:
         title = event_title  # named after the calendar event it was
+    if mode == "meeting":
+        title = dated_title(title, started_at, meeting_timezone)
     invited = [
         " ".join(str(person.get("name") or "").split())
         for person in (calendar or {}).get("attendees") or []

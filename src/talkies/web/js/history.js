@@ -454,7 +454,7 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}"${name} draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
     : `data-action="open-item" data-id="${item.id}"`;
-  return `<button type="button" class="row it${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${itemIcon(item)}<span>${words}</span><span class="tm">${esc(when)}</span></button>`;
+  return `<button type="button" class="row it${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${itemIcon(item)}<span>${words}</span>${item.meeting_stamp ? "" : `<span class="tm">${esc(when)}</span>`}</button>`;
 }
 
 /* A meeting in a list, alike in History, on Home and under Past meetings. Its title comes first,
@@ -484,7 +484,11 @@ function meetingWords(item, said, line = "") {
   const words = title && !failed && where === "words" ? said : line;
   const begins = title && !failed ? esc(notesBegin(meta.summary)) || said : "";
   const third = words ? `<span class="begins found">${words}</span>` : begins ? `<span class="begins">${begins}</span>` : "";
-  return `<span class="say">${where === "title" ? markFound(passage) : title ? esc(title) : said}</span><span class="app-n">${small}</span>${third}`;
+  const subject = where === "title" ? markFound(passage) : title ? esc(title) : said;
+  const name = item.meeting_stamp
+    ? `<span class="mt-name"><span class="say">${subject}</span>${meetingTime(item)}</span>`
+    : `<span class="say">${subject}</span>`;
+  return `${name}<span class="app-n">${small}</span>${third}`;
 }
 
 // "with Priya, Ana and 2 more", as HTML: only once somebody has a name. ``found``: the name a
@@ -579,7 +583,7 @@ function detailCard(item) {
   const renaming = titled && S.titleEdit?.id === item.id;
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
-    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span>${pinButton(item)}</div>`;
+    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(item.meeting_stamp || whenLong(item.created_at))}</span>${pinButton(item)}</div>`;
   const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${partialHistoryNote(item)}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `${S.hist.filter === DISCARDED ? "" : '<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>'}${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
@@ -894,6 +898,7 @@ async function loadAppLearned(revision) {
   try {
     const response = await getJson("/api/learned");
     S.appLearned = response.suggestions || [];
+    S.appLearnedRefused = response.refused || 0;
     S.appLearnedRevision = revision;
   } catch {
     /* busy: the next status tries again */
@@ -931,24 +936,45 @@ function learnQuestion(pairs) {
 
 const learnRow = (pair) => `learn-row${learnLists(pair).length > 1 ? " many" : ""}`;
 
-// The suggestions from fixes made in apps (all of them, or one dictation's), with Add and Not now.
+// The suggestions from fixes made in apps (all of them, or one dictation's): Add, Not now (asked
+// again when the same fix is made again) and Don't suggest again.
 function appLearnedCard(transcriptId = null) {
   const shown = S.appLearned.map((pair, i) => [pair, i]).filter(([pair]) => transcriptId === null || pair.transcript_id === transcriptId);
   if (!shown.length) return "";
   const rows = shown
-    .map(([pair, i]) => `<div class="${learnRow(pair)}"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0">${learnAdd(pair, "app-learn-add", i)}<button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
+    .map(([pair, i]) => `<div class="${learnRow(pair)}"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0">${learnAdd(pair, "app-learn-add", i)}<button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button><button type="button" class="link" data-action="app-learn-never" data-index="${i}">Don’t suggest again</button></span></div>`)
     .join("");
   return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. ${learnQuestion(shown.map(([pair]) => pair))}</p>${rows}</div>`;
 }
 
-async function answerAppLearned(index, add, list = "") {
+// On the Dictionary page, for a change of mind.
+function appRefusedNote() {
+  const count = S.appLearnedRefused;
+  return count ? `<div class="side-note"><p class="note">You asked not to be offered ${fmt(count)} ${count === 1 ? "fix" : "fixes"} again. <button type="button" class="link" data-action="app-learn-again">Offer ${count === 1 ? "it" : "them"} again</button></p></div>` : "";
+}
+
+async function offerAppLearnedAgain() {
+  try {
+    const response = await sendJson("/api/learned/dismiss", "POST", { again: true });
+    S.appLearned = response.suggestions || [];
+    S.appLearnedRefused = response.refused || 0;
+    showToast("Talkies will ask when you make the same fix again");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  if (S.page === "dictionary") updateDictionary();
+}
+
+async function answerAppLearned(index, add, list = "", never = false) {
   const pair = S.appLearned[index];
   if (!pair) return;
   if (add && !(await updateReplacement(pair.heard, pair.written, list))) return;
   try {
-    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written, lists: learnLists(pair) });
+    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written, lists: learnLists(pair), ...(never ? { never } : {}) });
     S.appLearned = response.suggestions || [];
-  } catch {
+    S.appLearnedRefused = response.refused || 0;
+  } catch (error) {
+    if (never) return showToast(error.message, "error"); // not said to be kept when it isn't
     S.appLearned = S.appLearned.filter((p) => p !== pair);
   }
   if (S.page === "dictionary") updateDictionary();

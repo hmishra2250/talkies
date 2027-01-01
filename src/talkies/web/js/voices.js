@@ -32,16 +32,42 @@ function speakerLabel(seg, voices) {
   return seg.speaker === "you" ? "You" : seg.speaker === "them" ? "Them" : "";
 }
 
+// The lines that are a word or two nobody can be given, in the middle of one person's sentence:
+// shown inside it, marked, instead of cutting it in three. As live.py does (asides).
+const SENTENCE_ENDS = /[.!?…।॥。！？]["'”’)\]]*$/;
+// Chinese, Japanese, Thai, Lao, Burmese and Khmer, written without spaces between words.
+const UNSPACED_SCRIPT = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3134f}]/u;
+const isShort = (text) => (UNSPACED_SCRIPT.test(text) ? [...text].length <= 4 : text.split(/\s+/).length <= 2);
+function asidesOf(segments) {
+  const whose = (seg) => (speakerAttribution(seg) ? null : `${seg.speaker || ""}/${seg.voice || ""}`);
+  return new Set(segments.map((_, at) => at).filter((at) => {
+    const [before, seg, after] = [segments[at - 1], segments[at], segments[at + 1]];
+    return before && after && speakerAttribution(seg) && whose(before) !== null && whose(before) === whose(after)
+      && (seg.speaker || "") === (before.speaker || "") && isShort(seg.text.trim())
+      && ![before, seg].some((one) => SENTENCE_ENDS.test(one.text.trim()))
+      && seg.start - before.end <= 0.5 && after.start - seg.end <= 0.5 && !seg.after_pause && !after.after_pause;
+  }));
+}
+
+function asideHtml(seg, html) {
+  return `<span class="aside" title="${speakerAttribution(seg) === "overlap" ? "More than one voice was heard here" : "This voice could not be assigned clearly"}">${html}</span>`;
+}
+
 // ``copy``: the live panel's lines, each with a Copy button that shows on hover or a click.
 // ``at``: the line a citation opened the meeting at ({ start, end, speaker }), marked.
 // ``play``: the recording was kept, and each time plays it from there.
 function transcriptLines(segments, voices, { copy = false, at = null, play = false } = {}) {
   const turns = [];
-  for (const seg of segments || []) {
+  const within = asidesOf(segments || []);
+  for (const [index, seg] of (segments || []).entries()) {
     const who = speakerLabel(seg, voices);
     const hit = Boolean(at) && who === at.speaker && seg.start >= at.start && seg.end <= at.end;
     const last = turns[turns.length - 1];
-    if (last && !seg.after_pause && !speakerAttribution(seg) && !speakerAttribution(last)
+    if (within.has(index)) {
+      last.text += ` ${seg.text}`;
+      last.end = seg.end;
+      last.parts.push([seg.text, hit, seg]);
+    } else if (last && !seg.after_pause && !speakerAttribution(seg) && !speakerAttribution(last)
       && last.who === who && last.speaker === seg.speaker && seg.start - last.end <= 20 && last.text.length < 600) {
       last.text += ` ${seg.text}`;
       last.end = seg.end;
@@ -52,7 +78,8 @@ function transcriptLines(segments, voices, { copy = false, at = null, play = fal
   }
   // A cited line can be several segments: one mark over them all.
   const said = (turn) => turn.parts
-    .map(([text, hit]) => (hit ? `<mark class="at">${esc(text)}</mark>` : esc(text)))
+    .map(([text, hit, aside]) => [hit, aside ? asideHtml(aside, esc(text)) : esc(text)])
+    .map(([hit, html]) => (hit ? `<mark class="at">${html}</mark>` : html))
     .join(" ")
     .replaceAll('</mark> <mark class="at">', " ");
   return turns

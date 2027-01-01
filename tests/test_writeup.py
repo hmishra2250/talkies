@@ -12,6 +12,7 @@ from talkies.writeup import (
     instructions,
     is_loopback,
     keep_ticks,
+    recommended_model,
     write_up,
 )
 
@@ -71,6 +72,17 @@ def test_every_template_asks_for_grounded_notes() -> None:
         assert "Use only what is in the transcript" in instructions(key)
     with pytest.raises(ValueError):
         instructions("nope")
+
+
+def test_general_writeup_requests_a_title_and_separates_uncertainty_from_tasks() -> None:
+    from talkies.templates import resolve
+
+    request = resolve("general").prompt()
+    assert request == instructions("general")
+    assert "neutral title" in request and "**Open questions**" in request
+    assert "**Check recording**" in request and "exact quote" in request
+    assert "Keep that uncertainty out of confirmed tasks and decisions" in request
+    assert "**Check recording**" not in instructions("standup")
 
 
 def test_the_write_up_goes_above_the_notes_and_replaces_an_older_one(tmp_path) -> None:
@@ -413,3 +425,36 @@ def test_a_model_that_was_taken_off_this_computer_is_not_ready() -> None:
 
     assert find_model("", "qwen3:8b", fetch=fetch, listed=True) is None
     assert find_model("", "llama3.2", fetch=fetch, listed=True).model == "llama3.2"
+
+
+def test_a_model_made_for_notes_is_chosen_before_one_for_code() -> None:
+    def chosen(*names: str) -> str:
+        return find_model(fetch=lambda r, t: {"data": [{"id": name} for name in names]}).model
+
+    assert chosen("qwen2.5-coder:1.5b", "llava:7b", "llama-guard3:1b", "gemma3:12b") == "gemma3:12b"
+    assert chosen("starcoder2:3b", "qwen3:8b") == "qwen3:8b"
+    assert chosen("qwen3:8b", "mistral:7b") == "qwen3:8b"
+    assert chosen("starcoder2:3b") == "starcoder2:3b"  # its name is shown before it is used
+
+
+@pytest.mark.parametrize(
+    ("name", "ours"),
+    [
+        ("gemma3:12b", True),
+        ("gemma3:4b-talkies", True),
+        ("gemma3:latest", True),
+        ("llama3.2", True),
+        ("llama3.2:3b-instruct-q4_K_M", True),
+        ("google/gemma-3-12b", True),
+        ("gemma-3-4b-it-qat", True),
+        ("gemma3:12b-it-fp16", True),
+        ("gemma-3-12b-it-bf16", True),
+        ("llama3.2:1b", False),
+        ("gemma3n:4b", False),
+        ("llama3.2-vision", False),
+        ("gemma3:12b-coder", False),
+        ("qwen2.5-coder:1.5b", False),
+    ],
+)
+def test_the_models_talkies_offers_are_known_by_name(name: str, ours: bool) -> None:
+    assert recommended_model(name) is ours

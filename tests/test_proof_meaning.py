@@ -1,5 +1,6 @@
 """A related transcript passage does not establish a claim's omitted qualifications."""
 
+import calendar
 import json
 
 import pytest
@@ -231,3 +232,22 @@ def test_swapped_roles_can_earn_a_fresh_exact_source() -> None:
     found = proof.rests_on(said, after, before)
     assert found.sure and not found.original
     assert found.places[0].start == 80.0
+
+
+@pytest.mark.parametrize("month", list(calendar.month_name)[1:])
+def test_a_month_is_never_read_as_a_maybe(month: str) -> None:
+    """May, the month, is the one that is also a word for a maybe."""
+
+    claim = f"Ship the amber billing release on {month} 5"
+    assert (
+        not transcript(f"Maybe we could ship the amber billing release on {month} 5.")
+        .prove(claim)
+        .sure
+    )
+    plain = transcript(f"We will ship the amber billing release on {month} 5.")
+    assert plain.prove("Ship the amber billing release").sure
+
+
+def test_a_thing_that_may_happen_is_still_a_maybe() -> None:
+    said = transcript("The amber container may need eight gigabytes of memory.")
+    assert not said.prove("The amber container needs 8 GB of memory").sure

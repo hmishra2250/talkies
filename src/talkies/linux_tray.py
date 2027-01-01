@@ -13,9 +13,8 @@ site-packages: only modules that need nothing but the standard library are impor
 menu itself is the Mac's (macos_app.menu_state and menu_items, which are plain Python), so the
 two stay alike.
 
-It runs as the systemd user service ``talkies-tray.service``, beside ``talkies.service``: it
-asks the daemon for its status over the socket, so it outlives a daemon restart and shows
-"Talkies isn't running" meanwhile.
+It runs as the systemd user service ``talkies-tray.service``, bound to ``talkies.service``.
+Systemd starts a new icon when the engine restarts.
 
     python3 -I linux_tray.py -- TALKIES_COMMAND...
 """
@@ -58,7 +57,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import client, command_key, menu_rows
+from . import client, command_key, menu_rows, one_service
 from .macos_app import (
     CHECK_FOR_UPDATES,
     POLL_SECONDS,
@@ -1037,7 +1036,20 @@ def main(argv: list[str] | None = None) -> int:
         tray.watcher_appeared,
         tray.watcher_vanished,
     )
-    GLib.timeout_add(int(POLL_SECONDS * 1000), tray.tick)
+    # The icon can also be launched directly or by an older unit. Never send a stop
+    # command to a replacement daemon when retiring a stale icon.
+    seen_engine = one_service.held() is True
+
+    def tick() -> bool:
+        nonlocal seen_engine
+        held = one_service.held()
+        if seen_engine and held is False:
+            loop.quit()
+            return False
+        seen_engine = seen_engine or held is True
+        return tray.tick()
+
+    GLib.timeout_add(int(POLL_SECONDS * 1000), tick)
     for signum in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, loop.quit)
     loop.run()

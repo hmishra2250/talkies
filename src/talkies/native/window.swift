@@ -20,6 +20,7 @@
 
 import CoreText
 import CryptoKit
+import Darwin
 import SwiftUI
 import WebKit
 
@@ -194,6 +195,48 @@ struct Tools: Equatable {
     }
 }
 
+// Observe the engine's kernel-held lock, not its PID or a slow dashboard request. A shared
+// nonblocking probe cannot become an engine owner and several windows can probe together.
+enum EngineLease {
+    static func held(at path: String) -> Bool? {
+        let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { Darwin.close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            info.st_uid == getuid() else { return nil }
+        if flock(descriptor, LOCK_SH | LOCK_NB) == 0 { return false }
+        return errno == EWOULDBLOCK || errno == EAGAIN ? true : nil
+    }
+}
+
+// A brief supervised restart may replace the engine. Unknown observations never establish
+// death. The close event is emitted once, so an unsaved draft isn't repeatedly asked to quit.
+struct EngineWindowLifetime {
+    enum Event: Equatable { case stopped, recovered, close }
+    private var stoppedAt: TimeInterval?
+    private var closeRequested = false
+
+    mutating func observe(_ held: Bool?, now: TimeInterval) -> Event? {
+        guard let held else { return nil }
+        if held {
+            guard stoppedAt != nil else { return nil }
+            stoppedAt = nil
+            closeRequested = false
+            return .recovered
+        }
+        guard let began = stoppedAt else {
+            stoppedAt = now
+            return .stopped
+        }
+        if now - began >= 4 && !closeRequested {
+            closeRequested = true
+            return .close
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate,
     WKUIDelegate
@@ -214,6 +257,13 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     let web: WKWebView
     var base = URL(string: "http://127.0.0.1:8765/")!
     private var ready = false
+    private var loadedToken: String?
+    @Published private(set) var engineStopped = false
+    @Published private(set) var engineMessage = ""
+    private var lifetime = EngineWindowLifetime()
+    private var lifetimeTimer: Timer?
+    private var engineGeneration = 0
+    private(set) var engineTerminationRequested = false
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -238,6 +288,57 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web.uiDelegate = self
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
         web.pageZoom = textSize
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.checkEngine() }
+        }
+        lifetimeTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func checkEngine() {
+        let held = EngineLease.held(at: Self.statePath("service.lock"))
+        let now = ProcessInfo.processInfo.systemUptime
+        var event = lifetime.observe(held, now: now)
+        // A fast restart can release and reacquire between two timer ticks. Its port or
+        // authentication token still identifies a different dashboard and needs a fresh load.
+        if event == nil, held == true, ready, !engineStopped,
+            (Self.dashboardBase().map { $0 != base } == true
+                || Self.token().map { $0 != loadedToken } == true) {
+            event = lifetime.observe(false, now: now)
+        }
+        switch event {
+        case .stopped:
+            engineGeneration += 1
+            engineStopped = true
+            engineMessage = "Talkies stopped. Reconnecting… Unsaved text can still be copied."
+            ready = false
+            loads += 1  // invalidate a dashboard authentication already in flight
+            offline()
+            web.evaluateJavaScript("window.talkiesBackendStopped?.()")
+        case .recovered:
+            engineGeneration += 1
+            let generation = engineGeneration
+            engineTerminationRequested = false
+            // A fresh engine has a fresh dashboard token. Never reload a page holding a draft.
+            web.evaluateJavaScript("typeof hasUnsavedWork === 'function' && hasUnsavedWork()") {
+                [weak self] result, error in
+                guard let self, generation == self.engineGeneration,
+                    EngineLease.held(at: Self.statePath("service.lock")) == true else { return }
+                if error != nil || (result as? Bool) == true {
+                    self.engineMessage = "Talkies restarted. Copy unsaved text, then close and reopen this window."
+                    return
+                }
+                self.engineStopped = false
+                self.web.evaluateJavaScript("window.talkiesBackendRestored?.()")
+                self.load()
+            }
+        case .close:
+            engineMessage = "Talkies is stopped. Copy unsaved text before closing this window."
+            engineTerminationRequested = true
+            NSApp.terminate(nil)
+        case nil:
+            break
+        }
     }
 
     // Only the page comes from a caller. The address is never taken from one: any web page can
@@ -273,6 +374,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // The page is loaded only once the address answers as Talkies' dashboard: a port Talkies
     // used before can be another program's once it stops, and must not show under this window.
     func load() {
+        guard !engineStopped else { return }
         ready = false
         aside = false
         accessSheet = false
@@ -289,9 +391,10 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         }
         self.base = base
         Task { @MainActor [weak self] in
-            let ok = await Self.isDashboard(base)
+            let key = Self.token()
+            let ok = await Self.isDashboard(base, token: key)
             guard let self, attempt == self.loads else { return }  // a newer load took over
-            guard ok else {
+            guard ok, let token = key, Self.token() == token, Self.dashboardBase() == base else {
                 NSLog("Talkies window: %@ did not answer as Talkies", base.absoluteString)
                 self.offline()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -303,15 +406,12 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             // page keeps it for its requests and takes it out of the address (web/js).
             var parts = URLComponents(url: self.base, resolvingAgainstBaseURL: false)!
             parts.queryItems = [URLQueryItem(name: "shell", value: "native")]
-            if let token = Self.token() {
-                var fragment = URLComponents()
-                fragment.queryItems = [
-                    URLQueryItem(name: "t", value: token), URLQueryItem(name: "page", value: self.page),
-                ]
-                parts.percentEncodedFragment = fragment.percentEncodedQuery
-            } else {
-                parts.fragment = self.page
-            }
+            self.loadedToken = token
+            var fragment = URLComponents()
+            fragment.queryItems = [
+                URLQueryItem(name: "t", value: token), URLQueryItem(name: "page", value: self.page),
+            ]
+            parts.percentEncodedFragment = fragment.percentEncodedQuery
             self.web.load(URLRequest(url: parts.url!))
         }
     }
@@ -381,8 +481,8 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // carry the HMAC of a fresh nonce and the port asked, under the dashboard key. A program
     // that took Talkies' port, another user's included, can't make it, and one on another port
     // that relays the check gets the real port's proof, so its page never shows in this window.
-    nonisolated static func isDashboard(_ base: URL) async -> Bool {
-        guard let token = token(), let port = base.port else { return false }
+    nonisolated static func isDashboard(_ base: URL, token: String?) async -> Bool {
+        guard let token, let port = base.port else { return false }
         let nonce = UUID().uuidString + UUID().uuidString
         var parts = URLComponents(
             url: base.appendingPathComponent("api/health"), resolvingAgainstBaseURL: false)!
@@ -487,6 +587,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             focusSearch()
             return
         }
+        guard !engineStopped else { return }
         if !ready { tellFolded() }
         ready = true
         if let wanted = pending {
@@ -1179,10 +1280,20 @@ struct RootView: View {
             Sidebar()
                 .ignoresSafeArea(.container, edges: .vertical)
                 .opacity(bridge.chromeAside ? asideOpacity : 1)
-                .disabled(bridge.accessSheet)
+                .disabled(bridge.accessSheet || bridge.engineStopped)
                 .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
+                .safeAreaInset(edge: .top) {
+                    if bridge.engineStopped {
+                        Label(bridge.engineMessage, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(.regularMaterial)
+                            .textSelection(.enabled)
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     ToastView(
                         toast: bridge.toast, dismiss: bridge.dismissToast, take: bridge.takeOffer,
@@ -1193,7 +1304,7 @@ struct RootView: View {
                     PageToolbar(
                         title: bridge.title, subtitle: bridge.subtitle, tools: bridge.tools,
                         folded: columns == .detailOnly, back: bridge.back,
-                        aside: bridge.chromeAside, blocked: bridge.accessSheet,
+                        aside: bridge.chromeAside, blocked: bridge.accessSheet || bridge.engineStopped,
                         goBack: bridge.goBack)
                 }
         }
@@ -1406,9 +1517,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let web = bridge?.web, open else {
             return .terminateNow
         }
+        let engineQuit = bridge?.engineTerminationRequested == true
         web.evaluateJavaScript("typeof hasUnsavedWork === 'function' && hasUnsavedWork()") {
-            result, _ in
-            app.reply(toApplicationShouldTerminate: (result as? Bool) != true)
+            [weak self] result, error in
+            // A replacement may acquire the lease while WebKit is checking drafts. Closing an
+            // old helper must never signal the replacement engine, or close its recovered page.
+            let recovered = engineQuit && (self?.bridge?.engineTerminationRequested != true
+                || EngineLease.held(at: Bridge.statePath("service.lock")) != false)
+            app.reply(toApplicationShouldTerminate: !recovered && error == nil && (result as? Bool) != true)
         }
         return .terminateLater
     }

@@ -293,6 +293,13 @@ html[data-skin="gnome"] .icon-btn { width: 34px; height: 34px; color: var(--ink1
 html[data-shell="native"] .app { grid-template-columns: minmax(0, 1fr); }
 html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display: none; }
 
+/* Keep text selectable while the host protects unsaved work after an engine exit. */
+html[data-stopped] :is(button, [role="button"], a, select) {
+  opacity: .5;
+  cursor: not-allowed;
+}
+html[data-stopped] :is(input, textarea, [contenteditable]) { caret-color: transparent; }
+
 .banner {
   display: flex;
   align-items: center;
@@ -1946,6 +1953,11 @@ html[data-skin="gnome"] .mt-sheet { border-radius: 12px; box-shadow: var(--cards
 .mt-title button { max-width: 100%; padding: 0 8px; border: 0; border-radius: 8px; background: none; font: inherit; letter-spacing: inherit; text-align: left; overflow-wrap: anywhere; text-wrap: balance; transition: background-color var(--t-sel) var(--ease); }
 html[data-skin] .mt-title button { cursor: text; }
 .mt-title button:hover { background: var(--hover); }
+.mt-name { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.mt-name .say { min-width: 0; max-width: 100%; }
+.mt-stamp { color: var(--ink2); font: 400 12px/18px var(--f-ui); font-variant-numeric: tabular-nums; letter-spacing: normal; }
+.mt-title .mt-stamp { display: inline-block; margin-left: 8px; font-size: 15px; line-height: 22px; }
+.mt-suggestion { max-width: 100%; margin-top: 5px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .mt-rename { margin: 0 0 0 -8px; }
 .mt-rename input { width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; outline: 2px solid var(--accInk); background: none; font: 600 26px/32px var(--f-disp); letter-spacing: -0.015em; }
 .mt-facts { margin: 6px 0 0; display: flex; flex-wrap: wrap; font-size: 13px; line-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; }
@@ -1989,6 +2001,7 @@ html[data-skin] .mt-title button { cursor: text; }
 .turn .who + p { grid-column: 2; margin-top: -6px; }
 .turn p { grid-column: 2; margin: 0; font-size: 15px; line-height: 24px; overflow-wrap: anywhere; }
 .turn .attribution-note { grid-column: 2; color: var(--ink2); font-size: 12px; line-height: 18px; }
+.aside { text-decoration: underline dotted var(--ink3); text-underline-offset: 4px; }
 .turn .attribution-note .link { font: inherit; text-align: left; }
 .turn .when:focus-visible, .turn .attribution-note .link:focus-visible { outline: 2px solid var(--accInk); outline-offset: 3px; border-radius: 3px; }
 .turn .when { grid-column: 1; padding: 0; border: 0; background: none; text-align: left; font-size: 12px; line-height: 18px; color: var(--ink3); font-variant-numeric: tabular-nums; }
@@ -2107,6 +2120,9 @@ body:has(.mt .listen) .toast { bottom: 96px; }
   .turn { column-gap: 8px; }
   .lanes { --names: 84px; }
 }
+.meeting-analysis { margin-top: 24px; }
+.meeting-analysis .acts { margin: 0; }
+.meeting-analysis .s { overflow-wrap: anywhere; }
 .mtg-past { margin-top: 28px; }
 .mtg-past > .older { margin-top: 16px; }
 
@@ -2384,7 +2400,7 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 .proof .pf-q { margin: 2px 0 6px; overflow-wrap: anywhere; }
 .proof .pf-l, .proof .pf-tm { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .proof .pf-l { margin-bottom: 4px; }
-.proof .pf-f { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.proof .pf-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
 .pf-p + .pf-p { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
 .pf-x { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 auto; padding: 0; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
 .pf-x:hover { background: var(--hover); color: var(--ink1); }
