@@ -52,7 +52,7 @@ from types import ModuleType
 from typing import Any
 
 from . import outbound
-from .config import data_dir
+from .config import data_dir, save_setting
 
 LOG = logging.getLogger(__name__)
 
@@ -270,7 +270,7 @@ def automatic(config: Any) -> bool:
     on a Mac that runs it, can install its runtime and has the memory. A Parakeet that was here
     first stays; one fetched for meetings once Nano is here changes nothing."""
 
-    from . import notes_here, parakeet, qwen
+    from . import notes_here, qwen
 
     if getattr(config, "model", None) != "auto" or not getattr(config, "auto_nano", False):
         return False
@@ -280,9 +280,30 @@ def automatic(config: Any) -> bool:
         return False
     if not runtime_installed() and qwen.find_uv() is None:
         return False
-    if weights_here(AUTOMATIC):
-        return True
-    return not any(parakeet.available(name) for name in parakeet.MODELS)
+    return not _parakeet_first()
+
+
+def _parakeet_first() -> bool:
+    """A Parakeet is on the disk, and Automatic's Nano isn't."""
+
+    from . import parakeet
+
+    return not weights_here(AUTOMATIC) and any(map(parakeet.available, parakeet.MODELS))
+
+
+def keep_parakeet(config: Any) -> None:
+    """Write down that Automatic is Parakeet here, while the disk still tells which came first:
+    Nano fetched later, to try it by name, doesn't change what Automatic goes back to."""
+
+    if not getattr(config, "auto_nano", False) or unsupported() is not None:
+        return
+    if not _parakeet_first():
+        return
+    config.auto_nano = False
+    try:
+        save_setting("transcription", "auto_nano", False)
+    except (OSError, ValueError) as exc:  # settings that can't be written: until a restart
+        LOG.warning("Couldn't save that Automatic stays with Parakeet: %s", exc)
 
 
 def dictates(config: Any) -> bool:

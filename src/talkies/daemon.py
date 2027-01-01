@@ -1096,6 +1096,7 @@ class TalkiesService:
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
         self.gating_microphones: set[str] = set()  # that make zeros of silence (shortfall.py)
+        nano.keep_parakeet(self.config.transcription)
         # The model "auto" resolved to when the transcriber was made (before any fallback to
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
@@ -10034,6 +10035,7 @@ class TalkiesService:
         config = self.config.transcription
         if not isinstance(value, str):
             raise ValueError(f"The {key} is a name")
+        nano.keep_parakeet(config)  # before the choice may fetch Nano
         changes: dict[str, str] = {key: value}
         if key == "model":
             changes["local_model"] = speech_model.disk_name(value) if local else ""

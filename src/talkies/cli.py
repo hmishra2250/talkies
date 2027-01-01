@@ -699,7 +699,9 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                 return 2
             seen.add(resolved)
     config = load_config()
-    transcription = config.transcription
+    # Automatic's Nano is for dictation: it has no word times, which subtitles and --speakers go by,
+    # and knows English alone. Files keep the Parakeet or Whisper that Automatic has without it.
+    transcription = replace(config.transcription, auto_nano=False)
     if args.model:
         transcription = replace(transcription, model=args.model)
     transcriber = make_transcriber(transcription, fallback=True)
@@ -918,6 +920,8 @@ def _download_model(model: str) -> int:
                 print(f"talkies: {exc}. The version that is here stays in use", file=sys.stderr)
     else:
         print(f"Downloading {model} for offline use…")
+        if model == nano.AUTOMATIC:
+            nano.keep_parakeet(load_config().transcription)
         try:
             path = speech_model.fetch(model, terminal=True)
         except RuntimeError as exc:

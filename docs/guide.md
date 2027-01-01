@@ -1932,7 +1932,9 @@ macOS 14, more than 8 GB of memory, and [uv](https://docs.astral.sh/uv/) to inst
 without one of these, Automatic is Parakeet v3, as it is for other languages and on Linux. The
 download is about 2.2 GB: Nano first (0.9 GB), with which you can dictate, then Parakeet v3 for
 meetings and voice notes, which Nano doesn't do. An install that has a settings file already, or
-Parakeet on the disk, keeps the model it had. To have Parakeet everywhere, choose it under
+Parakeet on the disk, keeps the model it had, also if you try Nano by name and go back to
+**Automatic**. Files you give `talkies transcribe` go to Parakeet too, as Nano has no times for words
+and knows only English. To have Parakeet everywhere, choose it under
 **Speech model**, or set `auto_nano = false`.
 
 To try native Nano for German, French, Spanish, Italian, Portuguese, Dutch or Polish,
@@ -3151,7 +3153,7 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.streaming_dictation` | `false` | Experimental incremental preview for Parakeet on Apple silicon when live words and the pill are enabled |
 | `behavior.stable_live_words` | `false` | Steadier live words waits at least 0.4 seconds for a stable preview. Requires live words and streaming dictation on Apple silicon with Parakeet. The final paste is unchanged |
-| `transcription.auto_nano` | `false` | `true` in the file a new install writes. Lets `model = "auto"` use Cohere Nano 4-bit for [English dictation on a Mac](#english-dictation-on-mac-and-linux), unless Parakeet was on the disk first |
+| `transcription.auto_nano` | `false` | `true` in the file a new install writes. Lets `model = "auto"` use Cohere Nano 4-bit for [English dictation on a Mac](#english-dictation-on-mac-and-linux), unless Parakeet was on the disk first: Talkies then sets it to `false` |
 | `transcription.native_language_beta` | `false` | Allow [native Nano](nano-local-fast.md) for seven additional languages when you explicitly choose both language and model |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |

@@ -80,6 +80,66 @@ def test_a_parakeet_that_was_here_first_stays(mac, name: str) -> None:
     assert speech_model.also_wanted(NEW) is None
 
 
+def test_automatic_stays_parakeet_after_nano_was_tried_by_name(mac, tmp_path, monkeypatch) -> None:
+    mac.add(V3)
+    instance = service(tmp_path, monkeypatch)
+    now = instance.config.transcription
+    now.auto_nano = True
+    assert instance.handle({"command": "set_option", "key": "model", "value": NANO})["ok"]
+    mac.add(NANO)  # as the download that follows the choice leaves it
+    assert speech_model.wanted(now) == NANO
+    assert instance.handle({"command": "set_option", "key": "model", "value": "auto"})["ok"]
+    assert speech_model.wanted(now) == V3
+    saved = load_config().transcription  # and after a restart
+    assert not saved.auto_nano and speech_model.wanted(saved) == V3
+
+
+def test_a_service_started_with_parakeet_writes_down_that_it_stays(
+    mac, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("test_service.Config", lambda: config.Config(transcription=replace(NEW)))
+    mac |= {NANO, V3}
+    assert service(tmp_path, monkeypatch).config.transcription.auto_nano  # Nano was Automatic's
+    mac -= {NANO}
+    assert not service(tmp_path, monkeypatch).config.transcription.auto_nano
+    mac |= {NANO}  # fetched in the terminal, say
+    assert speech_model.wanted(load_config().transcription) == V3
+
+
+def test_nano_fetched_in_the_terminal_leaves_automatic_with_parakeet(
+    mac, tmp_path, monkeypatch
+) -> None:
+    mac.add(V3)
+    monkeypatch.setattr(speech_model, "local_path", lambda _name: None)
+    monkeypatch.setattr(speech_model, "fetch", lambda name, **_: mac.add(name) or tmp_path)
+    assert load_config().transcription.auto_nano
+    assert cli._download_model(NANO) == 0 and NANO in mac
+    assert speech_model.wanted(load_config().transcription) == V3
+
+
+@pytest.mark.parametrize("speakers", [[], ["--speakers"]])
+@pytest.mark.parametrize("model", [[], ["--model", "auto"]])
+def test_files_in_the_terminal_keep_parakeet(
+    mac, tmp_path, monkeypatch, speakers: list[str], model: list[str]
+) -> None:
+    from talkies import file_speakers, subtitles
+
+    mac |= {NANO, V3}
+    made: list[str] = []
+
+    def make(settings, **_how):
+        made.append(transcriber.resolve_model(settings))
+
+    monkeypatch.setattr(transcriber, "make_transcriber", make)
+    monkeypatch.setattr(subtitles, "transcribe_file", lambda *_: [(0.0, 1.0, "Hello.")])
+    monkeypatch.setattr(file_speakers, "transcribe", lambda *_a, **_k: ([], {}))
+    monkeypatch.setattr(file_speakers, "render", lambda *_: "")
+    args = ["transcribe", "talk.wav", "-o", str(tmp_path / "talk.srt"), *speakers, *model]
+    assert transcriber.resolve_model(load_config().transcription) == NANO  # dictation's
+    assert cli._transcribe_files(cli.build_parser().parse_args(args)) == 0
+    assert made == [V3]
+
+
 def test_only_an_install_without_a_settings_file_has_it_on(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     assert load_config(path).transcription.auto_nano
