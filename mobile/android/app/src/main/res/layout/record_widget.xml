@@ -1,0 +1,6 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/record" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="@drawable/widget_pill"
+    android:text="@string/widget_action" android:textSize="17sp" android:textStyle="bold"
+    android:gravity="center" android:textColor="#B4E6E7"
+    android:contentDescription="@string/widget_title" />

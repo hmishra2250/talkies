@@ -1,0 +1,115 @@
+name: Mobile companions
+
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test recording controls, local drafts and Watch transfers
+        run: |
+          python3 mobile/ios/test_project.py
+          mobile/ios/Tests/run.sh
+      - name: Build iPhone app, controls and Apple Watch with system speech
+        run: |
+          mobile/ios/build.sh
+          app=mobile/ios/build/Build/Products/Debug-iphonesimulator/Talkies.app
+          test -f "$app/PlugIns/TalkiesControls.appex/Info.plist"
+          test -f "$app/Watch/TalkiesWatch.app/Info.plist"
+      - name: Prepare native TinyASR, test streaming and build the iPhone app
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          python3 mobile/asr/build.py --target macos --cache "$RUNNER_TEMP/tinyasr"
+          mobile/ios/TinySupport/test.sh
+          python3 mobile/asr/build.py --target ios --cache "$RUNNER_TEMP/tinyasr"
+          mobile/ios/build.sh clean
+          app=mobile/ios/build/Build/Products/Debug-iphonesimulator/Talkies.app
+          test -s "$app/model.tzf"
+          test -s "$app/silero_vad.onnx"
+          executable="$app/Talkies"
+          if test -f "$app/Talkies.debug.dylib"; then executable="$app/Talkies.debug.dylib"; fi
+          nm --no-llvm-bc "$executable" | grep '_tinyasr_session_push' > /dev/null
+      - name: Check the simulator launch
+        run: |
+          target=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime, devices in json.load(sys.stdin)["devices"].items() if "iOS" in runtime for d in devices if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$target" -b
+          app=mobile/ios/build/Build/Products/Debug-iphonesimulator/Talkies.app
+          xcrun simctl install "$target" "$app"
+          xcrun simctl launch "$target" com.talkies.mobile
+          sleep 4
+          xcrun simctl io "$target" screenshot "$RUNNER_TEMP/home.png"
+          xcrun simctl terminate "$target" com.talkies.mobile
+      - name: Compile the optional native Nano build for iPhone
+        run: |
+          mobile/ios/prepare-nano.sh
+          xcodebuild -project mobile/ios/Talkies.xcodeproj -scheme Talkies -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nano-build" \
+            -xcconfig "$PWD/mobile/ios/NanoSupport/Nano.xcconfig" CODE_SIGNING_ALLOWED=NO build
+          test -s "$RUNNER_TEMP/nano-build/Build/Products/Release-iphoneos/Talkies.app/nano.gguf"
+          test -s "$RUNNER_TEMP/nano-build/Build/Products/Release-iphoneos/Talkies.app/model.tzf"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: iphone-first-launch
+          path: ${{ runner.temp }}/home.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test recording recovery and draft chunk boundaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-tools"
+          ln -s "$ANDROID_HOME/platforms/android-35/android.jar" "$RUNNER_TEMP/android-tools/android-35.jar"
+          JAVA_HOME="$JAVA_HOME_17_X64" python3 mobile/android/tools/test_local.py --tools-dir "$RUNNER_TEMP/android-tools"
+          python3 mobile/android/tools/test_build_debug.py
+      - name: Compile and test the offline recognizer
+        run: |
+          rustup target add wasm32-unknown-unknown aarch64-linux-android x86_64-linux-android
+          python3 mobile/asr/build.py --target android --ndk "$ANDROID_NDK_HOME" --cache "$RUNNER_TEMP/tinyasr"
+          node mobile/asr/test-engine.cjs
+      - name: Build Android and Wear OS with Gradle and verify signatures
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o gradle.zip
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip
+          cd "$GITHUB_WORKSPACE"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon -p mobile/android :app:assembleDebug :wear:assembleDebug
+          apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          wear=mobile/android/wear/build/outputs/apk/debug/wear-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$wear"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          for entry in assets/asr/{tiny.wasm,model.tzf,silero_vad.onnx,engine.js} lib/{arm64-v8a,x86_64}/libtalkies_tinyasr.so; do
+            unzip -t "$apk" "$entry"
+          done
+          python3 - "$apk" "$wear" <<'PY'
+          import sys, zipfile
+          for path, package, excluded in [(sys.argv[1], "mobile", "wear"), (sys.argv[2], "wear", "mobile")]:
+              with zipfile.ZipFile(path) as app:
+                  dex = b"".join(app.read(f) for f in app.namelist() if f.endswith(".dex"))
+                  assert b"Lcom/talkies/mobile/Library;" in dex, path
+                  assert f"Lcom/talkies/{package}/MainActivity;".encode() in dex, path
+                  assert f"Lcom/talkies/{excluded}/MainActivity;".encode() not in dex, path
+                  if package == "wear":
+                      assert not any(f.startswith(("assets/asr/", "lib/")) for f in app.namelist()), path
+          PY

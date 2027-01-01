@@ -1,0 +1,9 @@
+// Run ../prepare-nano.sh first, then pass -xcconfig NanoSupport/Nano.xcconfig.
+// Only the iPhone target consumes these values. Watch and widgets stay lightweight.
+NANO_ENABLED = YES
+NANO_SLICE = ios-arm64
+NANO_SLICE[sdk=iphonesimulator*] = ios-arm64_x86_64-simulator
+NANO_SWIFT_CONDITIONS = TALKIES_NANO
+NANO_FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/NanoSupport/Artifacts/TranscribeCpp.xcframework/$(NANO_SLICE)"
+NANO_OTHER_LDFLAGS = -framework CTranscribe
+ENABLE_USER_SCRIPT_SANDBOXING = NO

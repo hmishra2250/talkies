@@ -1,0 +1,3 @@
+// Without the optional artifacts the project uses Apple's on-device recognizer.
+TINY_ENABLED = NO
+#include? "Artifacts/Prepared.xcconfig"
