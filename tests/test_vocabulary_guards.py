@@ -166,6 +166,18 @@ def test_signs_that_are_there_already_are_not_written_twice(heard: str, written:
     assert apply_vocabulary(heard, ["/code-review", ".gitignore", "my-docs/"]) == written
 
 
+def test_a_name_that_ends_in_a_sign_gets_its_capitals_and_one_sign() -> None:
+    names = ["Acme Inc.", "Yahoo!", ".NET"]
+    for heard, written in {
+        "We met acme inc. Then left": "We met Acme Inc. Then left",
+        "We met Acme inc. Then left": "We met Acme Inc. Then left",
+        "We met acme inc yesterday": "We met Acme Inc. yesterday",
+        "Search on yahoo! first": "Search on Yahoo! first",
+        "Open example.net first": "Open example.net first",
+    }.items():
+        assert apply_vocabulary(heard, names) == written
+
+
 @pytest.mark.parametrize("code", [False, True])
 def test_a_replacement_that_begins_with_a_slash_is_written_once(code: bool) -> None:
     command = {"slash code review": "/code-review"}

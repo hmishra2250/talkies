@@ -1300,8 +1300,10 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
                     end += len(tail)
             heard = text[start:end]
             # Case alone is left as heard when it's all lowercase: in a terminal "kubectl" or
-            # "typescript" may be a command, and capitalising it would break the command.
-            if target is not None and heard.casefold() == target.casefold() and heard.islower():
+            # "typescript" may be a command, and capitalising it would break the command. A sign
+            # after it is the sentence's: "we met acme inc. Then ..." has the name Acme Inc.
+            bare = text[start : group[-1].end()]
+            if target is not None and bare.casefold() == target.casefold() and bare.islower():
                 target = None
             if (
                 target is not None
