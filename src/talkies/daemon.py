@@ -775,7 +775,9 @@ def _carry_voices(
     segments: list[dict[str, Any]], previous: list[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
     """The voices on an earlier transcript's lines, on a new transcript's lines of the same
-    recording: each line takes the voice heard longest while it was said, on its own side.
+    recording: each line takes the voice heard longest while it was said, on its own side. One
+    earlier line that is most of it also hands on that the user chose its speaker, or that nobody
+    could tell who it was.
 
     A line heard on the microphone alone takes the side found for it as well, the user's own too:
     the new transcript says only "mic", or "you" where nothing showed that a call was on."""
@@ -785,20 +787,21 @@ def _carry_voices(
         item = {key: value for key, value in segment.items() if key != "voice"}
         heard: dict[tuple[str, str], float] = {}  # (voice, side found for the microphone's)
         only_mic = 0.0
+        longest, most = 0.0, None  # the earlier line that is most of this one
         for old in previous or []:
             from_mic = "mic" in (old.get("speaker"), old.get("heard"))
             if (
                 item.get("speaker") not in ("mic", "you")
                 if from_mic
-                else not old.get("voice")
-                or not item.get("speaker")
-                or old.get("speaker") != item["speaker"]
+                else not item.get("speaker") or old.get("speaker") != item["speaker"]
             ):
                 continue
             overlap = min(float(item["end"]), float(old["end"])) - max(
                 float(item["start"]), float(old["start"])
             )
-            if overlap > 0:
+            if overlap > longest:
+                longest, most = overlap, old
+            if overlap > 0 and (from_mic or old.get("voice")):
                 who = (str(old.get("voice") or ""), str(old["speaker"]) if from_mic else "")
                 heard[who] = heard.get(who, 0.0) + overlap
                 only_mic += overlap if from_mic else 0.0
@@ -817,6 +820,15 @@ def _carry_voices(
                     item = diarize.from_microphone(item, voice or None)
                 elif voice:
                     item["voice"] = voice
+        if (
+            most is not None
+            and longest >= live_speakers.NAME_COVERAGE * (float(item["end"]) - float(item["start"]))
+            and all(item.get(key) == most.get(key) for key in ("speaker", "voice"))
+        ):
+            if most.get(passage_edit.VOICE_FIXED):
+                item[passage_edit.VOICE_FIXED] = True
+            elif most.get("attribution") and not item.get("voice"):
+                item["attribution"] = most["attribution"]
         out.append(item)
     return out
 
@@ -3410,6 +3422,17 @@ class TalkiesService:
             if row is None or is_private(row):
                 gone.append(meeting["id"])
         return briefs.without(brief, gone) if gone else brief
+
+    def drop_from_briefs(self, transcript_id: int) -> None:
+        """Take a meeting just redacted out of the briefs held since before: they have its words.
+        One built from now on has what is left of it."""
+
+        upcoming, active = self._upcoming, self.active
+        if upcoming and upcoming.get("brief"):
+            kept = briefs.without(upcoming["brief"], [transcript_id])
+            self._upcoming = {**upcoming, "brief": kept}
+        if active is not None and active.brief:
+            active.brief = briefs.without(active.brief, [transcript_id])
 
     def _first_brief(self, event: dict[str, Any]) -> bool:
         """Whether the brief for this event (this occurrence) is announced for the first time."""

@@ -446,3 +446,22 @@ def test_symlinked_source_leaves_its_target_visible_as_a_remaining_copy(tmp_path
     result = apply(instance, item, preview(instance, item))
     assert target.exists() and not audio.is_symlink()
     assert str(target) in result["left"]
+
+
+def test_redacted_words_leave_the_brief_held_for_a_call(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    item, *_ = meeting(instance, tmp_path)
+    instance.store.update_metadata(item, {"private": False})
+    brief = {
+        "meetings": [{"id": item, "title": "Last week"}],
+        "decisions": [{"meeting_id": item, "text": PHRASE}],
+        "actions": [{"meeting_id": item, "text": PHRASE}],
+        "headline": "1 earlier meeting, 1 open action item",
+    }
+    instance.config.behavior.calendar_names = True
+    instance._upcoming = {"event": {"title": "Sync"}, "brief": brief}
+    instance.active = active = SimpleNamespace(brief=dict(brief))
+    apply(instance, item, preview(instance, item))
+    assert PHRASE not in json.dumps([instance._upcoming, active.brief])
+    assert instance._upcoming["event"] == {"title": "Sync"}
+    assert active.brief["headline"].startswith("No earlier meetings")

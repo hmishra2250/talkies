@@ -581,3 +581,42 @@ def test_a_cough_makes_no_second_person_live(tmp_path) -> None:
     lines = [line(0, 60, "mic", voice="mic-1"), line(61, 62, "mic", voice="mic-2")]
     said = speakers._only_mic(lines, {1: 60.0, 2: 1.0})
     assert [(one["speaker"], one.get("voice")) for one in said] == [("mic", None)] * 2
+
+
+@pytest.mark.parametrize(
+    ("speaker", "more"),
+    [
+        ("them", {"voice": "them-1", "voice_corrected": True}),
+        ("you", {"voice_corrected": True}),
+        ("you", {"voice": "room-1", "voice_corrected": True}),
+        ("them", {"attribution": "overlap"}),
+        ("you", {"attribution": "uncertain"}),
+    ],
+)
+def test_transcribed_again_a_line_keeps_what_the_user_or_nobody_could_say_of_it(speaker, more):
+    before = [line(0, 8, speaker, **more), line(8, 12, speaker, voice="them-2")]
+    [same] = _carry_voices([line(0, 8.5, speaker)], before)
+    assert same == line(0, 8.5, speaker, **more)
+    # Not where that line is only a small part of the new one.
+    [other] = _carry_voices([line(6, 12, speaker)], before)
+    assert other == line(6, 12, speaker, voice="them-2")
+
+
+def test_transcribed_again_the_microphones_corrected_and_unclear_lines_stay_so() -> None:
+    before = [
+        line(0, 8, "you", heard="mic", voice_corrected=True),
+        line(8, 16, "mic", attribution="overlap"),
+    ]
+    assert _carry_voices([line(0, 8, "you"), line(8, 16, "you")], before) == before
+
+
+def test_a_speaker_chosen_by_the_user_outlasts_a_new_transcript_and_analysis() -> None:
+    from talkies import diarize, passage_edit
+
+    before = [line(0, 8, "them", voice="them-1", voice_corrected=True)]
+    again = _carry_voices([line(0, 8, "them")], before)
+    turns = {"turns": [[0, 8, 5]], "voices": {"5": {"seconds": 8, "embedding": [0, 1]}}}
+    lines, voices = diarize.label(passage_edit.for_analysis(again), turns)
+    previous = {"them-1": {"name": "Priya", "embedding": [1, 0]}}
+    lines, voices, _named = passage_edit.keep_voices(again, lines, voices, previous)
+    assert lines == before and voices == previous
