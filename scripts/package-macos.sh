@@ -168,6 +168,8 @@ from talkies.nano_native import stage_bundle_runtime
 stage_bundle_runtime(Path(sys.argv[1]), source=Path(sys.argv[2]), cache=Path(sys.argv[3]),
                      offline=sys.argv[4] != "true")
 PYTHON
+"$PY" -I -B scripts/licences.py --add "$APP/Contents/Resources/THIRD-PARTY-LICENCES.txt" \
+  "Native Nano runtime" "$APP"/Contents/Resources/transcribe-cpp-*/licenses
 
 step "Talkies' own programs (src/talkies/native), in Contents/Helpers"
 # Signed with the app, so Talkies never runs a copy in the data folder that the user's other

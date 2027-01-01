@@ -176,8 +176,8 @@ suites, headers and command-line tools, and a second copy of ONNX Runtime), stri
 symbols from the binaries before signing them, and imports every module Talkies runs from the
 result before it signs (`scripts/trim-site-packages.sh` is shared with the Linux package).
 
-`Contents/Resources/THIRD-PARTY-LICENCES.txt` lists every Python package and library in the app
-with its licence (`scripts/licences.py`); the Ubuntu package has the same in
+`Contents/Resources/THIRD-PARTY-LICENCES.txt` lists every Python package and library in the app,
+the fonts and the native Nano runtime, with their licences (`scripts/licences.py`); the Ubuntu package has the same in
 `/usr/share/doc/talkies`. PyAV's wheels also carry x264 and x265, which are GPL and which Talkies
 never uses. Both packages have small libraries in their place that answer "no encoder", so
 FFmpeg loads and every file still opens.
