@@ -55,6 +55,14 @@ struct Home: View {
                         if let message = capture.message, !message.isEmpty {
                             messageBanner(message)
                         }
+                        if let notice = drafts.notice, !capture.recording && !capture.busy {
+                            HStack(spacing: 12) {
+                                Text(notice).font(.subheadline).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                Button("Dismiss") { drafts.dismissNotice() }
+                                    .frame(minHeight: 44)
+                            }
+                        }
                         if let message = drafts.message, !capture.recording && !capture.busy {
                             HStack(spacing: 12) {
                                 if drafts.workingClipID != nil { ProgressView() }

@@ -9,6 +9,7 @@ final class AutoDrafts: ObservableObject {
     static let languageKey = "autoDraftLanguage"
     static let pendingKey = "autoDraftPending"
     static let startedKey = "autoDraftStarted"
+    static let cutShortKey = "autoDraftCutShort"
     static let languages = ["en", "ru", "uk"]
 
     typealias Completion = (Result<String, Error>) -> Void
@@ -17,6 +18,8 @@ final class AutoDrafts: ObservableObject {
     @Published private(set) var workingClipID: String?
     @Published private(set) var message: String?
     @Published private(set) var revision = 0
+    /// Kept apart from progress, and across launches, until the user dismisses it.
+    @Published private(set) var notice: String?
 
     private let defaults: UserDefaults
     private let available: () -> Bool
@@ -58,7 +61,10 @@ final class AutoDrafts: ObservableObject {
         if let started = defaults.string(forKey: Self.startedKey) {
             pending.removeAll { $0 == started }
             remember()
-            message = "The last automatic draft was cut short. Open the recording to make a draft."
+            defaults.set(true, forKey: Self.cutShortKey)
+        }
+        if defaults.bool(forKey: Self.cutShortKey) {
+            notice = "An automatic draft was cut short when Talkies closed. Open the recording to make a draft."
         }
     }
 
@@ -113,6 +119,12 @@ final class AutoDrafts: ObservableObject {
         invalidate()
         message = nil
         schedule()
+    }
+
+    /// Waiting and running drafts carry on.
+    func dismissNotice() {
+        defaults.removeObject(forKey: Self.cutShortKey)
+        notice = nil
     }
 
     private var enabled: Bool { defaults.bool(forKey: Self.enabledKey) }
