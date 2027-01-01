@@ -2103,7 +2103,8 @@ class Server:
         rows: list[dict[str, Any]] = []
         # Saved after it began, and maybe in another zone: looked for a day or two around.
         last: dict[str, Any] = {}
-        if until:
+        # A day to come leaves nothing out at this end, and may be too far off to add to.
+        if until and until < date.today():
             end = datetime.combine(until + timedelta(days=3), datetime.min.time()).astimezone()
             last = {"id": 0, "created_at": end.isoformat()}
         while len(rows) < limit:
@@ -2117,7 +2118,7 @@ class Server:
             if len(page) < PAGE:
                 break
             last = page[-1]
-            if since and _when(last).date() < since - timedelta(days=1):
+            if since and _when(last).date() + timedelta(days=1) < since:
                 break
         return rows[:limit]
 

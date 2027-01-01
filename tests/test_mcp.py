@@ -758,6 +758,11 @@ def test_meetings_of_a_day_and_the_last_dictation(tmp_path, monkeypatch) -> None
 
         assert listed(since="2026-12-29", until="2026-12-29") == [late, note]
         assert listed(until="2026-12-28") == [monday]
+        # "No end" and "from the start", as an assistant may put them.
+        assert listed(since="2026-12-28", until="9999-12-31", mode="note") == [note]
+        assert listed(since="2026-12-28", until="9999-12-28", mode="note") == [note]
+        assert len(listed(since="0001-01-01", limit=mcp.PAGE + 1)) == mcp.PAGE + 1
+        assert listed(until="0001-01-01") == []
         assert listed(since="2026-12-29", until="2026-12-30", mode="note") == [note]
         last = call("list_meetings", {"mode": "dictation", "limit": 1}, store=history)
         assert [item["preview"] for item in last["structuredContent"]["items"]] == ["the last one"]
