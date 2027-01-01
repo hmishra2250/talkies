@@ -746,8 +746,10 @@ def _stretch(
     keys, joints, taken = keys[first:last], joints[first:last], pieces[first:last]
     if len(keys) < 2 or not any(joints):
         return None
-    if keys[0] in _UNDERSCORERS and joints[1] == "_" and joints.count("_") == 1:
-        # "The data underscore growing demand", but "open the data underscore loader".
+    only = set(joints) == {None, "_"} and joints.count("_") == 1 and len(keys) < len(everything)
+    if keys[0] in _UNDERSCORERS and only:
+        # "The data underscore growing demand", but "open the data underscore loader", "the data
+        # underscore loader dot py" and "data underscore loader" alone.
         at = offset + first
         at -= at > 0 and everything[at - 1].key in _BEFORE_STYLE
         if at == 0 or everything[at].start - everything[at - 1].end > 1:
