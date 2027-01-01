@@ -184,7 +184,10 @@ def _never(metadata: dict[str, Any]) -> str:
         return f"It was on when the recording began and when it was saved. {now}"
     if not any(noted):
         return f"It was off when the recording began and when it was saved. {now}"
-    return f"It was on for only a part of the recording. {now}"
+    return (
+        "It is noted as a recording begins and as it is saved. It was on at one of those and "
+        f"off at another. {now}"
+    )
 
 
 def _line(trip: dict[str, Any], zone: str) -> str:

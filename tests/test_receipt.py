@@ -13,6 +13,7 @@ from test_web_app import MEETING, run_page
 from test_web_meeting import TALK
 
 from talkies import cli, joining, ledger, outbound, receipt, share
+from talkies.recording import ActiveRecording
 
 LEDGER = Path(receipt.__file__).parent / "web/js/ledger.js"
 
@@ -111,9 +112,22 @@ def test_what_is_said_of_the_switch_and_of_the_notes() -> None:
     assert "Ollama" in notes("Ollama · big:120b-cloud") and "can’t see" in notes("Ollama · b-cloud")
     assert "a cloud service; through a program" in notes("Ollama · a and OpenAI via Codex")
     assert receipt._notes_model({"summary_model": "x"}) == "none written by Talkies"
-    assert "a part of" in receipt._never({"never_send": [True, False]})
+    assert "off at another" in receipt._never({"never_send": [True, False]})
     assert "was off when" in receipt._never({"never_send": [False, False]})
     assert "wasn’t noted" in receipt._never({"never_send": [True, True, None]})
+
+
+def test_a_meeting_notes_the_switch_as_it_began_and_as_it_was_saved(talkies, monkeypatch) -> None:
+    active = ActiveRecording(
+        mode="meeting", started_at=datetime.now().astimezone(), path=None, never_send=True
+    )
+    monkeypatch.setattr(outbound, "never", lambda: False)
+    ident = talkies._put_in_history(
+        active, {}, text="Hello.", audio_path=None, note_path=None, status="saved"
+    )
+    row = talkies.store.get(ident)
+    assert json.loads(row["metadata_json"])["never_send"] == [True, False]
+    assert "off at another" in text_of(row)
 
 
 def test_two_recordings_joined_keep_the_lines_of_both(talkies) -> None:
