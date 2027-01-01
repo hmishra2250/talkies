@@ -235,6 +235,28 @@ public final class AutoDraftsTest {
         assertEquals("",transcript(clip));
         assertTrue(AutoDrafts.status(activity).contains("Open the recording"));
     }
+    @Test public void fullStorageNeverUsesUpTheTries() throws Exception {
+        Library.Clip clip = clip();
+        AutoDrafts.configure(activity,true,"en");
+        AutoDrafts.pause(activity);
+        AutoDrafts.enqueue(activity,clip.file);
+        assertTrue(preferences.edit().commit());
+        File stored = new File(activity.getDataDir(),"shared_prefs"), recordings = clip.file.getParentFile();
+        assertTrue(stored.setWritable(false)&&recordings.setWritable(false));
+        try {
+            assertFalse("Nothing can be stored",preferences.edit().putInt("probe",1).commit());
+            for (int visit=0; visit<3; visit++) {
+                AutoDrafts.resume(activity,()->{});
+                await("Save failure reported",()->!AutoDrafts.active(activity)
+                        &&AutoDrafts.status(activity).contains("could not be saved"));
+                assertTrue("Still queued",pending().contains(clip.id));
+                AutoDrafts.pause(activity);
+            }
+        } finally { assertTrue(stored.setWritable(true)&&recordings.setWritable(true)); }
+        AutoDrafts.resume(activity,()->{});
+        await("Saved once there is room",()->!transcript(clip).isEmpty());
+        await("Saved draft leaves the queue",()->pending().isEmpty());
+    }
     @Test public void storageReadFailureKeepsQueueAndWaitsForExplicitRetry() throws Exception {
         Library.Clip clip = clip();
         AutoDrafts.configure(activity,true,"en");

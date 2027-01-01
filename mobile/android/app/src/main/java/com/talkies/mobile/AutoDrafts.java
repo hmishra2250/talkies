@@ -254,7 +254,9 @@ final class AutoDrafts {
     private boolean countTry(String id) {
         int tries = tries(id);
         if (tries >= MAX_TRIES) return false;
-        tried = preferences.edit().putInt(triesKey(id), tries + 1).commit();
+        // Full storage makes commit fail after the count has already gone up in memory.
+        preferences.edit().putInt(triesKey(id), tries + 1).commit();
+        tried = true;
         return true;
     }
     /** Leaving the screen, a new recording or full storage says nothing about this recording. */
