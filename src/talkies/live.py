@@ -753,6 +753,7 @@ class LiveTranscript:
         self.error: str | None = None
         self.seams: list[int] = []  # the segments a chunk after the first begins with
         self.chunks = 0
+        self._unchecked = ""  # why quiet sound couldn't be checked for speech, when it couldn't
         self.silent_chunks = 0  # not transcribed, and not counted in ``chunks``
         self.holes = 0  # stretches of speech without words transcribed again
         self._preview_attempted = float("-inf")
@@ -1183,7 +1184,7 @@ class LiveTranscript:
             try:
                 return bool(self._speech(np.ascontiguousarray(audio), self.rate))
             except Exception:
-                # Mark the transcript incomplete so the daemon retries the recording.
+                # The transcript is then incomplete, and the daemon retries the recording.
                 raise RuntimeError("Could not check quiet meeting audio for speech") from None
 
         if self.by_channel and louder.shape[1] == 2:
@@ -1241,9 +1242,17 @@ class LiveTranscript:
 
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         if self._silent(chunk):
-            chunk = self._quiet_meeting(chunk)
+            try:
+                chunk = self._quiet_meeting(chunk)
+            except RuntimeError as exc:
+                # The live transcript goes on without it; the whole file is transcribed at the
+                # end, as somebody may have spoken there (finish).
+                if not self._unchecked:
+                    LOG.warning("%s; it is transcribed again at the end", exc)
+                self._unchecked, chunk = str(exc), None
+            else:
+                self.silent_chunks += chunk is None
             if chunk is None:
-                self.silent_chunks += 1
                 with self._lock:
                     self._preview = []
                 return
@@ -1520,6 +1529,8 @@ class LiveTranscript:
             except Exception as exc:  # the daemon transcribes the whole file instead
                 LOG.exception("Live transcription of the last chunk failed")
                 self.error = str(exc)
+        if self.error is None and self._unchecked:
+            self.error = self._unchecked
         return self.segments()
 
     def cancel(self, *, wait: float = 60) -> None:
