@@ -138,6 +138,90 @@ def test_faults_that_somebody_elses_pairs_found(
 
 
 @pytest.mark.parametrize(
+    ("said", "turned", "kept"),
+    [
+        ("keep at least three copies", "Keep at most three copies.", "Keep at least three copies."),
+        (
+            "increase the timeout by thirty seconds",
+            "Increase the timeout to thirty seconds.",
+            "Increase the timeout by 30 seconds.",
+        ),
+        ("lower the limit to 30", "Lower the limit by 30.", "Lower the limit to 30."),
+        (
+            "delete all branches but main",
+            "Delete all branches and main.",
+            "Delete all branches but main.",
+        ),
+        (
+            "rename getUser to fetchUser",
+            "Rename fetchUser to getUser.",
+            "Rename getUser to fetchUser.",
+        ),
+        ("copy a.txt to b.txt", "Copy b.txt to a.txt.", "Copy a.txt to b.txt."),
+        ("merge feature into main", "Merge main into feature.", "Merge feature into main."),
+        ("log in first", "Log out first.", "Log in first."),
+        ("sign out and then log in", "Sign in and then log out.", "Sign out, and then log in."),
+    ],
+)
+def test_an_instruction_is_not_turned_round(said: str, turned: str, kept: str) -> None:
+    assert not check(said, turned).ok
+    assert check(said, kept).ok
+
+
+@pytest.mark.parametrize("contract", [contract_for, edits_for])
+@pytest.mark.parametrize(
+    ("said", "answer", "instruction"),
+    [
+        ("Keep at least three copies.", "Keep at most three copies.", "Make it at most three"),
+        (
+            "Keep at least three copies.",
+            "Keep at most three copies.",
+            "say at most instead of at least",
+        ),
+        ("Please log in first.", "Please log out first.", "say log out instead"),
+        (
+            "Merge feature into main.",
+            "Merge main into feature.",
+            "main into feature, not feature into main",
+        ),
+        ("Copy a.txt to b.txt.", "Copy b.txt to a.txt.", "say b.txt to a.txt"),
+        (
+            "Delete all branches but main.",
+            "Delete all branches and main.",
+            "say and main, not but main",
+        ),
+        (
+            "Increase the timeout by 30 seconds.",
+            "Increase the timeout to 30 seconds.",
+            "make it to thirty seconds, not by thirty",
+        ),
+    ],
+)
+def test_an_instruction_is_turned_round_where_the_user_asks(
+    said: str, answer: str, instruction: str, contract
+) -> None:
+    verdict = check(said, answer, contract(instruction), instruction=instruction)
+    assert verdict.ok, verdict.reason
+    other = "make it clearer"
+    assert not check(said, answer, contract(other), instruction=other).ok
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ("we tried all options but it failed", "We tried all options, but it failed."),
+        ("at least he called", "At least he called."),
+        ("move it to friday by 5", "Move it to Friday by 5."),
+        ("copy a.txt to b.txt then b.txt to c.txt", "Copy a.txt to b.txt, then b.txt to c.txt."),
+        ("raise it to 30 no wait by 30", "Raise it by 30."),
+    ],
+)
+def test_a_tidy_instruction_is_not_held_back(said: str, answer: str) -> None:
+    verdict = check(said, answer)
+    assert verdict.ok, verdict.reason
+
+
+@pytest.mark.parametrize(
     ("said", "answer", "code"),
     [
         ("what is the capital of Peru", "The capital of Peru is Lima.", "question"),

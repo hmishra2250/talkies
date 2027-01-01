@@ -23,7 +23,7 @@ from .project_terms import (
 from .said_twice import last_mark
 from .spoken_code import write_code
 from .spoken_marks import bullet_points, keep_mentions, release
-from .spoken_numbers import write_numbers
+from .spoken_numbers import write_numbers, write_ports
 
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
 # and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
@@ -134,7 +134,7 @@ def spoken_punctuation(text: str) -> str:
     return release(_write_marks(keep_mentions(text)))
 
 
-def _write_marks(text: str) -> str:
+def _write_marks(text: str, *, dots: str = "…") -> str:
     out: list[str] = []
     position = 0
     capitalise = False
@@ -142,7 +142,8 @@ def _write_marks(text: str) -> str:
         before = text[position : match.start()]
         if capitalise:
             before = _capitalise_first(before)
-        mark = _MARKS[match.group(1).lower()]
+        said = match.group(1).lower()
+        mark = dots if said == "dot dot dot" else _MARKS[said]
         out.append(before)
         if mark in _OPENING:
             out.append(" " + mark)
@@ -939,6 +940,13 @@ _ABOUT_RETURN = re.compile(
 )
 
 
+# "Add a test for press enter", "submit on press enter": about the key too. After "and press" or
+# "then press" these may be anything ("turn it on and press enter").
+_ABOUT_RETURN_HERE = re.compile(
+    r"\b(?:for|on|with|handles?|binds?)$|(?:^|[.!?] )test$", re.IGNORECASE
+)
+
+
 def take_submit_command(text: str) -> tuple[str, bool]:
     """The text without a closing "press enter", and whether it was there."""
 
@@ -947,8 +955,10 @@ def take_submit_command(text: str) -> tuple[str, bool]:
         return text, False
     kept = text[: match.start()]
     said_straight_on = not re.match(r"[\s,.;:!?…]*", match.group(0)).group(0).strip()
-    if said_straight_on and _ABOUT_RETURN.search(kept):
-        return text, False
+    if said_straight_on:
+        bare = not re.match(r"\s*(?:and|then)\b", match.group(0), re.IGNORECASE)
+        if _ABOUT_RETURN.search(kept) or (bare and _ABOUT_RETURN_HERE.search(kept)):
+            return text, False
     # Keep the sentence's own full stop: "Thanks. Press enter." -> "Thanks."
     trailing = match.group(0)
     lead = re.match(r"[\s,;:]*([.!?…])?", trailing)
@@ -1286,29 +1296,46 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
             if target is None and size > 1:
                 continue
             group = tokens[index : index + size]
-            heard = text[group[0].start() : group[-1].end()]
+            start, end = group[0].start(), group[-1].end()
+            if target is not None:
+                # Signs around it may be there already: "/code-review", ".gitignore".
+                lead, tail = _signs_around(target)
+                if lead and text.endswith(lead, position, start):
+                    start -= len(lead)
+                if tail and text.startswith(tail, end):
+                    end += len(tail)
+            heard = text[start:end]
             # Case alone is left as heard when it's all lowercase: in a terminal "kubectl" or
-            # "typescript" may be a command, and capitalising it would break the command.
-            if target is not None and heard.casefold() == target.casefold() and heard.islower():
+            # "typescript" may be a command, and capitalising it would break the command. A sign
+            # after it is the sentence's: "we met acme inc. Then ..." has the name Acme Inc.
+            bare = text[start : group[-1].end()]
+            if target is not None and bare.casefold() == target.casefold() and bare.islower():
                 target = None
             if (
                 target is not None
                 and (size > 1 or "-" in heard)
                 and _plain_name(target)
-                and _heard_in_lowercase(text, group[0].start(), heard)
+                and _heard_in_lowercase(text, start, heard)
             ):
                 target = None
             if target is None and size == 1:
                 target = _near_name(text, group[0], names)
             if target is not None and heard != target:
-                out.append(text[position : group[0].start()] + target)
-                position = group[-1].end()
+                out.append(text[position:start] + target)
+                position = end
                 index += size
                 replaced = True
                 break
         if not replaced:
             index += 1
     return "".join(out) + text[position:]
+
+
+def _signs_around(word: str) -> tuple[str, str]:
+    """What a word is written with before and after its letters: "/code-review" -> ("/", "")."""
+
+    parts = list(_VOCABULARY_TOKEN.finditer(word))
+    return (word[: parts[0].start()], word[parts[-1].end() :]) if parts else ("", "")
 
 
 # A name of the dictionary: as written, without case, and its letters as bits.
@@ -2149,6 +2176,8 @@ def normalize_text(
         value = apply_backtrack(value)
     if tics:
         value = remove_verbal_tics(value)
+    if code or spoken_commands:
+        value = write_ports(value, join=not code)
     asked: set[str] = set()  # names whose case was said ("camel case created at"): they stay
     if code:
         heard = value
@@ -2156,7 +2185,8 @@ def normalize_text(
         asked = set(_CASED_NAME.findall(value)) - set(_CASED_NAME.findall(heard))
     if spoken_commands:
         # Which marks are only talked about is settled first, on the sentence as it was said.
-        value = _write_layout(_write_marks(keep_mentions(value)))
+        # In code three dots are three signs ("main...head"), never the one that looks like them.
+        value = _write_layout(_write_marks(keep_mentions(value), dots="..." if code else "…"))
     value = release(value)
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))

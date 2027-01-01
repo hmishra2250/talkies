@@ -23,7 +23,7 @@ import re
 from collections.abc import Container
 
 from .spoken_marks import KEEP, release
-from .spoken_numbers import SPOKEN_DIGITS
+from .spoken_numbers import SPOKEN_DIGITS, number_at
 
 
 def _one_of(*words: str) -> frozenset[str]:
@@ -89,6 +89,7 @@ _BEFORE_STYLE = _one_of(
     "a an the this that these those our my your its their his her some any all in of every each no"
     " proper is are was"
 )
+_REMARKS = _one_of("across apart per unlike whereas even except right all whenever wherever")
 # "A flag called camel case is loading": a name is announced, so "is" may begin it.
 _ANNOUNCED = _one_of(
     "called named function method variable const let var def class prop property field column hook"
@@ -141,6 +142,8 @@ _COMMAND_LINES = _one_of(
     " ffmpeg java javac gcc clang swift ruby rails bundle systemctl journalctl kill ps du df mkdir"
     " ip iptables ip6tables"
 )
+# Ordinary words and names too: "Claude dash I need the tests fixed" has no flag in it.
+_WORDY_COMMANDS = _one_of("go make tail head sort find kill cat claude codex java swift ruby")
 
 _EXTENSIONS = _one_of(
     "ts tsx js jsx mjs cjs mts cts d py pyi ipynb rb go rs c h cc cpp hpp cs java kt kts"
@@ -181,6 +184,9 @@ _MEMBERS = _one_of(
     " save load read write open close send query body params headers status retries model"
 )
 _FOLDERS = _one_of("src lib dist node_modules usr etc var tmp opt pkg cmd __tests__ __pycache__")
+# What a path after "dash dash" begins with, and the git commands that have one there.
+_PATHS_BEGIN = _one_of("src lib app apps tests test docs packages components pages")
+_GIT_TAKES_PATHS = _one_of("checkout restore diff log add rm reset show blame")
 _USUAL_FOLDERS = _FOLDERS | _one_of(
     "app apps tests test docs bin build public components pages api utils hooks scripts packages"
     " assets styles types config home vendor examples migrations controllers models views routes"
@@ -195,6 +201,7 @@ _BEFORE_PATH = _one_of(
     " ping list under path route file folder directory url endpoint try then now also type"
     " say please"
 )
+_UNDERSCORERS = _one_of("data people evidence")  # as what a sentence begins with
 _BRANCHES = _one_of(
     "origin upstream feature feat fix hotfix bugfix release chore docs refactor wip experiment"
 )
@@ -205,14 +212,14 @@ _DUNDERS = _one_of(
 _AGENT_COMMANDS = _one_of(
     "clear compact help init review model cost resume config login logout status memory agents mcp"
     " hooks permissions doctor exit quit context usage plan tasks loop rewind export vim diff undo"
-    " new approvals skills plugin fast security-review"
+    " new approvals skills plugin fast security-review code-review"
 )
 _SCHEMES = _one_of(
     "http https ws wss ftp file ssh git redis postgres postgresql mysql mongodb amqp s3 gs"
 )
 
 # "All caps" only applies to a bounded identifier, never to the rest of a sentence.
-_CAPS_NAME = re.compile(r"\ball caps (?P<name>[a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", re.IGNORECASE)
+_CAPS_NAME = re.compile(r"\ball caps? (?P<name>[a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", re.IGNORECASE)
 _TRIGGER = re.compile(
     r"\b(?:dot|slash|dash|hyphen|underscore|dunder|back ?tick|colon|equals|pipe|ampersand"
     r"|(?:open|close) (?:brace|curly|bracket|square|angle)|fat arrow|[a-z]+[ -]?case)\b",
@@ -248,6 +255,7 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
 
     text = _emails(text)
     text = _GET_IGNORE.sub(".gitignore", text)
+    text = _git_commits(text)
     if not _TRIGGER.search(text) and not _CAPS_NAME.search(text):
         return text
     text = _LITERAL.sub(
@@ -258,6 +266,39 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
     text = _joined(text)
     text = _CAPS_NAME.sub(lambda m: m["name"].upper(), text)
     return _symbols(text)
+
+
+_RANGE = re.compile(
+    r"\b(?P<line>git (?:diff|log|rev-list|shortlog) (?:[^.,;:!?\n]*? )??)"
+    r"(?P<one>(?!dot\b)[\w/~^-]+)"
+    r" dot dot(?P<third> dot)? (?P<two>[\w/~^-]+)(?![\w/~^-]| (?:slash|dash|dot|underscore)\b)",
+    re.IGNORECASE,
+)
+_NO_COMMIT = _SMALL | _TRIGGERS | (_COMMAND_LINES - _WORDY_COMMANDS)
+_BACK_FROM_HEAD = re.compile(
+    rf"\bhead tilde (?P<back>\d+|{'|'.join(SPOKEN_DIGITS)})\b", re.IGNORECASE
+)
+
+
+def _git_commits(text: str) -> str:
+    """ "Git diff main dot dot dot head", "git reset head tilde one"."""
+
+    def back(match: re.Match[str]) -> str:
+        if "git" not in _clause_words(text, match.start()):
+            return match.group()
+        said = match["back"].casefold()
+        return f"HEAD~{SPOKEN_DIGITS.get(said, said)}"
+
+    def commits(match: re.Match[str]) -> str:
+        one, two = match["one"].casefold(), match["two"].casefold()
+        # The folder above: "git diff dash dash stat dot dot slash src", "then cd dot dot and ...".
+        flag = one.startswith("-") or re.search(r"(?:\bdash|-) $", match["line"], re.IGNORECASE)
+        if flag or one in _NO_COMMIT or two in _NO_COMMIT:
+            return match.group()
+        return match["line"] + match["one"] + ("..." if match["third"] else "..") + match["two"]
+
+    text = _BACK_FROM_HEAD.sub(back, text)
+    return _RANGE.sub(commits, text)
 
 
 def _capitalised(word: str) -> str:
@@ -325,7 +366,8 @@ def _name_length(
             if "".join(words[:count]) in names:
                 return count
     previous = before[-1] if before else ""
-    if previous in _BEFORE_STYLE:
+    told = previous == "is"  # "the variable is snake case user id", or a remark on the style
+    if previous in _BEFORE_STYLE and not told:
         return 0
     announced = previous in _ANNOUNCED
     count = 0
@@ -351,6 +393,8 @@ def _name_length(
         return 0  # "kebab case file names look better", "we use snake case database columns"
     if style == "constant" and not before and words[count : count + 1] in (["the"], ["a"]):
         return 0  # "constant case loads wear out the staff"
+    if told and (count < 2 or taken[0] in _REMARKS or not _ABOUT_STYLE.isdisjoint(taken)):
+        return 0  # "the output is snake case json", "the api response is camel case json keys"
     if count == 1 and (taken[0] in _TRAILING or taken[0] in ("me", "everything", "myself")):
         return 0
     return count
@@ -387,8 +431,26 @@ _DASHES = re.compile(
     re.IGNORECASE,
 )
 _VALUE = re.compile(r" equals (?P<value>[\w./:@-]+)", re.IGNORECASE)
+# Flags that take a number: "--max-turns five".
+_COUNTING_FLAG = re.compile(
+    r"(?<!\S)--(?:max-[a-z-]+|port|depth|jobs|timeout|limit|count|size|width|height|tail|retries)"
+    r" (?=[a-z])",
+    re.IGNORECASE,
+)
 _DASH = re.compile(r"\bdash (?P<letters>[A-Za-z]{1,3})(?=$|[ .,;:!?\n])", re.IGNORECASE)
 _LETTER_GROUPS = _one_of("la al rf fr xe xzf czf zxf it lah aux nr ri rn pr av avz sl fl")
+_BEFORE_COMMAND = _one_of("sudo run pipe then and") | {"", "|"}
+# After "dash I" and "dash a" these go on with a sentence.
+_SENTENCE_GOES_ON = _one_of(
+    "need think want have am agree would will can could should like love use mean know was hope"
+    " guess feel see saw forgot said don't didn't can't won't great good nice few lot quick better"
+    " bit"
+)
+# "kill dash 9", "head dash 20", where that is how a command begins.
+_DASH_NUMBER = re.compile(
+    r"(?P<command>(?:^|[.;|\n] ?|\b(?:sudo|run|pipe|then|and) )(?:kill|head|tail)) dash (?=\d+\b)",
+    re.IGNORECASE,
+)
 
 
 def _flags(text: str) -> str:
@@ -399,6 +461,13 @@ def _flags(text: str) -> str:
             continue
         run = _run(text, match.end(), 9)
         words = [word.group().casefold() for word in run]
+        before = _clause_words(text, match.start())
+        if _COMMAND_LINES.intersection(before) and _path_after(words, before):
+            # "git checkout dash dash src slash index dot ts": the "--" that ends the flags, and
+            # then the path, which _joined writes.
+            out.append(text[position : match.start()] + "-- ")
+            position = match.end()
+            continue
         count = _flag_length(words)
         # "period" normally ends a sentence. Require both a command and an explicit
         # value before treating it as the reporting interval in "python … --period 30".
@@ -434,7 +503,7 @@ def _flags(text: str) -> str:
         while (
             count + 1 < len(words)
             and words[count] in {"dash", "hyphen"}
-            and words[count + 1] not in _TRIGGERS | _FLAG_ENDS
+            and words[count + 1] not in _TRIGGERS | (_FLAG_ENDS - {"only"})
         ):
             parts.append(words[count + 1])
             count += 2
@@ -449,15 +518,74 @@ def _flags(text: str) -> str:
     def short(match: re.Match[str]) -> str:
         letters = match["letters"].casefold()
         before = _clause_words(text, match.start())
-        if len(letters) > 1 and letters not in _LETTER_GROUPS:
+        known = letters in _LETTER_GROUPS or (letters == "am" and "commit" in before)
+        if len(letters) > 1 and not known:
             return match.group()
-        if before and before[-1] in _BEFORE_STYLE | {"em", "en"}:
+        after_flag = before[-2:-1] == ["dash"]  # the "a" of "dash a dash m" is no article
+        if before and before[-1] in _BEFORE_STYLE | {"em", "en"} and not after_flag:
             return match.group()
-        if not set(before) & _COMMAND_LINES and not (before and before[-1].startswith("-")):
+        commands = _COMMAND_LINES
+        if letters in ("a", "i"):
+            if not _flag_alone(text, match.end(), before):
+                commands = _COMMAND_LINES - _WORDY_COMMANDS
+            following = _WORD.match(text, match.end() + 1)
+            goes_on = following.group().casefold().replace("’", "'") if following else ""
+            if match["letters"] in ("I", "a") and goes_on in _SENTENCE_GOES_ON:
+                return match.group()
+        if not set(before) & commands and not (before and before[-1].startswith("-")):
             return match.group()
         return f"-{match['letters']}"
 
-    return _DASH.sub(short, text)
+    text = _DASH_NUMBER.sub(r"\g<command> -", _DASH.sub(short, text))
+    out, position = [], 0
+    for match in _COUNTING_FLAG.finditer(text):
+        number = number_at(text, match.end())
+        if number is None or number[2]:
+            continue
+        out.append(text[position : match.end()] + number[0])
+        position = number[1]
+    return "".join(out) + text[position:]
+
+
+def _flag_alone(text: str, end: int, before: list[str]) -> bool:
+    """Whether "dash a" after "go", "cat" and the like can only be a flag: one of them begins the
+    command, and nothing follows, or another flag, a file or a path."""
+
+    begun = {
+        word
+        for previous, word in zip(["", *before], before, strict=False)
+        if previous in _BEFORE_COMMAND
+    }
+    if begun.isdisjoint(_WORDY_COMMANDS - {"claude", "codex"}):
+        return False
+    words = [word.group().casefold() for word in _run(text, end + 1, 3)]
+    if not words or text[end : end + 1] != " ":
+        return not text[end:].strip(" .")
+    first, sign, name = (*words, "", "")[:3]
+    if first in ("dash", "dot", "slash", "tilde"):
+        return True
+    written = re.match(r" [\w./~-]*[./~]\w", text[end:])  # "notes.txt", "./cmd"
+    return bool(written) or (sign == "dot" and name in _EXTENSIONS) or sign == "slash"
+
+
+def _path_after(words: list[str], before: list[str]) -> bool:
+    """Whether the words after "dash dash" are a file or a folder and not a flag."""
+
+    first, sign, name, after = (*words, "", "", "", "")[:4]
+    if first == "dot":
+        return sign == "slash" or sign in _DOT_FILES
+    if first in _TRIGGERS or first in _SMALL:
+        return False
+    if sign == "dot":
+        # "config dot json", "auth dot service dot ts"; but "outdir dot slash dist" and "env file
+        # dot env" are a flag and its value.
+        if name in _TRIGGERS or name in _DOT_FILES:
+            return False
+        return name in _EXTENSIONS or after == "dot"
+    if sign != "slash" or not name or name in _TRIGGERS or first in _ONE_WORD_FLAGS:
+        return False
+    # "prefix slash usr slash local" is a flag and its value, but for git and a usual folder.
+    return first in _PATHS_BEGIN or ("git" in before and not _GIT_TAKES_PATHS.isdisjoint(before))
 
 
 def _flag_length(words: list[str]) -> int:
@@ -533,10 +661,21 @@ def _joined(text: str) -> str:
             and text[pieces[-1].end : piece.start] == " "
         ):
             pieces[-1].end = piece.end
+        elif (
+            len(pieces) >= 2
+            and pieces[-2].joint == "/"
+            and pieces[-1].key == "v"
+            and (piece.key in SPOKEN_DIGITS or piece.key.isdigit())
+            and text[pieces[-1].end : piece.start] == " "
+        ):
+            # "slash api slash v one slash users"
+            pieces[-1].key = "v" + SPOKEN_DIGITS.get(piece.key, piece.key)
+            pieces[-1].end = piece.end
         else:
             pieces.append(piece)
     for piece in pieces:
-        piece.text = text[piece.start : piece.end]
+        said = text[piece.start : piece.end]
+        piece.text = piece.key if said.casefold().startswith("v ") else said
 
     def tight(index: int) -> bool:
         """Whether nothing but a space parts this piece from the next."""
@@ -561,7 +700,9 @@ def _joined(text: str) -> str:
             continue
         first = index
         if index and tight(index - 1) and pieces[index - 1].start >= position:
-            first = index - 1
+            # "--prefix slash usr slash local": the path is the flag's value, not its name.
+            value = piece.joint == "/" and pieces[index - 1].text.startswith("--")
+            first = index if value else index - 1
         last = index
         # Words and connectors by turns: "src slash index dot ts"; a word after a word ends it.
         while tight(last) and (pieces[last + 1].joint or pieces[last].joint):
@@ -587,16 +728,32 @@ def _stretch(
     keys = [piece.key for piece in pieces]
     joints = [piece.joint for piece in pieces]
     # "git add dot", "cd dot dot": the folder itself.
-    if keys[-1] == "dot" and joints[0] is None:
-        dots = len(keys) - 1
+    goes_on = keys[-1] in ("and", "then")  # "git add dot and commit"
+    dots = len(keys) - 1 - goes_on
+    if dots and keys[dots] == "dot" and joints[0] is None:
         line = {piece.key for piece in everything[:offset]} | {keys[0]}
+        commands = _COMMAND_LINES - _WORDY_COMMANDS if goes_on else _COMMAND_LINES
         if (
             dots <= 2
-            and set(keys[1:]) == {"dot"}
+            and set(keys[1 : dots + 1]) == {"dot"}
             and keys[0] in {"add", "build", "code", "cd", "ls", "open", "install", "-e", "check"}
-            and (line & _COMMAND_LINES or keys[0] in ("cd", "code"))
+            and (line & commands or keys[0] == "cd" or (keys[0] == "code" and not goes_on))
         ):
-            return offset + 1, offset + len(keys), KEEP + "." * dots + KEEP
+            return offset + 1, offset + dots + 1, KEEP + "." * dots + KEEP
+    # "Run slash code review": a command of two words.
+    after = offset + len(pieces)
+    if keys[-2:-1] == ["slash"] and len(keys) < 4 and after < len(everything):
+        two = everything[after]
+        command = f"{keys[-1]}-{two.key}"
+        asked = (keys[0] if len(keys) == 3 else before) in _BEFORE_AGENT_COMMAND
+        then = everything[after + 1].key if after + 1 < len(everything) else ""
+        if (
+            command in _AGENT_COMMANDS
+            and asked
+            and two.start - pieces[-1].end == 1
+            and then not in ("time", "times", "cost", "costs", "process", "by")
+        ):
+            return offset + len(keys) - 2, after + 1, f"/{command}"
     # A small word at the front is the sentence's ("the slash api ...", "to dot env").
     if joints[0] is None and (
         keys[0] in _NOT_LEFT_OF_DOT - {"this"} and not (keys[0] == "this" and joints[1] == ".")
@@ -612,11 +769,27 @@ def _stretch(
     keys, joints, taken = keys[first:last], joints[first:last], pieces[first:last]
     if len(keys) < 2 or not any(joints):
         return None
-    code = _write(taken, keys, joints, pieces[first - 1].key if first else before)
+    only = set(joints) == {None, "_"} and joints.count("_") == 1 and len(keys) < len(everything)
+    if keys[0] in _UNDERSCORERS and only:
+        # "The data underscore growing demand", but "open the data underscore loader", "the data
+        # underscore loader dot py" and "data underscore loader" alone.
+        at = offset + first
+        at -= at > 0 and everything[at - 1].key in _BEFORE_STYLE
+        if at == 0 or everything[at].start - everything[at - 1].end > 1:
+            return None
+    # A word straight after it may be what a last number counts: "docs slash one person".
+    after = offset + last
+    counted = (
+        after < len(everything)
+        and everything[after].start - taken[-1].end == 1
+        and everything[after].joint is None
+        and everything[after].key not in _SMALL | _TRAILING
+    )
+    code = _write(taken, keys, joints, pieces[first - 1].key if first else before, counted)
     if code is None:
         # The front word may be the sentence's after all: "open dot env", "read slash etc slash".
         if joints[0] is None and len(keys) > 2:
-            shorter = _write(taken[1:], keys[1:], joints[1:], keys[0])
+            shorter = _write(taken[1:], keys[1:], joints[1:], keys[0], counted)
             if shorter is not None:
                 return offset + first + 1, offset + last, shorter
         return None
@@ -624,7 +797,7 @@ def _stretch(
 
 
 def _write(
-    pieces: list[_Piece], keys: list[str], joints: list[str | None], before: str
+    pieces: list[_Piece], keys: list[str], joints: list[str | None], before: str, counted: bool
 ) -> str | None:
     """The stretch as code, or None without a reason to join it."""
 
@@ -634,8 +807,11 @@ def _write(
     at = 0
     # An address: "http colon slash slash localhost".
     if keys[0] in _SCHEMES and keys[1:4] == ["colon", "slash", "slash"] and len(keys) > 4:
-        rest = _write(pieces[4:], keys[4:], joints[4:], "") if len(keys) > 5 else pieces[4].text
-        return f"{keys[0]}://{rest}" if rest else None
+        rest = "".join(
+            joint or _segment(pieces[at], at, keys, joints, counted)
+            for at, joint in enumerate(joints[4:], start=4)
+        )
+        return f"{keys[0]}://{rest}"
     while at < len(keys):
         joint = joints[at]
         following = keys[at + 1] if at + 1 < len(keys) else ""
@@ -647,7 +823,7 @@ def _write(
         if joint is None:
             if run > 1:
                 return None
-            parts.append(_segment(pieces[at], at, keys, joints))
+            parts.append(_segment(pieces[at], at, keys, joints, counted))
         elif joint == ".":
             up = run <= 2 and not previous and joints[at + run : at + run + 1] == ["/"]
             joined = bool(reasons)
@@ -666,14 +842,24 @@ def _write(
                 reasons += 1
                 at += 5
                 continue
-            # "The results underscore the need": the verb.
-            verb = previous.endswith("s") and joints.count("_") == 1
+            # "The results underscore the need", "I can't underscore enough": the verb.
+            verb = joints.count("_") == 1 and (
+                previous.endswith("s")
+                or previous == "cannot"
+                or "'" in previous
+                or "’" in previous
+                or following == "enough"
+            )
             if run > 1 or not previous or not following or verb or following in _SMALL:
                 return None
             reasons += 1
             parts.append("_")
         elif joint == ":":
             address = previous == "localhost" or "." in "".join(parts)
+            if run == 1 and slashes > 1 and joints[at - 1] == "/" and following not in _SMALL:
+                parts.append(":")  # "slash users slash colon id"
+                at += 1
+                continue
             if not previous or not (run == 2 or (following.isdigit() and address)):
                 return None
             reasons += 1
@@ -699,6 +885,8 @@ def _slash_joins(
 
     if not previous:
         if at == 0 and length == 2:
+            if before.startswith("--") and following in _FOLDERS:
+                return True  # "--output slash tmp"
             # One slash and one word: a coding agent's own command ("slash compact").
             return following in _AGENT_COMMANDS and before in _BEFORE_AGENT_COMMAND
         return slashes > 1 and following not in _SMALL
@@ -731,18 +919,29 @@ def _dot_joins(previous: str, following: str, slashes: int, at: int, joined: boo
     return following in _EXTENSIONS | _DOMAINS | _MEMBERS or previous in _OBJECTS
 
 
-def _segment(piece: _Piece, at: int, keys: list[str], joints: list[str | None]) -> str:
+def _segment(
+    piece: _Piece, at: int, keys: list[str], joints: list[str | None], counted: bool
+) -> str:
     if piece.key in ("star", "asterisk"):
         return "*"
     if piece.key == "tilde":
         return "~"
     if (
         at
-        and joints[at - 1] in {"/", "-", "_"}
+        and (
+            joints[at - 1] in {"/", "-", "_"}
+            or (
+                joints[at - 1] == "."
+                and (keys[at - 2] in SPOKEN_DIGITS or keys[at - 2][-1:].isdigit())
+            )
+        )
         and piece.key in SPOKEN_DIGITS
+        and not (counted and at == len(keys) - 1 and " " not in piece.text)
         and ("/" in joints or ("_" in joints and "." in joints))
     ):
         return "".join(SPOKEN_DIGITS[w] for w in piece.text.casefold().split())
+    if joints[max(0, at - 2) : at] == ["/", ":"] and piece.text.isupper():
+        return piece.key  # "slash colon ID"
     after_dot = at and joints[at - 1] == "."
     if after_dot and piece.key in _EXTENSIONS | _DOMAINS | _DOT_FILES:
         return piece.key
@@ -762,9 +961,32 @@ _EMAIL_LEFT = re.compile(rf"(?<![\w@./-])(?P<local>{_EMAIL_LOCAL})$", re.I)
 _EMAIL_RIGHT = re.compile(rf"(?P<domain>{_EMAIL_DOMAIN})(?![\w@-])", re.I)
 _EMAIL_LEAD = re.compile(
     r"\b(?:(?:email|e-mail|mail|contact|copy|cc|bcc)(?: to)?"
-    r"|(?:send|email|e-mail|mail|copy) [^.?!\n@]{0,60}\bto"
-    r"|(?:(?:email|e-mail) )?address(?: is)?|inbox(?: is)?)[ :]+$",
+    r"|(?:send|email|e-mail|mail|copy|forward) [^.?!\n@]{0,60}\bto"
+    r"|(?:email|e-mail|mail|write|write to|reach|contact) (?:me|us|him|her|them) at"
+    r"|(?:(?:email|e-mail) )?address(?: is)?|(?:email|e-mail) is|inbox(?: is)?)[ :]+$",
     re.I,
+)
+# "Send this to people at acme dot com": no mailbox, nor is "my email is hosted at ...".
+_NO_MAILBOX = _one_of(
+    "people folks everyone everybody someone somebody anyone anybody nobody friends colleagues"
+    " customers users clients"
+)
+_EMAIL_STATE = _one_of(
+    "kept set down up live still now here there new old stuck broken found lost gone full empty"
+    " wrong right safe secure free busy open public private active inactive idle dead slow fast"
+    " late early ready hidden frozen built sent held left sold bought shown given taken written hit"
+    " different similar identical correct incorrect unique absent present current temporary"
+    " permanent invalid valid normal fine good bad great better worse best worst bouncing offline"
+    " online also always never currently only just mostly probably maybe somewhere"
+)
+# So do words that end as these do, but for names: "blocked", "waiting", "available".
+_STATE_ENDING = re.compile(r"(?:ed|ing|able|ible|ful|less|ly)$")
+_NAMES_ENDED_SO = _one_of(
+    "ted ned fred alfred wilfred manfred winifred jared ahmed mohamed mohammed mohamad syed javed"
+    " naveed saeed reed king ming ping ling jing ning xing ying ding sterling fleming irving"
+    " billing marketing accounting engineering recruiting hiring booking bookings mailing"
+    " lily emily sally molly billy kelly holly polly milly willy carly beverly kimberly ally"
+    " elly mable"
 )
 _EMAIL_TLDS = _DOMAINS | _one_of("edu gov mil int uk us ca au in de fr info biz me tech")
 _EMAIL_CONNECTOR = re.compile(r" (dot|underscore|dash|hyphen|plus) ", re.I)
@@ -801,6 +1023,12 @@ def _emails(text: str) -> str:
                 before[: lead.start()]
             ):
                 continue  # "the mail arrived at ..." is not an address to write
+            name = local.casefold()
+            state = name in _EMAIL_STATE or (
+                _STATE_ENDING.search(name) and name not in _NAMES_ENDED_SO
+            )
+            if name in _NO_MAILBOX or (cue.endswith(" is") and name.isalpha() and state):
+                continue
         if re.fullmatch(r"[A-Za-z0-9]+", local) and (
             not before or local.casefold() in _SMALL | _BEFORE_PATH | _COMMAND_LINES | _VERBS
         ):

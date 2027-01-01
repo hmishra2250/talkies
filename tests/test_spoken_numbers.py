@@ -64,6 +64,21 @@ It gives me a four oh four when I reload. -> It gives me a 404 when I reload.
 The book is called nineteen eighty four. -> The book is called 1984.
 Play it in ten eighty. -> Play it in 1080.
 Put it back on twenty twenty six. -> Put it back on 2026.
+It was nineteen fifty. -> It was 1950.
+The total for twenty twenty six is high. -> The total for 2026 is high.
+Close the ticket from twenty twenty six. -> Close the ticket from 2026.
+Ticket eighteen fifty is done. -> Ticket 1850 is done.
+We are back up to twenty twenty six. -> We are back up to 2026.
+It moves fifteen fifty-five tons per hour. -> It moves 1555 tons per hour.
+They live at thirteen seventy three Maple Street. -> They live at 1373 Maple Street.
+The house was built in seventeen seventy six. -> The house was built in 1776.
+They won the cup in twenty fourteen. -> They won the cup in 2014.
+The firm was founded eighteen sixty five. -> The firm was founded 1865.
+Set the width to ten eighty. -> Set the width to 1080.
+Set the width to ten twenty four. -> Set the width to 1024.
+Set the height to two fifty. -> Set the height to 250.
+The height is ten eighty. -> The height is 1080.
+It is still on fifty one seventy three. -> It is still on 5173.
 """
 
 LEFT = """
@@ -114,6 +129,20 @@ The answer is point five.
 Hundred percent.
 One hundred and one hundred.
 Forty hundred twenty.
+We scored twenty one seventeen on Sunday.
+We beat them twenty one fourteen Saturday.
+We won twenty fourteen.
+It was sixty two fifty plus tax.
+Lunch was twenty fifty.
+The ticket was eighteen fifty.
+The fee is twenty fifty.
+The total comes to nineteen fifty.
+We were up twenty eighteen.
+We were down twenty fourteen.
+It costs sixty two fifty dollars.
+The repair was fifteen twenty six dollars.
+I paid sixty two fifty John owes me half.
+They won twenty one fourteen Arsenal were poor.
 """
 
 # Beside a label, and still words.
