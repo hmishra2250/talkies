@@ -112,18 +112,30 @@ def default_heading(metadata: dict[str, Any]) -> str:
     return "" if title else "Meeting transcript"
 
 
-_GENERIC_HEADING = re.compile(
-    r"(?:(?:meeting|call)(?: (?:notes|title|summary|transcript|minutes|recap))?|"
-    r"notes|title|summary|untitled|key points|decisions|action items|open questions)\s*[:.]?",
-    re.IGNORECASE,
-)
+# A heading of these words alone names no meeting: "Team Meeting", "Meeting Summary and Action
+# Items", "No meeting content provided", and what a model calls its notes in other languages.
+_GENERIC_TEXT = """
+    meeting call team notes title summary transcript minutes recap action items decisions key
+    points open questions next steps untitled unclear recording no content provided and of
+    the a for from audio discussion conversation overview
+    zusammenfassung besprechung besprechungsnotizen protokoll gesprächsnotizen notizen der
+    résumé réunion compte rendu de la du
+    resumen reunión notas acta
+    riepilogo riassunto riunione verbale della
+    resumo reunião ata da
+    samenvatting vergadering notulen van
+    podsumowanie spotkania spotkanie
+    会议 会议记录 会议纪要 会议摘要 会議 会議の要約 会議メモ 議事録 要約 회의 회의록 요약
+"""
+_GENERIC_WORDS = frozenset(_GENERIC_TEXT.split())
 
 
 def _plain_title(text: str) -> str:
-    title = text.strip()
+    title = re.sub(r"^(\*\*|__)(.+)\1$", r"\2", text.strip()).strip()
     if not title or len(title) > 120 or not any(c.isalnum() for c in title):
         return ""
-    if _GENERIC_HEADING.fullmatch(title) or re.search(
+    words = re.findall(r"\w+", title.casefold())
+    if all(word in _GENERIC_WORDS or word.isdigit() for word in words) or re.search(
         r"^[#>]|[<>\[\]*\x60\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]|https?://|www\.",
         title,
         re.IGNORECASE,
