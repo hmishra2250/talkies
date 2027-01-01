@@ -586,3 +586,83 @@ def test_the_week_prompt_stays_short(store: TranscriptStore) -> None:
 def test_the_week_prompt_with_nothing_in_it(store: TranscriptStore) -> None:
     (reply,) = ask(store, {"method": "prompts/get", "params": {"name": "week"}})
     assert "no meetings" in reply["result"]["messages"][0]["content"]["text"]
+
+
+NOTED = [
+    ("I need to fix the retry in the upload client.", "", "taken on"),
+    ("Remember to email the auditors.", "", "taken on"),
+    ("Don't forget to also book the room.", "", "taken on"),
+    ("I have to write the migration tomorrow.", "", "taken on"),
+    ("I've got to call the bank.", "", "taken on"),
+    ("To do: rename the column.", "", "taken on"),
+    ("Okay, to-do, rename the column.", "", "taken on"),
+    ("Okay, decision: we keep both endpoints.", "decided", ""),
+    ("I need to go now.", "", ""),
+    ("I have to say it's slow.", "", ""),
+    ("Do I need to fix it?", "", ""),
+    ("Maybe I need to fix it.", "", ""),
+    ("I don't need to fix it.", "", ""),
+    ("Was it a decision: yes or no?", "", ""),
+]
+
+
+@pytest.mark.parametrize(("sentence", "decision", "action"), NOTED)
+def test_a_voice_note_has_more_ways_to_say_what_there_is_to_do(
+    sentence: str, decision: str, action: str
+) -> None:
+    assert outcomes._sounds_like(sentence, outcomes.DECISIONS, note=True) == decision
+    assert outcomes._sounds_like(sentence, outcomes.ACTIONS, note=True) == action
+    # In a meeting they are as often about how things are.
+    assert outcomes._sounds_like(sentence, outcomes.ACTIONS) == ""
+    assert outcomes._sounds_like(sentence, outcomes.DECISIONS) == ""
+
+
+@pytest.mark.parametrize("do", ["rename the column", "refactor the client", "remove the flag"])
+def test_what_developers_take_on_is_a_to_do(do: str) -> None:
+    assert outcomes._sounds_like(f"I'll {do}.", outcomes.ACTIONS) == "taken on"
+
+
+def test_to_dos_of_a_voice_note_are_the_users_own(store: TranscriptStore) -> None:
+    note = save(
+        store, [(0, "you", "I'll fix the retry. I need to email the auditors.")], mode="note"
+    )
+    result = call(store, "get_action_items", {"mine": True})
+    (found,) = result["structuredContent"]["meetings"]
+    assert found["id"] == note
+    assert [item["quote"] for item in found["items"]] == [
+        "I'll fix the retry.",
+        "I need to email the auditors.",
+    ]
+    assert found["unconfirmed"] is True
+
+
+SIGN_ON = "**Decisions**\n- Single sign-on ships in February, not January.\n- Hire a tester.\n"
+
+
+@pytest.mark.parametrize("said", ["Where are we with SSO?", "Where are we with it?"])
+def test_decisions_are_found_by_another_name_for_the_subject(
+    store: TranscriptStore, said: str
+) -> None:
+    save(store, [(3, "you", said)], summary=SIGN_ON, title="Weekly")
+    save(store, [(3, "you", "We've decided to move to Kubernetes.")], title="Hosting")
+    save(store, summary="**Decisions**\n- Billing is live.\n", title="Billing")
+    for words in ("SSO", "single sign-on"):
+        result = about(store, words)
+        assert decided(result) == ["Single sign-on ships in February, not January."]
+        assert result["structuredContent"]["nowhere"] == []
+    (found,) = about(store, "k8s")["structuredContent"]["meetings"]
+    assert found["items"][0]["quote"] == "We've decided to move to Kubernetes."
+    # Near in meaning is not the same thing.
+    assert "Billing is live." not in decided(about(store, "ship"))
+
+
+def test_a_meeting_with_the_words_and_no_such_decision_is_named(store: TranscriptStore) -> None:
+    meeting = save(
+        store, [(3, "you", "The zeppelin is late.")], summary=PRICES, title="A secret title"
+    )
+    save(store, [(3, "you", "The zeppelin flies.")], title="Hidden", private=True)
+    result = about(store, "zeppelin")
+    assert decided(result) == [] and result["structuredContent"]["none_in"] == [meeting]
+    said = text_of(result)
+    assert f"Looked at: #{meeting}. " in said and "get_decisions with one of these ids" in said
+    assert "secret title" not in said

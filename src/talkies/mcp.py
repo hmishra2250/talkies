@@ -1571,6 +1571,7 @@ class Server:
         """Decisions or action items (``kind``) of one meeting, or of the last days'."""
 
         what = "decisions" if kind == outcomes.DECISIONS else "open action items"
+        name = "get_decisions" if kind == outcomes.DECISIONS else "get_action_items"
         limit = _limit(arguments, default=30)
         transcript_id = _integer(arguments, "id")
         about = arguments.get("about")
@@ -1605,7 +1606,10 @@ class Server:
             found = _with_own(_found(row, kind), row, own)
             if mine:
                 others = meeting_recall.people(outcomes.load_metadata(row))
-                found.items = [item for item in found.items if _is_yours(item, names, others)]
+                note = row["mode"] == "note"
+                found.items = [
+                    item for item in found.items if _is_yours(item, names, others, note=note)
+                ]
                 found.left_out = 0  # of anybody's
             if subject:
                 title = meeting_title(row)
@@ -1655,6 +1659,14 @@ class Server:
             else:
                 text += ": no meeting has these words." if about else ": no meetings."
             text += beyond
+            if about and without and transcript_id is None:
+                # Said without their titles: this is outside the markers.
+                named = ", ".join(f"#{number}" for number in without[:10])
+                text += (
+                    f" Looked at: {named}. It may be there in other words: {name} with one of "
+                    "these ids and no about gives all of that meeting's."
+                )
+                structured["none_in"] = without
             if about:
                 text += " search_transcripts finds where it was talked about."
             if any(not outcomes.load_metadata(row).get("summary") for row in rows):
@@ -2472,13 +2484,17 @@ def _with_own(
     return found
 
 
-def _is_yours(item: outcomes.Item, names: set[str], others: set[str]) -> bool:
+def _is_yours(
+    item: outcomes.Item, names: set[str], others: set[str], *, note: bool = False
+) -> bool:
     """Whether an action item is the user's: as Home tells (meeting_recall.py), or, without a
     write-up, something they took on themselves. What they added is, unless it names somebody.
-    "Mic" may be the user (live.SPEAKER_NAMES): given with that name on it, to be judged."""
+    "Mic" may be the user (live.SPEAKER_NAMES): given with that name on it, to be judged. In a
+    voice note (``note``) nobody else speaks, and its lines name no speaker."""
 
     if not item.text:
-        return item.heard == "taken on" and bool(item.line and item.line.speaker in ("You", "Mic"))
+        own = note or bool(item.line and item.line.speaker in ("You", "Mic"))
+        return item.heard == "taken on" and own
     text = f"{item.owner}: {item.text}" if item.owner else item.text
     owner = meeting_recall.whose(text, names, others)
     return owner == meeting_recall.YOU or (item.added and owner != meeting_recall.OTHERS)
