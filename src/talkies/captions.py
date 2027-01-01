@@ -211,10 +211,11 @@ def run(args: Any, *, ask: Callable[[dict], dict], config: Any) -> int:
         session = snapshot.get("started_at")
         if not session:
             raise ValueError("The meeting has no session identity")
-        server = args.server or config.behavior.notes_model_url
+        behavior = config.behavior
         local = writeup.find_model(
-            server,
-            args.model or writeup.server_model(server, config.behavior.notes_model),
+            args.server or behavior.notes_model_url,
+            # A file is one by the settings' own server, whichever server is named here.
+            args.model or writeup.server_model(behavior.notes_model_url, behavior.notes_model),
             timeout=min(args.timeout, 5),
             listed=True,
         )
