@@ -168,6 +168,44 @@ def test_an_instruction_is_not_turned_round(said: str, turned: str, kept: str) -
     assert check(said, kept).ok
 
 
+@pytest.mark.parametrize("contract", [contract_for, edits_for])
+@pytest.mark.parametrize(
+    ("said", "answer", "instruction"),
+    [
+        ("Keep at least three copies.", "Keep at most three copies.", "Make it at most three"),
+        (
+            "Keep at least three copies.",
+            "Keep at most three copies.",
+            "say at most instead of at least",
+        ),
+        ("Please log in first.", "Please log out first.", "say log out instead"),
+        (
+            "Merge feature into main.",
+            "Merge main into feature.",
+            "main into feature, not feature into main",
+        ),
+        ("Copy a.txt to b.txt.", "Copy b.txt to a.txt.", "say b.txt to a.txt"),
+        (
+            "Delete all branches but main.",
+            "Delete all branches and main.",
+            "say and main, not but main",
+        ),
+        (
+            "Increase the timeout by 30 seconds.",
+            "Increase the timeout to 30 seconds.",
+            "make it to thirty seconds, not by thirty",
+        ),
+    ],
+)
+def test_an_instruction_is_turned_round_where_the_user_asks(
+    said: str, answer: str, instruction: str, contract
+) -> None:
+    verdict = check(said, answer, contract(instruction), instruction=instruction)
+    assert verdict.ok, verdict.reason
+    other = "make it clearer"
+    assert not check(said, answer, contract(other), instruction=other).ok
+
+
 @pytest.mark.parametrize(
     ("said", "answer"),
     [

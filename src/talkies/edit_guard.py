@@ -1397,29 +1397,35 @@ _CHANGES_BY = word_set(
 
 def _turned_phrase(both: _Comparison) -> Verdict | None:
     """An instruction turned round by its small words: "at least" as "at most", "by thirty" as
-    "to thirty", "all but main" as "all and main", "feature into main" as "main into feature"."""
+    "to thirty", "all but main" as "all and main", "feature into main" as "main into feature".
+    Not where the user's instruction says the other one: "make it at most three"."""
 
     if any(cue.kind != "weak" for cue in both.cues):
         return None
-    said, edit = (" ".join(r.text.casefold().split()) for r in (both.said, both.edit))
+    said, edit, asked = (
+        " ".join(r.text.casefold().split()) if r else ""
+        for r in (both.said, both.edit, both.instruction)
+    )
 
     def changed(one: str, two: str) -> Verdict:
         return Verdict(False, "meaning", f"It changed {_quote(one)} to {_quote(two)}")
 
     was, now = set(_BOUND.findall(said)), set(_BOUND.findall(edit))
-    if len(was) == len(now) == 1 and was != now:
+    if len(was) == len(now) == 1 and was != now and now.isdisjoint(_BOUND.findall(asked)):
         return changed(f"at {was.pop()}", f"at {now.pop()}")
     ways, after = set(_IN_OR_OUT.findall(said)), set(_IN_OR_OUT.findall(edit))
+    wanted = set(_IN_OR_OUT.findall(asked))
     for verb, way in sorted(ways - after):
         other = "out" if way == "in" else "in"
-        if (verb, other) in after - ways:
+        if (verb, other) in after - ways - wanted:
             return changed(f"{verb} {way}", f"{verb} {other}")
     for what, which in _ALL_BUT.findall(said):
-        if f"all {what}and {which}" in edit:
+        if f"all {what}and {which}" in edit and f"and {which}" not in asked:
             return changed(f"but {which}", f"and {which}")
     moves, moved = set(_GOES_TO.findall(said)), set(_GOES_TO.findall(edit))
+    named = set(re.findall(r"[\w./-]*\w", asked))
     for one, two in sorted(moves - moved):
-        if (two, one) in moved - moves:
+        if (two, one) in moved - moves and not {one, two} <= named:
             return Verdict(False, "order of facts", f"It swapped {_quote(one)} and {_quote(two)}")
     return _by_or_to(both)
 
@@ -1427,17 +1433,22 @@ def _turned_phrase(both: _Comparison) -> Verdict | None:
 def _by_or_to(both: _Comparison) -> Verdict | None:
     """ "Increase it by thirty" is not "increase it to thirty"."""
 
-    def steps(reading: Reading) -> dict[str, str]:
-        found = {}
+    def steps(reading: Reading | None, *, changing: bool = True) -> list[tuple[str, str]]:
+        found: list[tuple[str, str]] = []
+        if reading is None:
+            return found
         for number in reading.numbers:
             keys = [token.key for token in reading.tokens[max(0, number.at - 7) : number.at]]
-            if keys and keys[-1] in ("by", "to") and not _CHANGES_BY.isdisjoint(keys):
-                found[min(number.readings, key=len)] = keys[-1]
+            if not keys or keys[-1] not in ("by", "to"):
+                continue
+            if not changing or not _CHANGES_BY.isdisjoint(keys):
+                found.append((min(number.readings, key=len), keys[-1]))
         return found
 
-    was, now = steps(both.said), steps(both.edit)
+    was, now = dict(steps(both.said)), dict(steps(both.edit))
+    asked = steps(both.instruction, changing=False)  # "make it to thirty seconds"
     for figure, word in was.items():
-        if now.get(figure, word) != word:
+        if now.get(figure, word) != word and (figure, now[figure]) not in asked:
             one, two = f"{word} {figure}", f"{now[figure]} {figure}"
             return Verdict(False, "meaning", f"It changed {_quote(one)} to {_quote(two)}")
     return None
@@ -1649,6 +1660,8 @@ def _swapped(both: _Comparison) -> Verdict | None:
 
     # A name that starts a sentence in one of the two is known by the other.
     names = {fact.key for reading in (both.said, both.edit) for fact in reading.names}
+    # "Say b.txt to a.txt": the user named both.
+    asked = {fact.key for fact in both.instruction.codes} if both.instruction else set()
     for facts in (
         [[(min(n.readings, key=len), n.text) for n in r.numbers if n.sure]
          for r in (both.said, both.edit)],
@@ -1661,7 +1674,7 @@ def _swapped(both: _Comparison) -> Verdict | None:
         shared = {key for key in counts[0] if counts[0][key] == 1 and counts[1].get(key) == 1}
         before, after = ([f for f in side if f[0] in shared] for side in facts)
         for one, two in zip(before, after, strict=True):
-            if one[0] != two[0]:
+            if one[0] != two[0] and not {one[0], two[0]} <= asked:
                 return Verdict(
                     False, "order of facts", f"It swapped {_quote(one[1])} and {_quote(two[1])}"
                 )
