@@ -257,3 +257,11 @@ def test_a_line_timed_a_moment_past_the_sound_is_still_in_the_clip(meeting):
     clips.export(store, item, 6.01, 10, output)
     assert "Until Friday." in (output / "transcript.md").read_text()
     assert "00:00:00,000 --> 00:00:03,990" in (output / "clip.srt").read_text()
+
+
+def test_a_clip_says_when_the_meeting_began(meeting, monkeypatch):
+    store, item, output = meeting
+    monkeypatch.setattr("talkies.meeting_time.chosen_zone", lambda: "UTC")
+    store.update_metadata(item, {"meeting_started_at": "2026-12-30T10:00:00+00:00"})
+    clips.export(store, item, 2.5, 5.5, output)
+    assert f"Meeting {item} · Wed 30 Dec 2026, 10:00 UTC" in (output / "transcript.md").read_text()
