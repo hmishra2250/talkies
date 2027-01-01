@@ -96,6 +96,46 @@ def test_what_an_assistant_read_while_it_was_recorded_is_its_own(talkies) -> Non
     assert text_of(row).count("Followed it as it was recorded") == 1
 
 
+def test_text_sent_to_be_edited_since_the_call_is_counted_as_it_may_be_from_it(talkies) -> None:
+    since(30)
+    row = save(talkies, ago=60)
+    now = datetime.now().astimezone()
+
+    def edit(state: str = ledger.DONE) -> int:
+        items = [outbound.recording(now)]  # as daemon._edit_text has it
+        return ledger.add(
+            kind=outbound.SENT, who="Anthropic", why="edit", words=800, items=items, state=state
+        )
+
+    edit(ledger.BLOCKED)
+    early = edit()
+    with ledger.connect() as db:
+        before = (now - timedelta(days=2)).isoformat(timespec="seconds")
+        db.execute("UPDATE trips SET at = ?, until = ? WHERE id = ?", (before, before, early))
+    assert "to be edited" not in text_of(row)
+    edit()
+    text = text_of(row)
+    assert "None since" in text and "sent to be edited 1 time. Whether any of it was from" in text
+    edit(ledger.FAILED)
+    assert "sent to be edited 2 times." in text_of(row)
+
+
+def test_a_line_stopped_twice_in_a_day_is_on_the_receipt_of_each_call(talkies, monkeypatch) -> None:
+    since(30)
+    rows = save(talkies), save(talkies, "Zephyr pricing")
+    monkeypatch.setattr(outbound, "never", lambda: True)
+    for row, words in zip((*rows, rows[0]), (100, 900, 5), strict=True):
+        trip = outbound.Trip(
+            outbound.SENT, "Anthropic", "write_up", words=words, items=(outbound.item(row),)
+        )
+        assert outbound.refused(trip)
+    for row in rows:
+        text = text_of(row)
+        assert "1,005 words, of this and other recordings. 3 times. Stopped by" in text
+        assert "None since" not in text
+    assert len(ledger.trips()[0]["items"]) == 2
+
+
 def test_a_record_begun_after_the_call_says_what_isnt_known(talkies) -> None:
     row = save(talkies, ago=600)
     ledger.clear()

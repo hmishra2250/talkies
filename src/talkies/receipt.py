@@ -98,6 +98,7 @@ def of(row: dict[str, Any], *, zone: str = "", now: datetime | None = None) -> P
     )
     listed = [_line(one, zone) for one in lines]
     unnamed = ledger.without_items(since=began.isoformat()) if began else 0
+    edits = ledger.edits(since=began.isoformat()) if began else 0
     sections: list[tuple[str, str, Iterable[str]]] = [
         ("The call", "item", _call(row, began)),
         ("What worked on it", "item", _models(metadata)),
@@ -107,7 +108,7 @@ def of(row: dict[str, Any], *, zone: str = "", now: datetime | None = None) -> P
             "item" if listed else "text",
             listed or [f"None since {_since(about, zone)}."],
         ),
-        ("", "text", _notes(about, began, lines, unnamed, metadata, zone)),
+        ("", "text", _notes(about, began, lines, unnamed, edits, metadata, zone)),
         ("What this record can’t see", "item", CANT_SEE),
     ]
     for head, kind, texts in sections:
@@ -228,6 +229,7 @@ def _notes(
     began: datetime | None,
     lines: list[dict[str, Any]],
     unnamed: int,
+    edits: int,
     metadata: dict[str, Any],
     zone: str,
 ) -> list[str]:
@@ -256,6 +258,11 @@ def _notes(
             f"Since the call began, the record has {unnamed:,} "
             f"line{'' if unnamed == 1 else 's'} that {'names' if unnamed == 1 else 'name'} no "
             "recording. Whether they were about this one can’t be told."
+        )
+    if edits:
+        notes.append(
+            f"Since the call began, text selected in some app was sent to be edited {edits:,} "
+            f"time{'' if edits == 1 else 's'}. Whether any of it was from this call can’t be told."
         )
     joins = sum(one.get("why") == "call" for one in metadata.get("pauses") or [])
     if joins > len(metadata.get("joined") or []):

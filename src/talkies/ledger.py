@@ -158,7 +158,8 @@ def add(
     state: str = GOING,
     daily: bool = False,
 ) -> int:
-    """Write a trip down; its row. ``daily``: the same one again today is counted on its row."""
+    """Write a trip down; its row. ``daily``: the same one again today is counted on its row, with
+    the recordings it was about."""
 
     at = now()
     with connect() as db:
@@ -175,6 +176,7 @@ def add(
                     "state = ?, pid = ? WHERE id = ?",
                     (words, at, state, os.getpid(), again[0]),
                 )
+                _about_too(db, int(again[0]), items)
                 return int(again[0])
         row = db.execute(
             "INSERT INTO trips (at, until, kind, who, via, why, what, words, state, pid) "
@@ -195,13 +197,19 @@ def more(row: int, words: int, items: Iterable[Item] = ()) -> bool:
             "UPDATE trips SET times = times + 1, words = words + ?, until = ? WHERE id = ?",
             (int(words), now(), row),
         ).rowcount
-        known = set(db.execute("SELECT item, made FROM items WHERE trip = ?", (row,)))
         if found:
-            db.executemany(
-                "INSERT INTO items VALUES (?, ?, ?)",
-                [(row, item, made) for item, made in items if (item, made) not in known],
-            )
+            _about_too(db, row, items)
     return bool(found)
+
+
+def _about_too(db: sqlite3.Connection, row: int, items: Iterable[Item]) -> None:
+    """The recordings a trip counted on ``row`` was about, but those it has already."""
+
+    known = set(db.execute("SELECT item, made FROM items WHERE trip = ?", (row,)))
+    db.executemany(
+        "INSERT INTO items VALUES (?, ?, ?)",
+        [(row, item, made) for item, made in dict.fromkeys(items) if (item, made) not in known],
+    )
 
 
 def end(row: int, state: str) -> None:
@@ -396,6 +404,20 @@ def without_items(*, since: str) -> int:
             "SELECT count(*) FROM trips WHERE kind IN ('sent', 'handed', 'read') "
             "AND state NOT IN (?, ?) AND datetime(until) >= datetime(?) "
             "AND id NOT IN (SELECT trip FROM items)",
+            (BLOCKED, UNSENT, since),
+        ).fetchone()
+    return int(count)
+
+
+def edits(*, since: str) -> int:
+    """How many times since then text the user selected, in whatever app, was sent to be edited.
+    Such a line is about the edit itself; where the text came from isn't known."""
+
+    with connect() as db:
+        (count,) = db.execute(
+            "SELECT coalesce(sum(times), 0) FROM trips WHERE kind = 'sent' AND why = 'edit' "
+            "AND state NOT IN (?, ?) AND datetime(until) >= datetime(?) "
+            "AND id IN (SELECT trip FROM items)",  # the others are in without_items
             (BLOCKED, UNSENT, since),
         ).fetchone()
     return int(count)

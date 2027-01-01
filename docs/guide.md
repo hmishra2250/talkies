@@ -2653,7 +2653,10 @@ PDF on a Mac; on Linux, **Print…** opens the system's print window where the w
 `talkies receipt ID` prints the same as Markdown. It is a record, not a guarantee: Talkies notes the
 switch as a recording begins and as it is saved, not every change between, and for meetings from
 before it did so the receipt says that it wasn't noted. If the record starts after the call, it says
-that too. No other meeting is named in it, nor what you called a destination or a shared page; the
+that too. Text you select and have Claude Code or Codex edit could be from any app, a transcript
+too, and the record doesn't know which: the receipt says how often that happened since the call
+began. What **Never send anything** stopped is counted on one line a day, which may be about several
+recordings. No other meeting is named in it, nor what you called a destination or a shared page; the
 meeting's own title is, so read it before you hand it on. A private meeting needs
 `--include-private` in the terminal.
 
