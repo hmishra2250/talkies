@@ -857,8 +857,13 @@ def _download_model(model: str) -> int:
         if diarize.runtime_installed():
             wanted.append("voices")
         speech, *others = wanted
+        if other := speech_model.also_wanted(transcription):  # for meetings and voice notes
+            others.insert(0, other)
         if code := _download_model(speech):
-            return code
+            # Nano's runtime may not install: Parakeet then dictates too, as it always did.
+            if other is None or _fetch_model(other):
+                return code
+            others.remove(other)
         for name in others:  # the installers ask only whether there is a model to dictate with
             if _fetch_model(name):
                 print(
@@ -886,7 +891,8 @@ def _download_model(model: str) -> int:
     from .transcriber import model_available
 
     runtime = speech_model.runtime_of(model)  # Qwen3-ASR's or Nano's environment of its own
-    if nano.is_nano(model):
+    automatic = model == nano.AUTOMATIC and nano.automatic(load_config().transcription)
+    if nano.is_nano(model) and not automatic:
         print(f"{nano.label(model)} is experimental. For English dictation only when selected.")
     if qwen.is_qwen(model) and not qwen.runtime_installed():
         print(f"Installing {qwen.LABEL}'s runtime (PyTorch, a gigabyte or more) with uv…")
@@ -921,7 +927,7 @@ def _download_model(model: str) -> int:
             print(f"talkies: {exc}", file=sys.stderr)
             return 1
     print(f"Ready: {path}")
-    if nano.is_nano(model):
+    if nano.is_nano(model) and not automatic:
         print(f'To dictate with it: model = "{model}" under [transcription] in config.toml')
         if not parakeet.available(parakeet.DEFAULT):
             print(
@@ -996,6 +1002,7 @@ def _models_size() -> str:
 
     config = load_config().transcription
     names = {speech_model.wanted(config), whisper_stand_in(config)}
+    names |= {other} if (other := speech_model.also_wanted(config)) else set()
     size = sum(speech_model.approximate_size(name) or 0 for name in names) + VOICES_BYTES
     return f"about {size / 1e9:.1f} GB"
 

@@ -2,6 +2,9 @@
 
 30 December 2026 · Apple M5, 16 GB · English
 
+Since then a new install on a Mac uses MLX Nano 4-bit, not the native build, for English dictation
+([when](../../guide.md#english-dictation-on-mac-and-linux)). The advice of 30 December was:
+
 **Offer native Nano as an experiment. Keep Automatic unchanged.** The 335 MB model
 ran on Apple silicon and Linux CPU. Its accuracy was close to MLX Nano on the
 recordings below. MLX Nano still has the acoustic dictionary check. Native Nano

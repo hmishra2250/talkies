@@ -164,7 +164,7 @@ function meetingModelRows(speech, service) {
   const pending = S.speechPending?.key === "meeting_model" ? S.speechPending : null;
   const current = pending ? pending.value : speech.meeting_model || "";
   const dictating = modelName(speech.in_use || service.model);
-  const cohere = /^cohere-/.test(speech.model || "");
+  const cohere = speech.meetings_apart ?? /^cohere-/.test(speech.model || "");
   const languageName = (speech.languages || []).find((choice) => choice.value === speech.language)?.label || speech.language;
   const options = choices
     .map((choice) => {
@@ -295,9 +295,9 @@ function chooseSpeech(key, value) {
 
 // Which models a language changed, in a sentence or two: never one the user chose without a word.
 function modelsChanged(was) {
-  const { model, models = [], meeting_model: meetings, meeting_models: forMeetings = [] } = S.speech || {};
+  const { model, models = [], meetings_apart: apart, meeting_model: meetings, meeting_models: forMeetings = [] } = S.speech || {};
   const label = (choices, value) => choices.find((choice) => choice.value === value)?.label || value;
-  const meetingDefault = /^cohere-/.test(model || "")
+  const meetingDefault = (apart ?? /^cohere-/.test(model || ""))
     ? label(forMeetings, "") || "Parakeet v3" : "the same model as dictation";
   return [
     model && model !== was.model ? `The speech model is now ${label(models, model)}` : "",

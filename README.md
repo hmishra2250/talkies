@@ -273,8 +273,8 @@ Neither bundles the speech model: it downloads on first run. See
 ## Quick start
 
 1. **Follow the setup** on the Home page: the speech model, if the installer didn't download it
-   (Parakeet v3 is about 1.3 GB on Apple Silicon and 670 MB on Linux), permissions, microphone,
-   talk key and a first try. Every step can be skipped.
+   (Parakeet v3 is about 1.3 GB on Apple Silicon, 2.2 GB where Cohere Nano comes with it, and
+   670 MB on Linux), permissions, microphone, talk key and a first try. Every step can be skipped.
 2. **Click into any text field, hold the talk key and speak.** On a Mac the key is **fn**; on
    Linux, **Right Ctrl** (change it under **Settings → Keys** or the Shortcuts page). Let go and
    the text is pasted.
@@ -614,7 +614,8 @@ Where everything lives: [Files and folders](docs/guide.md#files-and-folders).
 
 Dictation uses **Parakeet TDT 0.6B v3**: on a Mac on the GPU (MLX), on Linux on the processor in
 8-bit weights (ONNX Runtime). On Linux with an NVIDIA GPU, English uses **Whisper** on that instead:
-large-v3-turbo if the GPU has 6 GB of memory, otherwise small.en. Parakeet v3 on public
+large-v3-turbo if the GPU has 6 GB of memory, otherwise small.en. A new install on a Mac may use
+**Cohere Nano** for English dictation ([when, and why](docs/guide.md#english-dictation-on-mac-and-linux)). Parakeet v3 on public
 recordings, against human transcripts:
 
 | | Mac (M5, 16 GB) | Linux laptop, on the processor |
@@ -691,7 +692,7 @@ Nemotron was trained on AMI's training and development sets, so AMI recordings m
 | | macOS | Linux |
 | --- | --- | --- |
 | System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
-| Memory and disk | About 2.6 GB free memory; 2.2 GB of disk for the models: Parakeet v3 (1.3 GB), Whisper `small.en` and the voice models | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
+| Memory and disk | About 2.6 GB free memory; 2.2 GB of disk for the models: Parakeet v3 (1.3 GB), Whisper `small.en` and the voice models; 0.9 GB more where Cohere Nano dictates | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 
@@ -816,7 +817,7 @@ measured before they become defaults or appear here.
 
 The [dictation editor research handbook](docs/research/dictation-editor/README.md) traces the
 training decisions from a 40-paper review through the local experiments and their results.
-The [speech recognizer research record](docs/research/on-device-asr/README.md) compares Parakeet v3 with Cohere Nano and explains the experimental Mac and Linux options. The [blind listening guide](docs/research/on-device-asr/search/LISTEN.md) covers local review and how to interpret its results. Parakeet v3 remains the default on Apple silicon.
+The [speech recognizer research record](docs/research/on-device-asr/README.md) compares Parakeet v3 with Cohere Nano and explains the experimental Mac and Linux options. The [blind listening guide](docs/research/on-device-asr/search/LISTEN.md) covers local review and how to interpret its results. On a new install on a Mac with more than 8 GB of memory and uv, English dictation uses Cohere Nano 4-bit; Parakeet v3 does the rest.
 
 ## Licence
 

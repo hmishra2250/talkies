@@ -1924,10 +1924,21 @@ versions offer an extra vocabulary check with Nano or a larger model with Large.
 Choose **Automatic** to switch back. Meetings and voice notes use a separate model,
 normally Parakeet v3.
 
+On a new install on a Mac, **Automatic** itself dictates English with Cohere Nano 4-bit (MLX). In
+[our tests on recordings](research/on-device-asr/native-nano.md) it misheard fewer words than
+Parakeet v3: 6.0% against 9.7% on technical sentences, 3.3% against 4.1% on Indian English. It has
+had little use in daily dictation, and neither gets every flag or path right. It needs Apple silicon,
+macOS 14, more than 8 GB of memory, and [uv](https://docs.astral.sh/uv/) to install what it runs in;
+without one of these, Automatic is Parakeet v3, as it is for other languages and on Linux. The
+download is about 2.2 GB: Nano first (0.9 GB), with which you can dictate, then Parakeet v3 for
+meetings and voice notes, which Nano doesn't do. An install that has a settings file already, or
+Parakeet on the disk, keeps the model it had. To have Parakeet everywhere, choose it under
+**Speech model**, or set `auto_nano = false`.
+
 To try native Nano for German, French, Spanish, Italian, Portuguese, Dutch or Polish,
 find **Try seven more languages with native Nano** in Settings, turn it on, then select
 your language and **Cohere Nano · native 4-bit**. This beta applies to dictation only.
-Automatic selection stays the same. The switch alone downloads nothing.
+Automatic doesn't pick native Nano. The switch alone downloads nothing.
 
 Under **Advanced**, **Frees the speech model’s memory after → Adaptive** keeps
 the model warm for 30 idle minutes, or 5 if system memory is low. A recording in
@@ -2731,7 +2742,8 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
 - **About 2.6 GB of free memory** and 2.2 GB of disk for the models (Parakeet v3, 1.3 GB, Whisper
-  `small.en`, the fallback, and those that tell voices apart). Parakeet's file
+  `small.en`, the fallback, and those that tell voices apart), and 0.9 GB more where
+  [Cohere Nano](#english-dictation-on-mac-and-linux) dictates. Parakeet's file
   holds the weights in the smaller form Talkies runs them in; before, it fetched a 2.5 GB file and
   made them smaller each time it loaded it. The smaller one comes from another repository, so
   Talkies checks it after the download, and fetches the big one if it is gone or has changed, which
@@ -3139,6 +3151,7 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.streaming_dictation` | `false` | Experimental incremental preview for Parakeet on Apple silicon when live words and the pill are enabled |
 | `behavior.stable_live_words` | `false` | Steadier live words waits at least 0.4 seconds for a stable preview. Requires live words and streaming dictation on Apple silicon with Parakeet. The final paste is unchanged |
+| `transcription.auto_nano` | `false` | `true` in the file a new install writes. Lets `model = "auto"` use Cohere Nano 4-bit for [English dictation on a Mac](#english-dictation-on-mac-and-linux), unless Parakeet was on the disk first |
 | `transcription.native_language_beta` | `false` | Allow [native Nano](nano-local-fast.md) for seven additional languages when you explicitly choose both language and model |
 | `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
@@ -3180,7 +3193,7 @@ Useful defaults:
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
 | `behavior.check_for_updates` | `false` | Asks GitHub once a day whether there is a newer Talkies. See [Updates](#updates) |
 | `behavior.default_mode` | `"Everyday"` | The mode of a dictation nothing else chose one for. See [Modes](#modes), and `[modes]` for your own |
-| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper for English with a working NVIDIA GPU (`large-v3-turbo` if it has 6 GB of memory, otherwise `small.en`), otherwise Whisper `small`; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
+| `transcription.model` | `"auto"` | Cohere Nano 4-bit for English dictation where `auto_nano` lets it, else Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper for English with a working NVIDIA GPU (`large-v3-turbo` if it has 6 GB of memory, otherwise `small.en`), otherwise Whisper `small`; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
 | `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |

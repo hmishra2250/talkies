@@ -11,7 +11,8 @@ Switch back to **Automatic** at any time.
 | Cohere Nano 4-bit | 367 MB | Apple silicon | Short dictations with an extra check for vocabulary spellings |
 | Cohere Large 4-bit | 1.63 GB | Apple silicon | English prose when you have room for a larger download. Check exact spellings and code separately |
 
-Automatic selection stays unchanged. Meetings and voice notes use a separate model,
+On a new install on a Mac, **Automatic** picks Cohere Nano 4-bit for English dictation
+([when](guide.md#english-dictation-on-mac-and-linux)). It never picks the other two. Meetings and voice notes use a separate model,
 normally Parakeet v3. Keep it installed if you use those features. If a Cohere
 model cannot load, Talkies can fall back to an installed Parakeet or Whisper model.
 The speech panel shows the active model.

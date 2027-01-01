@@ -71,7 +71,7 @@ async function loadHealth({ refreshSetup = true } = {}) {
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.needs_restart, S.service?.screen_recording,
-    S.service?.model, S.service?.model_ready, S.service?.model_needed, S.service?.model_size, S.service?.model_upgrade,
+    S.service?.model, S.service?.model_ready, S.service?.model_needed, S.service?.model_size, S.service?.model_also?.label, S.service?.model_upgrade,
     S.service?.model_download_for, download?.model, download?.state, download?.done, download?.total, download?.percent, download?.error, download?.load_failed, S.service?.meaning,
   ]);
   if (sig !== S.serviceSig) {
