@@ -4,6 +4,7 @@
 import json
 import os
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -100,6 +101,19 @@ class AppleProjectTests(unittest.TestCase):
             for settings in self.settings(name):
                 self.assertNotIn("OTHER_LDFLAGS", settings)
                 self.assertNotIn("FRAMEWORK_SEARCH_PATHS", settings)
+
+    def test_privacy_manifests_declare_elapsed_time_use(self):
+        # App Store Connect refuses uploads that read the system clock without a reason.
+        for folder in ("Talkies", "Watch"):
+            sources = "".join(path.read_text() for path in (HERE / folder).glob("*.swift"))
+            with (HERE / folder / "PrivacyInfo.xcprivacy").open("rb") as stream:
+                declared = {
+                    entry["NSPrivacyAccessedAPIType"]: entry["NSPrivacyAccessedAPITypeReasons"]
+                    for entry in plistlib.load(stream)["NSPrivacyAccessedAPITypes"]
+                }
+            used = re.search(r"\bsystemUptime\b|\bmach_absolute_time\b", sources) is not None
+            reasons = declared.get("NSPrivacyAccessedAPICategorySystemBootTime", [])
+            self.assertEqual(reasons, ["35F9.1"] if used else [], folder)
 
     def test_script_inputs_match_each_tinyasr_configuration(self):
         support = HERE / "TinySupport"
