@@ -68,6 +68,9 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # The offline-only copy is set by "Use this model" and cleared by a normal model selection.
     assert 'saveOption("reuse_model", value)' in dashboard.web_script()
     elsewhere |= {"meeting_model", "local_model"}
+    # Whether Automatic may be Nano: a new install's file says so. The window has the speech
+    # model picker, where a model chosen by name settles it.
+    elsewhere.add("auto_nano")
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
     elsewhere |= {"meeting_reminder"}
     # Settings' Cleanup level picker and AI editing's "Edit text with" (web/js), the window's

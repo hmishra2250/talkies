@@ -71,8 +71,12 @@ class TranscriptionConfig:
     # it has 6 GB, else small.en), else Whisper small (see transcriber.candidates). Or a Whisper
     # model by name ("whisper:small.en", "large-v3-turbo") or a Parakeet one
     # ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
-    # Cohere models are experimental and only ever chosen by name (nano.py).
+    # Cohere models are chosen by name (nano.py), but for the next setting.
     model: str = "auto"
+    # "auto" may be Cohere Nano 4-bit for English dictation on Apple silicon (nano.automatic). Only
+    # a new install has it on: load_config turns it on where there is no file yet, and a file
+    # from before it, which doesn't name it, keeps Parakeet.
+    auto_nano: bool = False
     # The model meetings are transcribed with, while they record, when they are saved and when
     # transcribed again: empty for the one dictation uses, or a model named as ``model`` is.
     # A Whisper on the GPU for quick dictation and Parakeet on the CPU for meetings, say.
@@ -654,10 +658,12 @@ channels = 1
 # Benchmark other models on corrected recordings before changing the default.
 # "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
 # languages), Whisper for English on an NVIDIA GPU (large-v3-turbo if it has 6 GB, otherwise
-# small.en), else Whisper small. Experimental, and never picked by "auto":
+# small.en), else Whisper small. auto_nano lets it use Cohere Nano 4-bit for English dictation on
+# Apple silicon with more than 8 GB of memory, unless Parakeet was here first. Or by name:
 # "cohere-transcribe-2.0-nano-4bit" or "cohere-transcribe-2.0-4bit" for English dictation
 # on Apple silicon. Choose one in Speech settings. Meetings and notes default to Parakeet v3.
 model = "auto"
+auto_nano = true
 # The model meetings are transcribed with: empty for the one above, or a model named as above
 # ("parakeet-tdt-0.6b-v3", "whisper:small.en"). Settings, Meetings.
 meeting_model = ""
@@ -1063,7 +1069,7 @@ def load_config(path: Path | None = None) -> Config:
 
     path = path or config_dir() / "config.toml"
     if not path.exists() and not path.is_symlink():
-        return Config()
+        return Config(transcription=TranscriptionConfig(auto_nano=True))  # as DEFAULT_CONFIG
     try:
         found = settings_file.read(path)
         troubles = [] if found.whole else [settings_file.damaged(path, found)]

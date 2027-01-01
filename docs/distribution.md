@@ -225,8 +225,8 @@ macOS or later.
    Accessibility and Input Monitoring take effect a few seconds after they are allowed: Talkies
    starts again by itself if macOS needs that, and its window says so.
 5. **The speech model.** It is not in the app. The first time, Talkies' Home page shows
-   **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 1.3 GB) and a
-   Download button, and the menu bar has **Download Speech Model…**. The download shows its
+   **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 1.3 GB, or Cohere
+   Nano and then Parakeet, 2.2 GB) and a Download button, and the menu bar has **Download Speech Model…**. The download shows its
    progress, and Talkies uses the model as soon as it is in, without a restart. A dictation
    before then says "Download the speech model first" and opens the window at that step. It is
    cached in `~/.cache/huggingface`. An install from before v3 keeps dictating with Parakeet v2;

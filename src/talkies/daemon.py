@@ -1096,6 +1096,7 @@ class TalkiesService:
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
         self.gating_microphones: set[str] = set()  # that make zeros of silence (shortfall.py)
+        nano.keep_parakeet(self.config.transcription)
         # The model "auto" resolved to when the transcriber was made (before any fallback to
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
@@ -1424,6 +1425,7 @@ class TalkiesService:
         config = replace(
             self.config.transcription,
             model="auto" if problem else chosen,
+            auto_nano=False,
             offline=True,
             local_model="",
         )
@@ -1507,10 +1509,10 @@ class TalkiesService:
         return self.transcriber, None
 
     def _nano_dictation(self) -> bool:
-        """Dictation is set to the experimental Nano, which is for dictation only: voice notes
-        then go with meetings (Parakeet v3 unless meetings have a model of their own)."""
+        """Dictation is set to Nano, by name or by Automatic, which is for dictation only: voice
+        notes then go with meetings (Parakeet v3 unless meetings have a model of their own)."""
 
-        return nano.is_nano(self.config.transcription.model)
+        return nano.dictates(self.config.transcription)
 
     def model_ready(self, now: float | None = None) -> bool:
         """Whether the speech model is downloaded, so dictation can transcribe.
@@ -1732,7 +1734,9 @@ class TalkiesService:
             return {**self.status(), "started": False}
         if refused := outbound.refused(_download_trip(name)):
             return {"ok": False, "error": refused}
-        started = self.download.start(name, lambda: self._model_downloaded(expected))
+        started = self.download.start(
+            name, lambda: self._model_downloaded(expected), after=self._download_the_other
+        )
         if started:
             self._download_for = "dictation"
             LOG.info("Downloading %s, as asked", name)
@@ -1758,6 +1762,17 @@ class TalkiesService:
         self._last_model_activity = time.monotonic()
         LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
         self._say({"kind": "done", "message": "Speech model ready"})
+
+    def _download_the_other(self) -> None:
+        """Dictation works now. The rest of what was asked for with it: the model for meetings and
+        voice notes, where dictation's does neither. If it fails, Settings › Meetings offers it."""
+
+        name = speech_model.also_wanted(self.config.transcription)
+        if name is None or outbound.refused(_download_trip(name)):
+            return
+        if self.download.start(name, self._meeting_model_downloaded):
+            self._download_for = "meetings"
+            LOG.info("Downloading %s for meetings, with dictation's", name)
 
     def _meeting_model_downloaded(self) -> None:
         """On the download's thread: the model for meetings is in. Nothing loads it until a
@@ -2133,8 +2148,15 @@ class TalkiesService:
             # The speech model: downloaded or not, what the download would fetch and weigh,
             # and the download's progress once asked for.
             "model_ready": self.model_ready(),
-            "model_needed": (needed := speech_model.wanted(self.config.transcription)),
-            "model_size": speech_model.approximate_size(needed),
+            "model_needed": speech_model.wanted(self.config.transcription),
+            "model_size": speech_model.download_size(self.config.transcription),
+            # What of that is fetched second, for meetings and voice notes.
+            "model_also": {
+                "label": speech_model.version_label(other),
+                "size": speech_model.approximate_size(other),
+            }
+            if (other := speech_model.also_wanted(self.config.transcription))
+            else None,
             # The default model while another stands in for it (dictation works meanwhile).
             "model_upgrade": self._model_upgrade,
             "model_download": self.download.snapshot(),
@@ -10013,6 +10035,7 @@ class TalkiesService:
         config = self.config.transcription
         if not isinstance(value, str):
             raise ValueError(f"The {key} is a name")
+        nano.keep_parakeet(config)  # before the choice may fetch Nano
         changes: dict[str, str] = {key: value}
         if key == "model":
             changes["local_model"] = speech_model.disk_name(value) if local else ""
@@ -10145,6 +10168,8 @@ class TalkiesService:
             "meeting_models": speech_model.meeting_model_choices(config),
             "meeting_notice": self._meeting_notice(),
             "meeting_load_failed": self._meeting_load_failed(),
+            # Dictation's is for dictation only (Nano, by name or Automatic's choice).
+            "meetings_apart": self._nano_dictation(),
             "meeting_needed": speech_model.disk_name(nano.meetings_model(config))
             if nano.meetings_model(config)
             else None,

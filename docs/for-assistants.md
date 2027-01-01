@@ -10,7 +10,8 @@ no cloud of its own.
 ## Install
 
 Ask before you install: it adds a background service that starts at login, and downloads speech
-models (about 2.2 GB on Apple Silicon; on Linux 1.6 GB, or 2.5 GB with an NVIDIA GPU of 6 GB).
+models (about 2.2 GB on Apple Silicon, 3.1 GB where Cohere Nano is used; on Linux 1.6 GB, or 2.5 GB
+with an NVIDIA GPU of 6 GB).
 
 1. Check what is there: `talkies --version`, then `talkies doctor`. If both work, go to
    [Connect](#connect-yourself).

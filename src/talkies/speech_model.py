@@ -179,6 +179,23 @@ def approximate_size(name: str) -> int | None:
     return size
 
 
+def also_wanted(config: TranscriptionConfig) -> str | None:
+    """The model a download fetches after dictation's: Parakeet v3, for the meetings and voice
+    notes of a new install whose Automatic is Nano. None when it is here, or meetings have a model
+    of their own."""
+
+    chosen = nano.automatic(config) and not config.meeting_model
+    return parakeet.DEFAULT if chosen and not on_disk(parakeet.DEFAULT) else None
+
+
+def download_size(config: TranscriptionConfig) -> int | None:
+    """The bytes a press of Download fetches for these settings, both models counted."""
+
+    size = approximate_size(wanted(config))
+    other = also_wanted(config)
+    return size + (approximate_size(other) or 0) if size is not None and other else size
+
+
 def label(name: str) -> str:
     """How people know a model: "Parakeet", "Qwen3-ASR" or "Whisper small.en"."""
 
@@ -404,10 +421,18 @@ class Download:
                 **({"larger": True} if self.larger and self.state == "downloading" else {}),
             }
 
-    def start(self, name: str, on_done: Callable[[], None], *, load_only: bool = False) -> bool:
+    def start(
+        self,
+        name: str,
+        on_done: Callable[[], None],
+        *,
+        load_only: bool = False,
+        after: Callable[[], None] | None = None,
+    ) -> bool:
         """Begin downloading ``name``; False when a download is already under way.
 
-        ``on_done`` runs on the download's thread once the files are in, to load the model.
+        ``on_done`` runs on the download's thread once the files are in, to load the model, and
+        ``after`` once that has worked and another download may start.
         With ``load_only``, retry loading files already here without contacting the network.
         """
 
@@ -427,7 +452,7 @@ class Download:
                 self.done = self.total or 0
             self._thread = threading.Thread(
                 target=self._run,
-                args=(name, on_done, load_only),
+                args=(name, on_done, load_only, after),
                 name="talkies-download",
                 daemon=True,
             )
@@ -467,7 +492,13 @@ class Download:
                 self.done, self.total, self.larger = done, total, True
             self.done = max(self.done, done)
 
-    def _run(self, name: str, on_done: Callable[[], None], load_only: bool = False) -> None:
+    def _run(
+        self,
+        name: str,
+        on_done: Callable[[], None],
+        load_only: bool = False,
+        after: Callable[[], None] | None = None,
+    ) -> None:
         started = time.monotonic()
         try:
             if not load_only:
@@ -491,6 +522,8 @@ class Download:
             return
         with self._lock:
             self.state = "done"
+        if after is not None:
+            after()
 
 
 # --- the Settings pickers -------------------------------------------------------------------------
@@ -894,7 +927,7 @@ def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         for choice in model_choices(replace(config, model=chosen))
         if choice["value"] != "auto" and not nano.is_nano(choice["value"])
     ]
-    nano_dictation = nano.is_nano(config.model)
+    nano_dictation = nano.dictates(config)
     same = {
         "value": "",
         "label": "Parakeet v3 (default)" if nano_dictation else "Same as dictation",

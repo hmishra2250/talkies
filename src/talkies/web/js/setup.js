@@ -444,8 +444,11 @@ function viewModel() {
     if (meeting) {
       html += '<p class="state">A meeting model is downloading. You can choose another model when it finishes.</p>';
     } else if (action) {
+      // What comes after it in the same download, said before it is asked for.
+      const also = !pending && !ready ? service.model_also : null;
       const detail = model.loadFailed && !pending ? "Try loading the files already here." : speechModelDetail(choice).trim()
         || (/^Parakeet v3$/i.test(name) ? "Supports 25 European languages. For Hindi or Hinglish, choose Hindi." :
+          also ? `For English dictation, and ready first. Then ${also.label}${also.size ? `, ${sizeLabel(also.size)},` : ""} downloads for meetings and voice notes.` :
           /^Qwen3-ASR/i.test(name) ? "For Hindi, English or both in one sentence. Also installs PyTorch if needed." : "");
       const label = pending ? "Download and use" : failed ? "Try again" : ready ? "Download upgrade" : "Download";
       html += `<div class="model-offer"><div><b>${ready ? "Optional upgrade · " : ""}${esc(name)}</b>${size && (!model.loadFailed || pending) ? `<span>${esc(size)}</span>` : ""}</div>${detail ? `<p class="p">${esc(detail)}</p>` : ""}</div>

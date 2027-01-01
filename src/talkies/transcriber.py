@@ -142,9 +142,10 @@ def candidates(config: TranscriptionConfig) -> list[str]:
 
     "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
 
-    Nor does it ever pick a Cohere model (experimental, nano.py): chosen by name, it
-    has Parakeet v3 then Whisper behind it. English is supported by every variant, and native
-    Nano's seven additional languages require an explicit beta opt-in. Other languages use Auto.
+    Nor a Cohere model, but for Nano in English on a new install on a Mac (nano.automatic). Like
+    one chosen by name, it has Parakeet v3 then Whisper behind it. English is supported by every
+    variant, and native Nano's seven additional languages require an explicit beta opt-in. Other
+    languages use Auto.
     """
 
     from . import nano, parakeet, qwen
@@ -159,6 +160,8 @@ def candidates(config: TranscriptionConfig) -> list[str]:
         ):
             return candidates(replace(config, model="auto"))
         return [model, parakeet.DEFAULT, whisper]
+    if nano.automatic(config):
+        return [nano.AUTOMATIC, parakeet.DEFAULT, whisper]
     if model != "auto":
         return [model, whisper] if parakeet.is_parakeet(model) or qwen.is_qwen(model) else [model]
     hears = config.language == AUTO_LANGUAGE  # v3 hears which of its languages is spoken

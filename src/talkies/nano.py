@@ -1,8 +1,8 @@
 """Cohere Transcribe 2 Nano and Large: experimental dictation engines.
 
 The December 26 bakeoff favored Nano's pinned 4-bit conversion for short dictation and Large
-for accuracy. These are explicit choices alongside the original Nano weights. Automatic stays
-unchanged while live use, more Macs and the remaining language coverage are evaluated.
+for accuracy. These are explicit choices alongside the original Nano weights. On a new install,
+Automatic uses Nano's 4-bit conversion for English on Macs that can run it (``automatic``).
 
 English by default. Native Nano has an explicit beta for seven additional languages,
 selected separately in Settings. Other languages use Automatic. Meetings and voice notes
@@ -52,7 +52,7 @@ from types import ModuleType
 from typing import Any
 
 from . import outbound
-from .config import data_dir
+from .config import data_dir, save_setting
 
 LOG = logging.getLogger(__name__)
 
@@ -119,6 +119,10 @@ _WEIGHT_FILES = {
 }
 # A failed load stays unavailable until the file changes. This is process-local state.
 _REJECTED_WEIGHTS: dict[str, tuple[int, int, int, int]] = {}
+# What "auto" uses on a new install, and from how much memory: with Parakeet beside it for
+# meetings, two models can be loaded at once, which an 8 GB Mac has no room for.
+AUTOMATIC = NANO_4BIT
+AUTOMATIC_MEMORY = 12_000_000_000
 LANGUAGES = frozenset({"en"})
 NATIVE_BETA_LANGUAGES = frozenset({"de", "fr", "es", "it", "pt", "nl", "pl"})
 # The candidate Run 11 froze (policy c1) with its resource fixes: MLX's cache cleared after every
@@ -261,6 +265,54 @@ def speaks(language: str | None, model: str = MODEL, *, native_language_beta: bo
     )
 
 
+def automatic(config: Any) -> bool:
+    """Whether "auto" is Nano for this dictation: English, on a new install (config.auto_nano),
+    on a Mac that runs it, can install its runtime and has the memory. A Parakeet that was here
+    first stays; one fetched for meetings once Nano is here changes nothing."""
+
+    from . import notes_here, qwen
+
+    if getattr(config, "model", None) != "auto" or not getattr(config, "auto_nano", False):
+        return False
+    if not speaks(config.language, AUTOMATIC) or unsupported() is not None:
+        return False
+    if notes_here.memory() < AUTOMATIC_MEMORY:
+        return False
+    if not runtime_installed() and qwen.find_uv() is None:
+        return False
+    return not _parakeet_first()
+
+
+def _parakeet_first() -> bool:
+    """A Parakeet is on the disk, and Automatic's Nano isn't."""
+
+    from . import parakeet
+
+    return not weights_here(AUTOMATIC) and any(map(parakeet.available, parakeet.MODELS))
+
+
+def keep_parakeet(config: Any) -> None:
+    """Write down that Automatic is Parakeet here, while the disk still tells which came first:
+    Nano fetched later, to try it by name, doesn't change what Automatic goes back to."""
+
+    if not getattr(config, "auto_nano", False) or unsupported() is not None:
+        return
+    if not _parakeet_first():
+        return
+    config.auto_nano = False
+    try:
+        save_setting("transcription", "auto_nano", False)
+    except (OSError, ValueError) as exc:  # settings that can't be written: until a restart
+        LOG.warning("Couldn't save that Automatic stays with Parakeet: %s", exc)
+
+
+def dictates(config: Any) -> bool:
+    """Whether dictation is set to Nano, by name or as Automatic's choice. It is for dictation
+    only: meetings and voice notes then have a model of their own (``meetings_model``)."""
+
+    return is_nano(getattr(config, "model", None)) or automatic(config)
+
+
 def meetings_model(config: Any) -> str:
     """``transcription.meeting_model`` as meetings and voice notes use it: with Nano for
     dictation, "Same as dictation" means Parakeet v3, and so does Nano chosen for meetings in
@@ -269,7 +321,7 @@ def meetings_model(config: Any) -> str:
     from . import parakeet
 
     chosen = str(getattr(config, "meeting_model", "") or "")
-    if is_nano(chosen) or (not chosen and is_nano(getattr(config, "model", None))):
+    if is_nano(chosen) or (not chosen and dictates(config)):
         return parakeet.DEFAULT
     return chosen
 
