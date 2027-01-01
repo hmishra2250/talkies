@@ -3096,3 +3096,19 @@ ul.pins { list-style: none; margin: 0; padding: 4px; display: grid; grid-templat
   .snippet-row .word { flex-basis: 100%; }
   .snip-adapt .acts { flex-wrap: wrap; }
 }
+/* What an assistant ticked or added (agent_todos.py): its note can be a long link. */
+.by-agent { overflow-wrap: anywhere; }
+.mem > .by-undo { align-self: center; padding: 6px 8px; }
+
+/* A meeting's receipt: on screen in the Share sheet's paper, on paper alone. */
+.rc { padding: 26px 28px 28px; }
+.rc > * { position: relative; margin: 0 0 8px; overflow-wrap: anywhere; }
+.rc > h2 { font: 600 20px/26px var(--f-disp); }
+.rc > h3 { margin-top: 20px; font-size: 14px; }
+.rc ul { padding-left: 20px; }
+@media print {
+  body:has(#receipt[open]) > :not(#receipt) { display: none !important; }
+  #receipt[open] { position: static; display: block; margin: 0; width: auto; max-width: none; max-height: none; overflow: visible; border: 0; box-shadow: none; background: #fff; color: #000; }
+  #receipt .sh-top, #receipt .sh-foot, #receipt .sh-paper::before { display: none; }
+  #receipt .sh-desk { overflow: visible; }
+}

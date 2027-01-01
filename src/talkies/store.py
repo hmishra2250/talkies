@@ -320,10 +320,18 @@ class TranscriptStore:
                     end REAL,
                     done_at TEXT,
                     due TEXT,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    added_by TEXT,
+                    done_by TEXT,
+                    done_note TEXT
                 )
                 """
             )
+            # The assistant that added or ticked it, and its note (agent_todos.py); NULL: the user.
+            has = {row[1] for row in connection.execute("PRAGMA table_info(own_todos)")}
+            for name in ("added_by", "done_by", "done_note"):
+                if name not in has:
+                    connection.execute(f"ALTER TABLE own_todos ADD COLUMN {name} TEXT")
             _trigger(
                 connection,
                 """CREATE TRIGGER transcripts_deleted_todos AFTER DELETE ON transcripts
@@ -1256,17 +1264,24 @@ class TranscriptStore:
         return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
 
     def written_since(
-        self, since: datetime | None, *, limit: int | None = None, folder: int | None = None
+        self,
+        since: datetime | None,
+        *,
+        limit: int | None = None,
+        folder: int | None = None,
+        holding: str = "",
     ) -> list[dict[str, object]]:
         """The meetings saved since then (None: any) that aren't private or discarded, newest
         first, as Home reads them: what they are called, who was there and what was written up,
         without what was said, which is nearly all of an hour's row. Whether the write-up is
         older than that is answered here (``summary_stale``), as it can't be told without it.
-        ``folder``: only its own."""
+        ``folder``: only its own. ``holding``: only those whose metadata has this key."""
 
         when = "" if since is None else "AND julianday(created_at) >= julianday(?)"
         when += "" if folder is None else " AND folder_id = ?"
-        asked = [value for value in (since and since.isoformat(), folder) if value is not None]
+        when += " AND instr(metadata_json, ?)" if holding else ""
+        key = f'"{holding}":' if holding else None  # looked for as text: no row has to be parsed
+        asked = [v for v in (since and since.isoformat(), folder, key) if v is not None]
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             found = connection.execute(

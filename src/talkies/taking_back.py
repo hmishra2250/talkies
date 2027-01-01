@@ -41,7 +41,7 @@ WRITE_UP = (
     "corrected",
 )
 NOTES = (*WRITE_UP, "notes", "note_times")
-BY_WORDS = ("ticked", "due")
+BY_WORDS = ("ticked", "ticked_by", "due")
 
 
 class Swap(NamedTuple):

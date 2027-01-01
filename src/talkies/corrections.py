@@ -285,7 +285,7 @@ def _beside(
     origins: list[int | None],
     row: dict[str, Any],
 ) -> dict[str, Any]:
-    """``ticked`` and ``due`` by the words the to-dos have now."""
+    """``ticked``, ``ticked_by`` and ``due`` by the words the to-dos have now."""
 
     was = {n: text for n, text, _done in brief.actions(before)}
     now = {n: text for n, text, _done in brief.actions(after)}
@@ -293,7 +293,7 @@ def _beside(
     there, here = set(was.values()), set(now.values())
     pairs = [(text, now.get(places.get(n, -1))) for n, text in was.items()]
     out: dict[str, Any] = {}
-    for key in ("ticked", "due"):
+    for key in ("ticked", "ticked_by", "due"):
         kept = metadata.get(key)
         if not isinstance(kept, dict):
             continue

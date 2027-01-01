@@ -11,13 +11,16 @@ S.lineTodo = null; // the line one is being made of: { id, para, text, start, en
 
 async function sendOwn(path, body) {
   const answer = await sendJson(path, "POST", body);
-  const meeting = answer.item?.meeting_id || answer.was?.meeting_id;
+  await ownChanged(answer.item?.meeting_id || answer.was?.meeting_id);
+  return answer;
+}
+
+async function ownChanged(meeting) {
   const found = S.proofs.get(meeting);
   if (found) loadProofs([meeting], { again: true, basis: found.basis }); // its moment can be heard
   if (S.page === "todos") await loadTodos();
   else if (S.page === "home") await loadRecall();
   updatePage();
-  return answer;
 }
 
 const putOwn = async (body) => (await sendOwn("/api/todos/own", body)).item;
@@ -41,23 +44,26 @@ async function keepOwn(body) {
   return item;
 }
 
+function didRemove(item, was, words) {
+  did({
+    said: `Taken out of To-dos: ${words}`,
+    undone: `Back in To-dos: ${words}`,
+    back: async () => {
+      Object.assign(item, await putOwn(was));
+    },
+    again: async () => {
+      await dropOwn(item);
+    },
+  });
+}
+
 async function removeOwn(number) {
   const item = (S.todos.items || []).find((one) => one.own === number);
   if (!item) return;
   const row = [...nodes.page.querySelectorAll(".mem")].findIndex((one) => one.querySelector(`[data-own="${number}"]`));
   try {
     const was = await dropOwn(item);
-    const words = `“${firstWords(item.say, 48)}”`;
-    did({
-      said: `Taken out of To-dos: ${words}`,
-      undone: `Back in To-dos: ${words}`,
-      back: async () => {
-        Object.assign(item, await putOwn(was));
-      },
-      again: async () => {
-        await dropOwn(item);
-      },
-    });
+    didRemove(item, was, `“${firstWords(item.say, 48)}”`);
     // On to the one that took its place, so that the keys go on from there.
     const rows = [...nodes.page.querySelectorAll(".mem")];
     (rows[Math.min(row, rows.length - 1)]?.querySelector(".check") || nodes.page.querySelector('[data-action="own-add"]'))?.focus();
@@ -283,6 +289,7 @@ function lineMenuKey(event) {
 Object.assign(PROOF_ACTIONS, {
   "own-add": () => (S.adding ? closeOwn() : openOwn()),
   "own-close": closeOwn,
+  "agent-undo": (button) => tickTodo(S.todos.items?.[Number(button.dataset.index)], false),
   "own-remove": (button) => removeOwn(Number(button.dataset.own)),
   "line-menu": (button) => {
     const { left, bottom } = button.getBoundingClientRect();

@@ -31,6 +31,8 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
 | `add_words` `{words}` | Only when changes are on. Adds names and terms to your dictionary, each with how it is `written` and, if known, how it is `heard` ("cube control" for kubectl). |
+| `complete_action_item` `{todo, note?}` | Only when changes are on. Ticks an action item off by its id, with an optional link or a few words on how it was done. You can undo it in To-dos |
+| `add_action_item` `{text, due?, id?}` | Only when changes are on. Adds a to-do, to the meeting with this `id` or to none, marked with the assistant's name |
 | `ask_user_by_voice` `{question, options?}` | Only when asking is on. Shows the user one question of up to 200 characters and returns what they say. `options` are two to four short answers to choose from (up to 40 characters each), shown as 1 to 4. |
 
 Without `id`, `rename_speaker` and `add_note` change the meeting being recorded now; with `id`,
@@ -102,7 +104,11 @@ for the line each item came from:
 ```
 
 - To-dos you added by hand are among the action items, marked "added by the user" (`added_by_user`),
-  with the line they were made of; those about no meeting come last. Never a private meeting's.
+  with the line they were made of; those about no meeting come last. Never a private meeting's. One
+  an assistant added says which one did.
+- Every action item has an id, `todo`: `own-12` for one added by hand, `41-3fa9c2d1` for one from a
+  meeting. It stays the same while the item's wording does. Written up anew in other words, it is
+  another item.
 - The quote is from the transcript line the item rests on, found by its words. Its numbers, dates
   and names have to have been said there too, and an action item has to have been taken on by whoever
   it names. It is a place to look, not proof. "No line found for it" can mean the write-up put it in
@@ -172,9 +178,10 @@ are left out the same way (`get_transcript` says it was discarded) until you res
 
 ### Letting an assistant make changes
 
-Turn on **Settings › Connections › Lets AI assistants rename speakers, add notes and add words** (in
+Turn on **Settings › Connections › Lets AI assistants rename speakers, add notes, words and to-dos** (in
 `config.toml`: `mcp_allow_changes = true` under `[behavior]`). It is off by default. While it is
-off, `rename_speaker`, `add_note` and `add_words` are not listed, and a call to them is refused.
+off, `rename_speaker`, `add_note`, `add_words`, `complete_action_item` and `add_action_item` are not
+listed, and a call to them is refused.
 
 - The changes go through the running Talkies app, the same way as a change you make in the
   window. A saved meeting's History entry and its Markdown note are updated one writer at a
@@ -197,6 +204,13 @@ off, `rename_speaker`, `add_note` and `add_words` are not listed, and a call to 
   page takes any of it.
 - The pill says when a word was added, unless something is being recorded. The Dictionary page says
   which assistant added it, and removes it as any other.
+- `complete_action_item` ticks an item by its id alone, in the meeting's write-up and its Markdown
+  note too. **To-dos** shows it for a week under **Ticked by an assistant**, with who did it, the
+  note it gave (a pull request's link, say) and **Undo**, however old the meeting is. A line that only sounded like a to-do, in a
+  meeting nobody wrote up, has no box to tick: it is kept as a to-do that is done, and isn't offered
+  again. **Undo** takes that to-do out, and the line is offered as before. A voice note's can't be ticked.
+- `add_action_item` adds to **To-dos**, marked "added by Claude Code", say, where you can remove it.
+  The same one again is not added twice. A connection limited to a folder has to name a meeting in it.
 - Clients read the tool list when a session starts. After you turn the setting on or off, start
   a new session, or reconnect with `/mcp` in Claude Code.
 - During a meeting, a note an assistant adds shows up in the window's notes box. If you are
@@ -393,7 +407,8 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
 - **The tools read unless you allow changes.** The reading tools mark themselves `readOnlyHint`
   and call only read methods. If you have no history yet, the server doesn't create the
   database. It never starts Talkies: if the daemon isn't running, `live_meeting` reports that.
-  `rename_speaker`, `add_note` and `add_words` exist only with the setting on (see
+  `rename_speaker`, `add_note`, `add_words`, `complete_action_item` and `add_action_item` exist only
+  with the setting on (see
   [Letting an assistant make changes](#letting-an-assistant-make-changes)), and
   `ask_user_by_voice` only with its own.
 - **Meeting text is marked as data** (see [above](#meeting-text-is-marked-as-data)). Prompts

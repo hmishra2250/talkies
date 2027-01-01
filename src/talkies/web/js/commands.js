@@ -172,6 +172,7 @@ const COMMANDS = [
 
   // The dictation, note or meeting that is open.
   { id: "copy", group: THIS, name: "Copy", also: ["clipboard"], icon: "copy", when: () => Boolean(openThing()?.text), here: () => true, run: () => press("copy") },
+  { id: "receipt-open", group: THIS, name: "Receipt of what left…", also: ["privacy", "proof", "client", "record", "did it go anywhere", "never send"], icon: "lines", when: () => S.page === "meeting" && canReceipt(shownItem()), here: () => true, run: () => openReceipt(shownItem()) },
   { id: "check-details", group: THIS, name: "Check details…", also: ["check numbers", "review email", "identifiers", "code", "written copy"], icon: "search", when: () => canCheckDetails(openThing()), here: () => true, run: () => press("check-details") },
   { id: "pin-toggle", group: THIS, name: () => pinLabel(openThing()), also: ["bookmark", "favorite", "keep on home"], icon: "pin", when: () => canPin(openThing()), run: () => press("pin-toggle") },
   { id: "save-as-snippet", group: THIS, name: "Save as snippet…", also: ["reuse text", "spoken shortcut", "template"], icon: "book", when: () => canSnippet(openThing()), here: () => true, run: () => press("save-as-snippet") },

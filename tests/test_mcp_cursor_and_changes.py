@@ -543,7 +543,7 @@ def test_an_assistant_adds_names_to_the_dictionary(tmp_path: Path, monkeypatch) 
     given = {"words": [{"written": "Kestravo", "heard": ["kes travo"]}, "Plimsy"]}
     assert "add_words" not in _tool_names()
     refused = call("add_words", given)
-    assert refused["isError"] and "add words" in text_of(refused)
+    assert refused["isError"] and "words and to-dos" in text_of(refused)
     kwargs = _changing(instance)
     assert "add_words" in _tool_names(allow_changes=lambda: True)
     added = call("add_words", given, **kwargs)
