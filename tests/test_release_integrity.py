@@ -109,6 +109,14 @@ def test_checksum_detects_changed_and_unlisted_files(release_files: Path) -> Non
     assert check(release_files).returncode != 0
 
 
+@pytest.mark.parametrize("name", ["everyday-mac-summary.json", "everyday-mac.png"])
+def test_a_file_that_isnt_part_of_a_release_is_refused(release_files: Path, name: str) -> None:
+    (release_files / name).write_text("from the tests of the same run")
+    checksums(release_files)
+    done = check(release_files)
+    assert done.returncode != 0 and name in done.stderr
+
+
 def test_checksums_cannot_name_files_outside_the_release(release_files: Path) -> None:
     outside = release_files.parent / "outside"
     outside.write_text("external")

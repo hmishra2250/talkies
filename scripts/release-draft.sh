@@ -19,6 +19,15 @@ if [[ "$TAG" == *-* ]]; then
 fi
 if state="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
   [[ "$state" == true ]] || { echo "$TAG is published already: its files stay as they are" >&2; exit 1; }
+  # A package's name holds its commit, so after the tag was moved --clobber would leave the
+  # earlier build's beside the new one. Anything else the owner added stays.
+  assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+  while IFS= read -r name; do
+    case "$name" in
+      Talkies-*.dmg | talkies_*.deb | talkies_local-*.whl)
+        [[ -e "$FOLDER/$name" ]] || gh release delete-asset "$TAG" "$name" --yes ;;
+    esac
+  done <<<"$assets"
   # Only the files: the owner may have edited the notes.
   gh release upload "$TAG" --clobber "$FOLDER"/*
   echo "Updated the draft's files for $TAG"

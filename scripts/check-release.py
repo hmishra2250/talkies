@@ -39,8 +39,12 @@ def check(folder: Path, tag: str | None = None) -> str:
         if len(matches) != 1:
             raise ValueError(f"expected exactly one {kind} package")
         packages[kind] = matches[0][1]
+        required.add(matches[0][0])
     if any("adhoc" in name for name in files):
         raise ValueError("ad hoc Mac packages are for local testing")
+    unexpected = files.keys() - required
+    if unexpected:
+        raise ValueError("unexpected release files " + ", ".join(sorted(unexpected)))
     build = packages["Mac"]
     if ".dirty" in build or build != packages["Ubuntu"]:
         raise ValueError("Mac and Ubuntu packages must have the same clean build")
