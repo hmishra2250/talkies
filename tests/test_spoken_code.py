@@ -139,6 +139,26 @@ CODE = {
     "Rename user underscore data": "Rename user_data",
     "Open the data underscore loader module": "Open the data_loader module",
     "Set data underscore dir to temp": "Set data_dir to temp",
+    "Check out feature slash two factor login": "Check out feature/two factor login",
+    "release slash one dot two dot three": "release/1.2.3",
+    "Check out release slash two": "Check out release/2",
+    "Check out release slash two and build it": "Check out release/2 and build it",
+    "git diff main dot dot dot head": "git diff main...head",
+    "git log main dot dot head": "git log main..head",
+    "git log dash dash oneline main dot dot head": "git log --oneline main..head",
+    "git reset head tilde one": "git reset HEAD~1",
+    "Well dot dot dot maybe": "Well... maybe",
+    "Call slash users slash colon ID": "Call /users/:id",
+    "Call slash api slash V one slash users": "Call /api/v1/users",
+    "claude dash dash max turns five": "claude --max-turns 5",
+    "Run slash code review": "Run /code-review",
+    "Slash security review the last commit": "/security-review the last commit",
+    "Open localhost colon 3000 slash login": "Open localhost:3000/login",
+    "Open localhost colon three thousand slash login": "Open localhost:3000/login",
+    "Open localhost colon 3,000 slash login": "Open localhost:3000/login",
+    "Open localhost colon eighty eighty": "Open localhost:8080",
+    "Open localhost colon fifty one seventy three.": "Open localhost:5173.",
+    "curl http colon slash slash localhost colon eighty eighty slash health": "curl http://localhost:8080/health",
     # The escape.
     "Write literal dash dash in the title": "Write dash dash in the title",
 }
@@ -221,6 +241,9 @@ PROSE = (
     "Look at the time, it is three thirty.",
     "I dot my notes with stars.",
     "Origin stories and main characters bore me.",
+    "We have a slash code review process.",
+    "He said the head tilde one is odd.",
+    "Run it with the limit of five people.",
     "It is late. Our data underscore growing demand.",
     "Claude dash a few things.",
     "We use git dash I like it.",
@@ -331,3 +354,25 @@ def test_extra_code_cues_leave_ordinary_words_alone(said):
 )
 def test_explicit_flag_components_and_literal_escapes(said, expected):
     assert normalize_text(said, code=True, spoken_commands=False) == expected
+
+
+@pytest.mark.parametrize("code", [False, True])
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("Open localhost colon 5173.", "Open localhost:5173."),
+        ("Open localhost colon 3,000", "Open localhost:3000"),
+        ("Open localhost colon three thousand", "Open localhost:3000"),
+        ("Open localhost colon eighty eighty please", "Open localhost:8080 please"),
+        ("Ping 127.0.0.1 colon 8080", "Ping 127.0.0.1:8080"),
+        ("Two hosts colon 3000 users each", "Two hosts: 3000 users each"),
+    ],
+)
+def test_a_port_is_written_against_its_host_in_every_mode(said, written, code) -> None:
+    assert normalize_text(said, code=code, numbers=True) == written
+    assert normalize_text(said, spoken_commands=False) == said
+
+
+def test_what_a_number_after_localhost_counts_is_no_port() -> None:
+    said = "On localhost colon twenty users saw it"
+    assert normalize_text(said, numbers=True) == "On localhost: twenty users saw it"

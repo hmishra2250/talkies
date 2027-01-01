@@ -23,7 +23,7 @@ import re
 from collections.abc import Container
 
 from .spoken_marks import KEEP, release
-from .spoken_numbers import SPOKEN_DIGITS
+from .spoken_numbers import SPOKEN_DIGITS, number_at
 
 
 def _one_of(*words: str) -> frozenset[str]:
@@ -209,7 +209,7 @@ _DUNDERS = _one_of(
 _AGENT_COMMANDS = _one_of(
     "clear compact help init review model cost resume config login logout status memory agents mcp"
     " hooks permissions doctor exit quit context usage plan tasks loop rewind export vim diff undo"
-    " new approvals skills plugin fast security-review"
+    " new approvals skills plugin fast security-review code-review"
 )
 _SCHEMES = _one_of(
     "http https ws wss ftp file ssh git redis postgres postgresql mysql mongodb amqp s3 gs"
@@ -252,6 +252,7 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
 
     text = _emails(text)
     text = _GET_IGNORE.sub(".gitignore", text)
+    text = _git_commits(text)
     if not _TRIGGER.search(text) and not _CAPS_NAME.search(text):
         return text
     text = _LITERAL.sub(
@@ -262,6 +263,32 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
     text = _joined(text)
     text = _CAPS_NAME.sub(lambda m: m["name"].upper(), text)
     return _symbols(text)
+
+
+_RANGE = re.compile(
+    r"\b(?P<line>git (?:diff|log|rev-list|shortlog) (?:[^.,;:!?\n]*? )??)"
+    r"(?P<one>(?!dot\b)[\w/~^-]+)"
+    r" dot dot(?P<third> dot)? (?P<two>[\w/~^-]+)(?! (?:slash|dash|dot|underscore)\b)",
+    re.IGNORECASE,
+)
+_BACK_FROM_HEAD = re.compile(
+    rf"\bhead tilde (?P<back>\d+|{'|'.join(SPOKEN_DIGITS)})\b", re.IGNORECASE
+)
+
+
+def _git_commits(text: str) -> str:
+    """ "Git diff main dot dot dot head", "git reset head tilde one"."""
+
+    def back(match: re.Match[str]) -> str:
+        if "git" not in _clause_words(text, match.start()):
+            return match.group()
+        said = match["back"].casefold()
+        return f"HEAD~{SPOKEN_DIGITS.get(said, said)}"
+
+    text = _BACK_FROM_HEAD.sub(back, text)
+    return _RANGE.sub(
+        lambda m: m["line"] + m["one"] + ("..." if m["third"] else "..") + m["two"], text
+    )
 
 
 def _capitalised(word: str) -> str:
@@ -394,6 +421,12 @@ _DASHES = re.compile(
     re.IGNORECASE,
 )
 _VALUE = re.compile(r" equals (?P<value>[\w./:@-]+)", re.IGNORECASE)
+# Flags that take a number: "--max-turns five".
+_COUNTING_FLAG = re.compile(
+    r"(?<!\S)--(?:max-[a-z-]+|port|depth|jobs|timeout|limit|count|size|width|height|tail|retries)"
+    r" (?=[a-z])",
+    re.IGNORECASE,
+)
 _DASH = re.compile(r"\bdash (?P<letters>[A-Za-z]{1,3})(?=$|[ .,;:!?\n])", re.IGNORECASE)
 _LETTER_GROUPS = _one_of("la al rf fr xe xzf czf zxf it lah aux nr ri rn pr av avz sl fl")
 # After "dash I" and "dash a" these go on with a sentence.
@@ -490,7 +523,15 @@ def _flags(text: str) -> str:
             return match.group()
         return f"-{match['letters']}"
 
-    return _DASH_NUMBER.sub(r"\g<command> -", _DASH.sub(short, text))
+    text = _DASH_NUMBER.sub(r"\g<command> -", _DASH.sub(short, text))
+    out, position = [], 0
+    for match in _COUNTING_FLAG.finditer(text):
+        number = number_at(text, match.end())
+        if number is None or number[2]:
+            continue
+        out.append(text[position : match.end()] + number[0])
+        position = number[1]
+    return "".join(out) + text[position:]
 
 
 def _path_after(words: list[str]) -> bool:
@@ -579,10 +620,21 @@ def _joined(text: str) -> str:
             and text[pieces[-1].end : piece.start] == " "
         ):
             pieces[-1].end = piece.end
+        elif (
+            len(pieces) >= 2
+            and pieces[-2].joint == "/"
+            and pieces[-1].key == "v"
+            and (piece.key in SPOKEN_DIGITS or piece.key.isdigit())
+            and text[pieces[-1].end : piece.start] == " "
+        ):
+            # "slash api slash v one slash users"
+            pieces[-1].key = "v" + SPOKEN_DIGITS.get(piece.key, piece.key)
+            pieces[-1].end = piece.end
         else:
             pieces.append(piece)
     for piece in pieces:
-        piece.text = text[piece.start : piece.end]
+        said = text[piece.start : piece.end]
+        piece.text = piece.key if said.casefold().startswith("v ") else said
 
     def tight(index: int) -> bool:
         """Whether nothing but a space parts this piece from the next."""
@@ -645,6 +697,20 @@ def _stretch(
             and (line & commands or keys[0] == "cd" or (keys[0] == "code" and not goes_on))
         ):
             return offset + 1, offset + dots + 1, KEEP + "." * dots + KEEP
+    # "Run slash code review": a command of two words.
+    after = offset + len(pieces)
+    if keys[-2:-1] == ["slash"] and len(keys) < 4 and after < len(everything):
+        two = everything[after]
+        command = f"{keys[-1]}-{two.key}"
+        asked = (keys[0] if len(keys) == 3 else before) in _BEFORE_AGENT_COMMAND
+        then = everything[after + 1].key if after + 1 < len(everything) else ""
+        if (
+            command in _AGENT_COMMANDS
+            and asked
+            and two.start - pieces[-1].end == 1
+            and then not in ("time", "times", "cost", "costs", "process", "by")
+        ):
+            return offset + len(keys) - 2, after + 1, f"/{command}"
     # A small word at the front is the sentence's ("the slash api ...", "to dot env").
     if joints[0] is None and (
         keys[0] in _NOT_LEFT_OF_DOT - {"this"} and not (keys[0] == "this" and joints[1] == ".")
@@ -666,11 +732,19 @@ def _stretch(
         at -= at > 0 and everything[at - 1].key in _BEFORE_STYLE
         if at == 0 or everything[at].start - everything[at - 1].end > 1:
             return None
-    code = _write(taken, keys, joints, pieces[first - 1].key if first else before)
+    # A word straight after it may be what a last number counts: "docs slash one person".
+    after = offset + last
+    counted = (
+        after < len(everything)
+        and everything[after].start - taken[-1].end == 1
+        and everything[after].joint is None
+        and everything[after].key not in _SMALL | _TRAILING
+    )
+    code = _write(taken, keys, joints, pieces[first - 1].key if first else before, counted)
     if code is None:
         # The front word may be the sentence's after all: "open dot env", "read slash etc slash".
         if joints[0] is None and len(keys) > 2:
-            shorter = _write(taken[1:], keys[1:], joints[1:], keys[0])
+            shorter = _write(taken[1:], keys[1:], joints[1:], keys[0], counted)
             if shorter is not None:
                 return offset + first + 1, offset + last, shorter
         return None
@@ -678,7 +752,7 @@ def _stretch(
 
 
 def _write(
-    pieces: list[_Piece], keys: list[str], joints: list[str | None], before: str
+    pieces: list[_Piece], keys: list[str], joints: list[str | None], before: str, counted: bool
 ) -> str | None:
     """The stretch as code, or None without a reason to join it."""
 
@@ -689,7 +763,7 @@ def _write(
     # An address: "http colon slash slash localhost".
     if keys[0] in _SCHEMES and keys[1:4] == ["colon", "slash", "slash"] and len(keys) > 4:
         rest = "".join(
-            joint or _segment(pieces[at], at, keys, joints)
+            joint or _segment(pieces[at], at, keys, joints, counted)
             for at, joint in enumerate(joints[4:], start=4)
         )
         return f"{keys[0]}://{rest}"
@@ -704,7 +778,7 @@ def _write(
         if joint is None:
             if run > 1:
                 return None
-            parts.append(_segment(pieces[at], at, keys, joints))
+            parts.append(_segment(pieces[at], at, keys, joints, counted))
         elif joint == ".":
             up = run <= 2 and not previous and joints[at + run : at + run + 1] == ["/"]
             joined = bool(reasons)
@@ -737,6 +811,10 @@ def _write(
             parts.append("_")
         elif joint == ":":
             address = previous == "localhost" or "." in "".join(parts)
+            if run == 1 and slashes > 1 and joints[at - 1] == "/" and following not in _SMALL:
+                parts.append(":")  # "slash users slash colon id"
+                at += 1
+                continue
             if not previous or not (run == 2 or (following.isdigit() and address)):
                 return None
             reasons += 1
@@ -794,18 +872,29 @@ def _dot_joins(previous: str, following: str, slashes: int, at: int, joined: boo
     return following in _EXTENSIONS | _DOMAINS | _MEMBERS or previous in _OBJECTS
 
 
-def _segment(piece: _Piece, at: int, keys: list[str], joints: list[str | None]) -> str:
+def _segment(
+    piece: _Piece, at: int, keys: list[str], joints: list[str | None], counted: bool
+) -> str:
     if piece.key in ("star", "asterisk"):
         return "*"
     if piece.key == "tilde":
         return "~"
     if (
         at
-        and joints[at - 1] in {"/", "-", "_"}
+        and (
+            joints[at - 1] in {"/", "-", "_"}
+            or (
+                joints[at - 1] == "."
+                and (keys[at - 2] in SPOKEN_DIGITS or keys[at - 2][-1:].isdigit())
+            )
+        )
         and piece.key in SPOKEN_DIGITS
+        and not (counted and at == len(keys) - 1 and " " not in piece.text)
         and ("/" in joints or ("_" in joints and "." in joints))
     ):
         return "".join(SPOKEN_DIGITS[w] for w in piece.text.casefold().split())
+    if joints[max(0, at - 2) : at] == ["/", ":"] and piece.text.isupper():
+        return piece.key  # "slash colon ID"
     after_dot = at and joints[at - 1] == "."
     if after_dot and piece.key in _EXTENSIONS | _DOMAINS | _DOT_FILES:
         return piece.key

@@ -23,7 +23,7 @@ from .project_terms import (
 from .said_twice import last_mark
 from .spoken_code import write_code
 from .spoken_marks import bullet_points, keep_mentions, release
-from .spoken_numbers import write_numbers
+from .spoken_numbers import write_numbers, write_ports
 
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
 # and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
@@ -128,7 +128,7 @@ def spoken_punctuation(text: str) -> str:
     return release(_write_marks(keep_mentions(text)))
 
 
-def _write_marks(text: str) -> str:
+def _write_marks(text: str, *, dots: str = "…") -> str:
     out: list[str] = []
     position = 0
     capitalise = False
@@ -136,7 +136,8 @@ def _write_marks(text: str) -> str:
         before = text[position : match.start()]
         if capitalise:
             before = _capitalise_first(before)
-        mark = _MARKS[match.group(1).lower()]
+        said = match.group(1).lower()
+        mark = dots if said == "dot dot dot" else _MARKS[said]
         out.append(before)
         if mark in _OPENING:
             out.append(" " + mark)
@@ -2167,6 +2168,8 @@ def normalize_text(
         value = apply_backtrack(value)
     if tics:
         value = remove_verbal_tics(value)
+    if code or spoken_commands:
+        value = write_ports(value, join=not code)
     asked: set[str] = set()  # names whose case was said ("camel case created at"): they stay
     if code:
         heard = value
@@ -2174,7 +2177,8 @@ def normalize_text(
         asked = set(_CASED_NAME.findall(value)) - set(_CASED_NAME.findall(heard))
     if spoken_commands:
         # Which marks are only talked about is settled first, on the sentence as it was said.
-        value = _write_layout(_write_marks(keep_mentions(value)))
+        # In code three dots are three signs ("main...head"), never the one that looks like them.
+        value = _write_layout(_write_marks(keep_mentions(value), dots="..." if code else "…"))
     value = release(value)
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))

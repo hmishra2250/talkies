@@ -883,6 +883,9 @@ Code said aloud is written as code in the Exact cleanup, and in your own cleanup
 | "run with double dash log dash level equals info" | `run with --log-level=info` |
 | "npm test dash dash dry run", "python dash m pytest" | `npm test --dry-run`, `python -m pytest` |
 | "slash src slash index dot ts", "dot env" | `/src/index.ts`, `.env` |
+| "https colon slash slash api dot example dot com" | `https://api.example.com` |
+| "git diff main dot dot dot head" | `git diff main...head` |
+| "run slash code review" | `run /code-review` |
 | "Run npm test double dash double dash grep auth" | `Run npm test -- --grep auth` |
 | "Email jane at example dot org" | `Email jane@example.org` |
 | "backtick git status backtick" | `` `git status` `` |
@@ -895,7 +898,9 @@ addresses alone, including `--period`, `src/comma/file.py` and `a.period@example
 Numbers that the speech model left in words become digits where a developer reads them so, in
 every dictation (`behavior.spoken_numbers`; on by default): "port eighty eighty" is port 8080,
 "Python three point twelve" is Python 3.12, "two hundred milliseconds" is 200 milliseconds, "a
-four oh four" is a 404. "Twenty people", "a hundred times" and "half past four" stay words.
+four oh four" is a 404. "Twenty people", "a hundred times" and "half past four" stay words, and so
+do prices, scores and heights said as two numbers ("sixty two fifty", "five ten"). "Localhost colon
+three thousand" is `localhost:3000` wherever punctuation is taken by name.
 
 A cased name ends at a pause, at a small word ("to", "in"), at a verb, or where you say "end
 case". Talked about, these words stay words ("we argued about camel case", "a slash in the

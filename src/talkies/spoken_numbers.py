@@ -143,6 +143,44 @@ def write_numbers(text: str) -> str:
     return "".join(out) + text[position:]
 
 
+def number_at(text: str, start: int) -> tuple[str, int, bool] | None:
+    """The whole number that begins at ``start``, in words or in digits ("three thousand",
+    "3,000"): its digits, where it ends, and whether the word after it is what it counts."""
+
+    piece = text[start : start + 80]
+    if written := re.match(r"\d{1,3}(?:,\d{3})+(?![\d,.]*\d)|\d+(?![\w]|[.,:]\d)", piece):
+        words = _words(piece[written.end() :])
+        digits, end, after = written.group().replace(",", ""), written.end(), words[:1]
+    else:
+        words = _words(piece)
+        number = _read(words, 0) if words and not words[0].start else None
+        if number is None or number.kind == "version":
+            return None
+        digits, end, after = number.digits, words[number.last - 1].end, words[number.last :]
+    counted = bool(after) and after[0].joined and _counts(after[0].key)
+    return digits, start + end, counted
+
+
+_HOST_PORT = re.compile(r"\b(?:localhost|\d{1,3}(?:\.\d{1,3}){3}) colon ", re.IGNORECASE)
+
+
+def write_ports(text: str, *, join: bool) -> str:
+    """ "Localhost colon three thousand" -> "localhost:3000", before "colon" is a mark with a
+    space after it. Without ``join`` only the number is written and "colon" stays, for the code
+    rules to join with the path that follows."""
+
+    out: list[str] = []
+    position = 0
+    for match in _HOST_PORT.finditer(text):
+        number = number_at(text, match.end())
+        if number is None or number[2] or not 2 <= len(number[0]) <= 5:
+            continue  # "localhost colon twenty users saw it"
+        host = match.group()[: -len(" colon ")] + ":" if join else match.group()
+        out.append(text[position : match.start()] + host + number[0])
+        position = number[1]
+    return "".join(out) + text[position:]
+
+
 def _words(text: str) -> list[_Word]:
     words: list[_Word] = []
     end = 0
