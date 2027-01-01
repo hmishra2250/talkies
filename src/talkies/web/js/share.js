@@ -139,7 +139,7 @@ function shareHtml() {
     stale ? `${OUT_OF_DATE}.` : "",
     nameless ? "Say what others call you, so that “You” isn’t read as them." : "",
     view.name.matters && !nameless && !view.name.kept ? "Your name is kept for the next time." : "",
-    view.private ? `${mail.no}. Copy stays on ${where()}.` : mail.no ? `${mail.no}.` : mail.fits ? "Email opens a new message in your mail program, for you to send." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",
+    view.private ? `${mail.no}. Copy stays on ${where()}.` : mail.no ? `${mail.no}. You can still copy it and paste it into a message yourself.` : mail.fits ? "Email opens a new message in your mail program, for you to send." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",
   ].filter(Boolean);
   const to = !mail.no && mail.to.length
     ? `<label class="sh-to"><input type="checkbox" class="check" data-share-to data-focus="share-to"${sharing.to ? " checked" : ""}><span>Address the email to ${esc(shareNames(mail.to))}, from your calendar</span></label>`
