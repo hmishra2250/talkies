@@ -394,3 +394,60 @@ def test_future_phone_filename_uses_plausible_file_time(inbox):
     assert datetime.fromisoformat(row["created_at"]) == made
     assert is_private(row)
     assert json.loads(row["metadata_json"])["title"] == "Phone recording"
+
+
+def test_a_recording_copied_just_now_is_not_called_done(inbox, monkeypatch, capsys):
+    """A script took exit code 0 for "imported", and would have cleared the folder."""
+
+    t, folder = inbox
+    path = folder / "walk.wav"
+    path.write_bytes(b"sound of a walk")
+    monkeypatch.setattr(recording_inbox.time, "time", lambda: path.stat().st_mtime + 1)
+    parse = cli.build_parser().parse_args
+    assert recording_inbox.run(parse(["inbox", "scan", str(folder)]), t.handle) == 0
+    assert capsys.readouterr().err == ""
+    args = parse(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, t.handle) == 1
+    err = capsys.readouterr().err
+    assert "walk.wav" in err and "in 30 seconds" in err and "--watch" in err
+    assert not t.store.recent()
+    monkeypatch.setattr(recording_inbox.time, "time", lambda: 10**11)
+    assert recording_inbox.run(args, t.handle) == 0
+    (folder / "empty.wav").touch()
+    assert recording_inbox.run(args, t.handle) == 1
+    assert "empty.wav" in capsys.readouterr().err
+
+
+def test_recordings_imported_already_do_not_use_up_a_scan(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    monkeypatch.setattr(recording_inbox, "MAX_FILES", 2)
+    for name in ("a", "b", "c"):
+        (folder / f"{name}.wav").write_bytes(b"sound " + name.encode())
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, t.handle) == 1  # two of them, and it says so
+    assert "first 2 new recordings" in capsys.readouterr().err
+    assert recording_inbox.run(args, t.handle) == 0
+    assert len(t.store.recent()) == 3
+    (folder / "d.wav").write_bytes(b"sound d")
+    states = [row["state"] for row in scan(t, folder)["items"]]
+    assert sorted(states) == ["already imported"] * 3 + ["ready"]
+
+
+def test_a_watch_comes_to_the_rest_of_a_large_folder(inbox, monkeypatch):
+    t, folder = inbox
+    monkeypatch.setattr(recording_inbox, "MAX_FILES", 1)
+    for name in ("a", "b"):
+        (folder / f"{name}.wav").write_bytes(b"sound " + name.encode())
+    assert watch(t, folder, passes=3) == 0
+    assert len(t.store.recent()) == 2
+
+
+def test_only_recordings_of_a_phone_are_taken_from_a_folder_of_everything(inbox, capsys):
+    t, folder = inbox
+    (folder / "Podcast episode.mp3").write_bytes(b"sound of somebody else")
+    walk = "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 copy.wav"
+    (folder / walk).write_bytes(b"sound of a walk")
+    parse = cli.build_parser().parse_args
+    args = parse(["inbox", "scan", str(folder), "--apply", "--phone-only"])
+    assert recording_inbox.run(args, t.handle) == 0
+    assert [row["name"] for row in json.loads(capsys.readouterr().out)["items"]] == [walk]
