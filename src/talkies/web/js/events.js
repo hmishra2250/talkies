@@ -18,6 +18,10 @@ async function onClick(event) {
     await moveAction(action, target);
     return;
   }
+  if (action.startsWith("inbox-")) {
+    await inboxAction(action, target);
+    return;
+  }
   if (action.startsWith("connect-")) {
     await connectAction(action, target);
     return;
@@ -873,6 +877,8 @@ function onInput(event) {
     keepWordSet();
   } else if (kind === "calendar-ics") {
     S.calAddress = event.target.value;
+  } else if (kind === "inbox-folder") {
+    S.inbox.typed = event.target.value;
   } else if (kind === "option-text") {
     S.optDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "dict-query") {
@@ -997,6 +1003,10 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "project-rule") {
     changeProjects({ do: "folder", folder: event.target.dataset.folder, rule: event.target.value });
+    return;
+  }
+  if (event.target.dataset.input === "inbox-rule") {
+    chooseInbox(event.target.dataset.folder, event.target.value);
     return;
   }
   if (event.target.dataset.input === "calendar-source") {
@@ -1212,6 +1222,13 @@ async function onSubmit(event) {
     event.preventDefault();
     const address = String(new FormData(calendarForm).get("address") || "").trim();
     if (address) await setCalendar("calendar_ics", address);
+    return;
+  }
+  const inboxForm = event.target.closest('[data-form="inbox-folder"]');
+  if (inboxForm) {
+    event.preventDefault();
+    const folder = String(new FormData(inboxForm).get("folder") || "").trim();
+    if (folder) await lookInFolder(folder);
     return;
   }
   const misspelled = event.target.closest('[data-form="misspelled"]');

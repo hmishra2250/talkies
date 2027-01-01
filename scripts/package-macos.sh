@@ -18,7 +18,7 @@
 # --notarize uses a notarytool keychain profile the owner stored with
 # `xcrun notarytool store-credentials`.
 # The speech model is not bundled: on first run the window downloads the default, Parakeet v3
-# (2.5 GB, speech_model.wanted), with its progress.
+# (1.3 GB, speech_model.wanted), with its progress.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -348,7 +348,7 @@ def test_native_phone_export_keeps_start_title_and_private_receipt(inbox, uuid):
     row = t.store.get(result["transcript_id"])
     metadata = json.loads(row["metadata_json"])
     assert is_private(row)
-    assert metadata["title"] == "Phone recording"
+    assert metadata["title"] == "This is piece 1"  # how it begins
     assert metadata["file"]["name"] == name
     assert datetime.fromisoformat(row["created_at"]) == datetime.fromisoformat(
         "2026-03-05T11:10:00+00:00"
@@ -356,7 +356,7 @@ def test_native_phone_export_keeps_start_title_and_private_receipt(inbox, uuid):
     assert (
         Path(row["note_path"])
         .read_text()
-        .startswith("# Phone recording · Mar 5, 2026, 6:10 AM EST\n")
+        .startswith("# This is piece 1 · Mar 5, 2026, 6:10 AM EST\n")
     )
     assert path.read_bytes() == before
     (folder / "exported-again.wav").write_bytes(before)
@@ -394,7 +394,7 @@ def test_future_phone_filename_uses_plausible_file_time(inbox):
     row = t.store.get(result["transcript_id"])
     assert datetime.fromisoformat(row["created_at"]) == made
     assert is_private(row)
-    assert json.loads(row["metadata_json"])["title"] == "Phone recording"
+    assert json.loads(row["metadata_json"])["title"] == "This is piece 1"
 
 
 def test_a_recording_copied_just_now_is_not_called_done(inbox, monkeypatch, capsys):
@@ -557,3 +557,55 @@ def test_a_check_of_another_folder_does_not_make_a_watch_try_again(inbox, monkey
     monkeypatch.setattr(t.files, "add", lambda *a, **k: added.append(a[0]) or add(*a, **k))
     assert watch(t, folder, passes=3, between=lambda _turn: scan(t, other)) == 1
     assert added == ["silent.wav"]
+
+
+def test_a_recording_nobody_named_is_called_by_how_it_begins(inbox):
+    t, folder = inbox
+    for number, name in enumerate(["New Recording 4.m4a", "Pricing walk.m4a"]):
+        (folder / name).write_bytes(b"sound %d" % number)
+    rows = {row["name"]: row["transcript_id"] for row in scan(t, folder, True)["items"]}
+    titles = {
+        name: json.loads(t.store.get(number)["metadata_json"])["title"]
+        for name, number in rows.items()
+    }
+    assert titles["New Recording 4.m4a"].startswith("This is piece")
+    assert titles["Pricing walk.m4a"] == "Pricing walk"  # somebody chose it
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Recording.m4a", "Voice 012.m4a", "PTT-20260305-WA0003.ogg", "20260305_111000.wav"]
+    + ["2026-03-05T11.10.00Z.wav", "REC0001.wav", "New Recording 4 copy.m4a"]
+    + ["WhatsApp Audio 2026-03-05 at 11.10.00 AM.m4a", "WhatsApp Ptt 2026-03-05 at 11.10.00.ogg"]
+    + ["WhatsApp Audio 2026-03-05 at 11.10.00\u202fPM (1).mp4", "Voice Recording 12.m4a"]
+    + ["Audio recording 3.m4a"],
+)
+def test_a_recorders_own_names_are_no_names(name):
+    assert recording_inbox.files.unnamed(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Record deal.m4a", "Notes on pricing.m4a", "High Street 4.m4a", "2026 tax.m4a", "Walk.m4a"]
+    + ["Audio guide.mp3", "Anna.m4a", "WhatsApp pricing.m4a", "Recording at Anna's.m4a"]
+    + ["Voice recording tips 2.m4a", "Recording 4 amber.m4a"],
+)
+def test_a_name_with_a_word_in_it_stays(name):
+    assert not recording_inbox.files.unnamed(name)
+
+
+def test_a_title_is_the_first_sentence_cut_between_words():
+    title_from = recording_inbox.files.title_from
+    assert title_from("So, pricing needs work. It has three plans.") == "So, pricing needs work"
+    # One word says nothing of it, and "Dr." ends no sentence.
+    for text, title in {
+        "Okay. So the pricing page needs three plans. And a roof.": (
+            "Okay. So the pricing page needs three plans"
+        ),
+        "Dr. Rao called about the roof. It leaks.": "Dr. Rao called about the roof",
+        "Yesterday I met Dr. Rao again. It leaks.": "Yesterday I met Dr. Rao again",
+        "Hi.": "Hi",
+    }.items():
+        assert title_from(text) == title
+    long = title_from("I was thinking about the way " * 5)
+    assert long.endswith("…") and len(long) <= 61 and not long[:-1].endswith(" ")

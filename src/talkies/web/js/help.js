@@ -239,7 +239,7 @@ const MORE = [
   ]],
   ["Your phone and your team", [
     ["more-inbox", "Bring in what you recorded on your phone", ["inbox", "phone", "iphone", "android", "voice memos", "mobile", "folder of recordings", "watch a folder", "recorder"],
-      "Transcribes the recordings in a folder your phone fills. It lists them first: add --apply to bring them in.", "talkies inbox scan ~/Phone-recordings", "recording-inbox.md"],
+      () => `Choose the folder in ${pageLabel("settings")}, Connections, and they come in by themselves. This does it once from a terminal: it lists them first, and --apply brings them in.`, "talkies inbox scan ~/Phone-recordings", "recording-inbox.md"],
     ["more-shared-words", "Spell names the same way as your whole team", ["shared words", "team dictionary", "team glossary", "shared dictionary", "company dictionary", "colleagues", "share my words", "company words"],
       "One of you puts a list of words in a folder you all have. The others see what changed, and say yes to it.", "talkies shared-words publish ~/Shared/Talkies-words.json", "shared-words.md"],
   ]],
@@ -247,7 +247,7 @@ const MORE = [
 const moreRows = () => MORE.flatMap(([, rows]) => rows);
 
 const moreAnswer = (what, command, page) =>
-  `<p>${esc(what)}</p><div class="to-run"><code>${esc(command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(command)}" data-focus="copy-${page}" aria-label="Copy the command">Copy</button></div>${/ (?:clip|crm|--ids) \d/.test(command) ? '<p>The number is the meeting’s own. It stands under the meeting’s title: press it there to copy it.</p>' : ""}<p>${guideLink(page, "Read how it works")}</p>`;
+  `<p>${esc(typeof what === "function" ? what() : what)}</p><div class="to-run"><code>${esc(command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(command)}" data-focus="copy-${page}" aria-label="Copy the command">Copy</button></div>${/ (?:clip|crm|--ids) \d/.test(command) ? '<p>The number is the meeting’s own. It stands under the meeting’s title: press it there to copy it.</p>' : ""}<p>${guideLink(page, "Read how it works")}</p>`;
 
 function helpMore() {
   const groups = MORE.map(([title, rows]) => `<p class="set-g">${esc(title)}</p>${askedRows(rows.map(([id, name, also, what, command, page]) => [id, name, also, () => moreAnswer(what, command, page)]))}`).join("");

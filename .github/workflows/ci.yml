@@ -85,6 +85,23 @@ jobs:
       - name: Test
         run: uv run --no-sync python scripts/run-tests.py
 
+  older-macos:
+    name: Installs and starts on an older macOS
+    # The oldest GitHub still offers (docs.github.com, "GitHub-hosted runners reference"): macOS 14,
+    # the oldest Talkies supports, went in November 2026. Move it on only when this one goes too.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # As scripts/install-macos.sh does it, without the speech model and the app.
+      - name: Install Talkies
+        run: scripts/install-tool.sh --managed-python
+      - name: Load every module, start the service and run talkies doctor
+        run: '"$(uv tool dir)/talkies-local/bin/python" scripts/check-older-mac.py'
+
   onboarding:
     name: Clean-profile setup screens
     runs-on: ubuntu-24.04

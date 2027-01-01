@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from talkies import cli, mcp, own_todos, templates, wall
+from talkies import cli, mcp, outcomes, own_todos, templates, wall
 from talkies.store import TranscriptStore
 
 # In everything that is Hiring's, or in no folder: none of it may be in any answer.
@@ -143,6 +143,15 @@ def asks(outside: dict[str, int]) -> dict[str, list[dict[str, Any]]]:
         "rename_speaker": [speaker, *({**speaker, **one} for one in each)],
         "add_note": [{"text": "x"}, *({"text": "x", **one} for one in each)],
         "add_words": [{"words": [{"written": "Kubernetes"}]}],
+        "complete_action_item": [
+            {"todo": "own-2"},  # its invoice
+            *(
+                {"todo": outcomes.todo_id(number, text)}
+                for number in outside.values()
+                for text in ("You: Send the zephyr salary plan", "You: Send the atlas kit plan")
+            ),
+        ],
+        "add_action_item": [{"text": "x"}, *({"text": "x", **one} for one in each)],
         mcp.ASK: [{"question": "Which day?"}],
     }
 
@@ -185,7 +194,8 @@ def test_the_same_questions_find_it_without_a_wall(history: History) -> None:
 
     server = mcp.Server(store=history.store, request=daemon, allow_changes=lambda: True)
     for name, ways in asks(history.outside).items():
-        if name != mcp.ASK:  # which gives only what the user answers
+        # The one gives only what the user answers, the other only the new to-do's number.
+        if name not in {mcp.ASK, "add_action_item"}:
             assert leaks([call(server, name, arguments) for arguments in ways]), name
 
 
@@ -197,6 +207,7 @@ def test_what_is_outside_is_answered_as_what_isnt_there(history: History) -> Non
         "get_action_items": {},
         "rename_speaker": {"speaker": "Them", "name": "Ana"},
         "add_note": {"text": "x"},
+        "add_action_item": {"text": "x"},
     }.items():
         for number in (*history.outside.values(), *history.unfiled.values()):
             outside, _ = call(server, name, {"id": number, **more})

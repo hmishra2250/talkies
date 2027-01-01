@@ -97,7 +97,7 @@ def allowing(tmp_path: Path, monkeypatch):
 def test_an_assistant_adds_words_only_while_the_user_lets_it(allowing) -> None:
     allowing.config.behavior.mcp_allow_changes = False
     refused = add(allowing, {"written": "Kestravo"})
-    assert not refused["ok"] and "rename speakers, add notes and add words" in refused["error"]
+    assert not refused["ok"] and "rename speakers, add notes, words and to-dos" in refused["error"]
     assert allowing.config.replacements == {}
 
 

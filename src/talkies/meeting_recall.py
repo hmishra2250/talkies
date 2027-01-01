@@ -264,6 +264,9 @@ def todos(
             }
             if done and ticked.get(text):
                 item["ticked"] = ticked[text]
+                by = metadata.get("ticked_by")
+                if isinstance(by, dict) and isinstance(by.get(text), dict):
+                    item |= by[text]
             if not done and (when_due := due.of(text, row, metadata)[0]):
                 item["due"] = due.shown(when_due, today)
             items.append(item)

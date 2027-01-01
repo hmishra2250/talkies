@@ -10,6 +10,9 @@ They are listed among the others, as items of the same kind with ``own``, their 
 user adds is the user's to do, unless it begins with somebody's name ("Priya: send it"). One of a
 private meeting is shown in the window alone, where it was asked for: never copied with the list,
 put in a day's update, or given to an assistant.
+
+An assistant the user lets make changes can add one and tick one too (agent_todos.py). Its name is
+kept with what it did, ``added_by`` and ``done_by``, and shown wherever the to-do is.
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ from .live import speaker_label
 from .store import TranscriptStore, is_private
 
 MAX_CHARS = 500
-_COLUMNS = "transcript_id, text, start, end, done_at, due, created_at"
+BY_CHARS, NOTE_CHARS = 60, 300  # an assistant's name, and what it says of one it ticked
+_BY = ("added_by", "done_by", "done_note")
+_COLUMNS = "transcript_id, text, start, end, done_at, due, created_at, added_by, done_by, done_note"
 
 
 def rows(
@@ -39,13 +44,15 @@ def rows(
     elif number is not None:
         which, asked = "AND own.id = ?", [number]
     with store._connect() as connection:
-        known = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'own_todos'"
-        if not connection.execute(known).fetchone():
-            return []  # a history no Talkies with these has opened yet, read by an assistant
+        # Read by an assistant, a history may be one no Talkies with these has opened yet.
+        has = {row[1] for row in connection.execute("PRAGMA table_info(own_todos)")}
+        if not has:
+            return []
+        by = ", ".join(f"own.{name}" if name in has else f"NULL AS {name}" for name in _BY)
         connection.row_factory = sqlite3.Row
         found = connection.execute(
             f"""SELECT own.id AS own, own.transcript_id, own.text, own.start, own.end,
-                       own.done_at, own.due, own.created_at AS added_at,
+                       own.done_at, own.due, own.created_at AS added_at, {by},
                        t.id, t.folder_id, t.app_name, t.created_at, t.duration_seconds,
                        CASE WHEN json_valid(t.metadata_json)
                        THEN json_remove(t.metadata_json, '$.segments', '$.before')
@@ -96,10 +103,13 @@ def items(
             "title": meeting_recall._title(row, metadata) if row["id"] else "",
             "created_at": str(row["created_at"] or row["added_at"]),
         }
+        if row["added_by"]:
+            item["added_by"] = row["added_by"]
         if hidden:
             item["private"] = True
         if row["done_at"]:
             item["ticked"] = row["done_at"]
+            item |= {key: row[key] for key in ("done_by", "done_note") if row[key]}
         elif when := due_of(row):
             item["due"] = due.shown(when, today)
         listed.append(item)
@@ -189,8 +199,8 @@ def places(row: dict[str, Any], owned: list[dict[str, Any]]) -> list[dict[str, A
 
 def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     """A new one: {"text"}, with {"meeting_id", "start", "end"} where it was said, and, for one put
-    back (⌘Z), what it had: {"done_at", "day", "added_at"}, and its number, {"own"}, as the steps
-    before it go by that."""
+    back (⌘Z), what it had: {"done_at", "day", "added_at"}, who added and ticked it, and its
+    number, {"own"}, as the steps before it go by that."""
 
     text = " ".join(str(request.get("text") or "").split())
     if not text:
@@ -216,6 +226,8 @@ def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         done.isoformat(timespec="seconds") if done else None,
         _day(request["day"]) if request.get("day") is not None else None,
         (added or now).isoformat(timespec="seconds"),
+        line(request.get("added_by"), BY_CHARS),
+        *(_by(request) if done else (None, None)),
     )
     with service.store._connect() as connection:
         if meeting_id:
@@ -234,26 +246,54 @@ def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
             if row[2]:
                 raise ValueError("These lines were removed. Add a new task in To-dos instead")
         number = connection.execute(
-            f"INSERT INTO own_todos (id, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", values
+            f"INSERT INTO own_todos (id, {_COLUMNS}) VALUES ({', '.join('?' * 11)})", values
         ).lastrowid
     return {"ok": True, "item": _item(service, number)}
 
 
 def tick(service: Any, request: dict[str, Any]) -> dict[str, Any]:
-    """Done, or not after all; ``at``: when, for a tick put back. As window_home's own does."""
+    """Done, or not after all; ``at``: when, for a tick put back, with who did it (``done_by``,
+    ``done_note``) when that was an assistant. As window_home's own does.
+
+    One that is there only as an assistant ticked a line nobody had written up (agent_todos.add)
+    goes with its tick, as it was no to-do before. ``was`` is then what add() needs."""
 
     done = request.get("done", True) is not False
-    was = _row(service, request)["done_at"]
+    row = _row(service, request)
+    was = {"at": row["done_at"], "done_by": row["done_by"], "done_note": row["done_note"]}
+    if not done and row["done_by"] and not row["added_by"] and row["added_at"] == row["done_at"]:
+        was |= {"was": remove(service, request)["was"]}
+        return {"ok": True, "done": False, **{key: value for key, value in was.items() if value}}
     when = _when(request.get("at")) or datetime.now().astimezone()
-    _change(service, request, "done_at", when.isoformat(timespec="seconds") if done else None)
-    return {"ok": True, "done": done, **({"at": was} if was else {})}
+    by, note = _by(request) if done else (None, None)
+    stamp = when.isoformat(timespec="seconds") if done else None
+    _change(service, request, done_at=stamp, done_by=by, done_note=note)
+    return {"ok": True, "done": done, **{key: value for key, value in was.items() if value}}
+
+
+def line(value: Any, most: int) -> str | None:
+    """What an assistant wrote, as one line of at most ``most`` characters; None for nothing."""
+
+    return "".join(c for c in " ".join(str(value or "").split()) if c.isprintable())[:most] or None
+
+
+def _by(request: dict[str, Any]) -> tuple[str | None, str | None]:
+    by = line(request.get("done_by"), BY_CHARS)
+    return by, line(request.get("done_note"), NOTE_CHARS) if by else None
+
+
+def done_by(request: dict[str, Any]) -> dict[str, str]:
+    """The assistant a tick is from, and its note: {"done_by", "done_note"}; {} for the user's."""
+
+    by, note = _by(request)
+    return {key: value for key, value in (("done_by", by), ("done_note", note)) if value}
 
 
 def set_day(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     """The day it is due, "" for none whatever its words say."""
 
     _row(service, request)
-    _change(service, request, "due", _day(request.get("day")))
+    _change(service, request, due=_day(request.get("day")))
     row = _row(service, request)
     when = due_of(row)
     today = datetime.now().astimezone().date()
@@ -266,7 +306,7 @@ def remove(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     row = _row(service, request)
     with service.store._connect() as connection:
         connection.execute("DELETE FROM own_todos WHERE id = ?", (row["own"],))
-    keys = ("text", "start", "end", "done_at", "added_at")
+    keys = ("text", "start", "end", "done_at", "added_at", *_BY)
     was = {key: row[key] for key in ("own", *keys)}
     was |= {"meeting_id": row["transcript_id"], "day": row["due"]}
     return {"ok": True, "was": was}
@@ -290,10 +330,11 @@ def _row(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     return found[0]
 
 
-def _change(service: Any, request: dict[str, Any], column: str, value: str | None) -> None:
+def _change(service: Any, request: dict[str, Any], **columns: str | None) -> None:
+    sets = ", ".join(f"{name} = ?" for name in columns)
     with service.store._connect() as connection:
         connection.execute(
-            f"UPDATE own_todos SET {column} = ? WHERE id = ?", (value, int(request["own"]))
+            f"UPDATE own_todos SET {sets} WHERE id = ?", (*columns.values(), int(request["own"]))
         )
 
 
@@ -306,7 +347,7 @@ WRITES = {
     # Added by hand, or put back: see add().
     "/api/todos/own": (
         "own_todo_add",
-        ("text", "meeting_id", "start", "end", "day", "done_at", "added_at", "own"),
+        ("text", "meeting_id", "start", "end", "day", "done_at", "added_at", "own", *_BY),
     ),
     "/api/todos/own/remove": ("own_todo_remove", ("own",)),
 }

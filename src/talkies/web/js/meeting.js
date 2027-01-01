@@ -205,6 +205,7 @@ function moreMenu(item) {
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
       canPin(item) ? entry("pin-toggle", pinLabel(item)) : "",
       canCheckDetails(item) ? entry("check-details", "Check details…") : "",
+      canReceipt(item) ? entry("receipt-open", "Receipt of what left…") : "",
       canRedact(item) ? entry("redact-open", "Remove sensitive words…") : "",
       item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
       canRead(item) && about.summary ? entry("read-out", "Read the notes aloud") : "",
@@ -599,6 +600,7 @@ function closeFind() {
 // True when the action was one of this page's.
 async function meetingAction(action, target, event) {
   if (action === "redact-open") openRedact(shownItem());
+  else if (action === "receipt-open") await openReceipt(shownItem());
   else if (action === "redact-retry-chat") await retryRedactedChat(shownItem(), target);
   else if (action.startsWith("line-")) lineAction(action);
   else if (action === "replace-keep") keepNotes();

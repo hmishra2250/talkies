@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 import pytest
 from test_service import service
 
-from talkies import daemon, first_run, window_home
+from talkies import agent_todos, daemon, first_run, window_home
 from talkies.audio import FfmpegMissing
 from talkies.config import state_dir
 from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, HotkeyListener, KeyEvent
@@ -632,7 +632,9 @@ def test_every_command_of_the_page_has_a_function() -> None:
     # The panel's and the look-over card's go to the service itself; "proofs" takes a list, which
     # its route reads; "add_words" is for assistants (talkies mcp), not the page.
     panel = {"panel", "panel_view", "panel_find", "panel_paste", "panel_join", "look_paste"}
-    assert asked - panel == set(window_home.COMMANDS) - panel - {"proofs", "add_words"}
+    panel |= {"dictate_to_agents"}  # Settings' choice, which the service takes as it does a mode
+    others = {"proofs", "add_words", *agent_todos.COMMANDS}  # a terminal's and an assistant's
+    assert asked - panel == set(window_home.COMMANDS) - panel - others
 
 
 def test_the_page_reaches_them_with_its_key_and_only_the_fields_they_take(

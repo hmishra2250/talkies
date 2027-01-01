@@ -15,6 +15,7 @@ is always said.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable, Sequence
@@ -118,12 +119,14 @@ class Item:
     line: Line | None = None
     quote: str = ""
     due: str = ""  # "2026-12-24", where the words of an open to-do name a day, or the user set one
-    added: bool = False  # by the user, by hand (own_todos.py): neither written up nor a guess
+    added: bool = False  # by hand (own_todos.py): neither written up nor a guess
+    by: str = ""  # the assistant that added it, when it wasn't the user
+    id: str = ""  # of an action item, to tick it by (agent_todos.py)
 
     def as_dict(self) -> dict[str, Any]:
         """Without what it doesn't have."""
 
-        shown: dict[str, Any] = {}
+        shown: dict[str, Any] = {"todo": self.id} if self.id else {}
         if self.text:
             shown["text"] = self.text
         if self.owner:
@@ -133,7 +136,7 @@ class Item:
         if self.due:
             shown["due"] = self.due
         if self.added:
-            shown["added_by_user"] = True
+            shown |= {"added_by_assistant": self.by} if self.by else {"added_by_user": True}
         if self.heard:
             shown["heard"] = self.heard
         if self.line is not None:
@@ -153,6 +156,17 @@ class Outcomes:
     items: list[Item] = field(default_factory=list)
     stale: bool = False  # the transcript was corrected after the write-up was made
     left_out: int = 0  # more lines sounded like one than MAX_GUESSES
+
+
+OWN = "own-"  # begins the id of a to-do added by hand
+
+
+def todo_id(meeting: Any, text: str) -> str:
+    """An action item's id: its meeting and its words, "41-3fa9c2d1". The same for as long as a
+    write-up says it in these words; written up anew in others, it is another item."""
+
+    plain = " ".join(text.split()).casefold()
+    return f"{meeting}-{hashlib.sha256(plain.encode('utf-8', 'replace')).hexdigest()[:8]}"
 
 
 def clock(seconds: float) -> str:
@@ -203,6 +217,8 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
     summary = str(metadata.get("summary") or "").strip()
     if not summary:
         items = _heard(lines, kind, note=row.get("mode") == "note")
+        for item in items if kind == ACTIONS else ():
+            item.id = todo_id(row.get("id"), item.quote)
         return Outcomes(TRANSCRIPT, items[:MAX_GUESSES], left_out=max(0, len(items) - MAX_GUESSES))
     found = Outcomes(WRITE_UP, stale=notefile.summary_is_stale(row))
     said = proof.transcript(row, {**metadata, "voices": voices})
@@ -211,6 +227,7 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
         text = _TIME.sub("", written).strip()  # as a write-up of a long meeting has them
         owner = _OWNER.match(text) if kind == ACTIONS else None
         item = Item(text[owner.end() :] if owner else text, done, owner.group(1) if owner else "")
+        item.id = todo_id(row.get("id"), written) if kind == ACTIONS else ""
         when = due.of(written, row, metadata)[0] if kind == ACTIONS and not done else None
         if when and not when.week:
             item.due = when.day.isoformat()
@@ -234,6 +251,7 @@ def added(owned: Iterable[dict[str, Any]], row: dict[str, Any] | None = None) ->
     for one in owned:
         owner = _OWNER.match(one["text"])
         item = Item(one["text"][owner.end() :] if owner else one["text"], added=True)
+        item.id, item.by = f"{OWN}{one['own']}", one["added_by"] or ""
         item.owner = owner.group(1) if owner else ""
         when = own_todos.due_of(one)
         item.due = when.day.isoformat() if when and not when.week else ""

@@ -91,6 +91,8 @@ def test_title_failure_never_loses_a_write_up(tmp_path, monkeypatch, answer):
             {"file": {"name": "phone.wav", "phone": True}, "title": "Phone recording"},
             TITLE,
         ),
+        ({"file": {"name": "a.wav", "titled": "So I think"}, "title": "So I think"}, TITLE),
+        ({"file": {"name": "a.wav", "titled": "So I think"}, "title": "Mine"}, "Mine"),
         (
             {"file": {"name": "phone.wav", "phone": True}, "title": "Customer visit"},
             "Customer visit",

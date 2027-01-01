@@ -37,6 +37,7 @@ from typing import Any, BinaryIO
 from . import decode, fixed_lines, model_turns, own_words, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments, speech_finder
+from .seams import ABBREVIATIONS
 from .store import write_note
 from .transcriber import in_language
 
@@ -60,6 +61,21 @@ _PHONE_EXPORT = (
 _PHONE_NAME = re.compile(
     _PHONE_EXPORT + r"(?: (?:[0-9]+|[(][0-9]+[)]))?[.]wav"  # Files and AirDrop number duplicates.
 )
+
+
+# The names recorders give by themselves: "New Recording 4", "Voice 012", "PTT-20260305-WA0003",
+# "20260305_111000", "WhatsApp Audio 2026-03-05 at 11.10.00 AM". A word of anybody's own in it,
+# and it is a name.
+_GIVEN_BY_RECORDER = re.compile(
+    r"(?:(?:new|my)[ _-]|whatsapp[ _-](?=audio|ptt|video|voice))?"
+    r"(?:recording|recorder|record|rec|aud|ptt|(?:voice|audio|sound)"
+    r"(?:[ _-]?(?:memo|note|recorder|recording))?|(?<=whatsapp[ _-])video|memo|note|untitled)?"
+    r"(?:[\W\d_]|(?<=\d)[tz](?![a-z])|wa(?=\d)|copy$"
+    r"|(?<=\d[\W_])at(?=[\W_]\d)|(?:(?<=\d)|(?<=\d[\W_]))[ap]m(?![a-z]))*",
+    re.IGNORECASE,
+)
+TITLE_LENGTH = 60
+TITLE_WORDS = 4  # fewer, such as "Okay", tell no recording from another
 
 
 # Each piece ends at the quietest moment of its last 4 s, as a meeting's do (live.py). The first
@@ -103,6 +119,25 @@ def phone_recording_time(name: str) -> datetime | None:
     return decode.recording_time(made.isoformat())
 
 
+def unnamed(name: str) -> bool:
+    """Whether a phone's recording has only the name its recorder gave it."""
+
+    return from_phone(name) or _GIVEN_BY_RECORDER.fullmatch(Path(name).stem.strip()) is not None
+
+
+def title_from(text: str) -> str:
+    """A title for a recording nobody named: how it begins. No model is asked."""
+
+    from .landing import first_words
+
+    said: list[str] = []
+    for sentence in re.split(r"(?<=[.!?\u0964\u3002])\s+", " ".join(text.split())):
+        said += sentence.split()
+        if len(said) >= TITLE_WORDS and said[-1].rstrip(".").lower() not in ABBREVIATIONS:
+            break
+    return first_words(" ".join(said), TITLE_LENGTH).rstrip(" .,;:\u0964\u3002")
+
+
 @dataclass(slots=True)
 class Job:
     id: str
@@ -119,6 +154,7 @@ class Job:
     inbox_sha256: str | None = None  # explicit recording inbox import, private by default
     made: datetime | None = None  # when it was recorded, where its file says so
     phone: bool = False  # native phone export, including a direct upload: private by default
+    own: bool = False  # from a folder of the user's own thoughts: a voice note, and not private
     sending: bool = False  # the window's request for it is open
     touched: float = field(default_factory=time.monotonic)
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -132,7 +168,11 @@ class Job:
 
     @property
     def private(self) -> bool:
-        return bool(self.inbox_sha256) or self.phone
+        return not self.own and (bool(self.inbox_sha256) or self.phone)
+
+    @property
+    def mode(self) -> str:
+        return "note" if self.own else "meeting"
 
     def check(self) -> None:
         if self.cancelled.is_set():
@@ -200,6 +240,7 @@ class FileJobs:
         *,
         inbox_sha256: str | None = None,
         made: datetime | None = None,
+        own: bool = False,
     ) -> dict[str, Any]:
         """Make room for a file the window is about to send, or say why it can't come."""
 
@@ -226,7 +267,7 @@ class FileJobs:
         phone = from_phone(name)
         job = Job(
             key, name, size, path, inbox_sha256=inbox_sha256,
-            made=phone_recording_time(name) or made, phone=phone,
+            made=phone_recording_time(name) or made, phone=phone, own=own,
         )  # fmt: skip
         with self._lock:
             if self._closed:
@@ -386,6 +427,8 @@ class FileJobs:
             job.state = "voices"
             _tell_voices_apart(self.service, job.transcript_id, sound)
         job.state = "done"
+        if job.own:
+            return  # notes are written up when somebody asks
         try:
             # This path saves a new meeting. Retrying a saved transcript does not queue it again.
             self.service._auto_analyze_meeting(job.transcript_id)
@@ -402,7 +445,7 @@ class FileJobs:
             job.state = "saving"
         now = datetime.now().astimezone()
         stamp = now.strftime("%Y-%m-%d_%H-%M-%S-%f")
-        sound = data_dir() / "recordings" / f"{stamp}-meeting.wav"
+        sound = data_dir() / "recordings" / f"{stamp}-{job.mode}.wav"
         sound.parent.mkdir(parents=True, exist_ok=True)
         os.replace(wav, sound)
         try:
@@ -545,23 +588,32 @@ def _keep(
     service: Any, job: Job, sound: Path, transcript: _Transcript, now: datetime, took: float
 ) -> Path | None:
     """The History row and Markdown note of a transcribed file, as a meeting's are made: what
-    was said, with the user's dictionary applied and nothing reformatted. ``now``: its date."""
+    was said, with the user's dictionary applied and nothing reformatted. ``now``: its date.
+    The user's own thoughts are kept as a voice note is, and cleaned as one."""
 
     engine, notice = transcript.engine()
     spoken = transcript.language[0] if transcript.language else None
     heard = [segment.as_dict() for segment in transcript.segments()]
     raw_text = " ".join(str(segment["text"]) for segment in heard)
-    text = service._clean_retranscription({"mode": "meeting"}, raw_text)
-    segments, text = fixed_lines.agreed(service._clean_segments(heard), text)
+    text = service._clean_retranscription({"mode": job.mode}, raw_text)
+    if job.own:
+        segments = service._kept_segments("note", raw_text, heard, {"mode": "note"})
+    else:
+        segments, text = fixed_lines.agreed(service._clean_segments(heard), text)
     if not text.strip():
         raise FileError("No speech was heard in this file")
-    keep = service.config.behavior.keep_meeting_audio
-    voices = service._can_separate_voices([{"speaker": "them"}])
+    behavior = service.config.behavior
+    keep = behavior.keep_note_audio if job.own else behavior.keep_meeting_audio
+    voices = not job.own and service._can_separate_voices([{"speaker": "them"}])
     model = service._name_of(engine)
     file = {"name": job.name, "bytes": job.bytes, **({"phone": True} if job.phone else {})}
+    title = job.title
+    if (job.phone or job.inbox_sha256) and unnamed(job.name) and (begins := title_from(text)):
+        # "titled" says that nobody chose it, so a write-up may still name it better.
+        title = file["titled"] = begins
     note = write_note(
-        "meeting", format_segments(segments), sound if keep else None, now,
-        model=speech_model.version_label(model), title=job.title, file=job.name,
+        job.mode, text if job.own else format_segments(segments), sound if keep else None, now,
+        model=speech_model.version_label(model), title=title, file=job.name,
         recorded=job.made is not None,
         meeting_timezone=service.config.behavior.meeting_timezone,
     )  # fmt: skip
@@ -569,8 +621,8 @@ def _keep(
         "file": file,
         **({"inbox_sha256": job.inbox_sha256} if job.inbox_sha256 else {}),
         **({"private": True} if job.private else {}),
-        "title": job.title,
-        "segments": segments,
+        "title": title,
+        **({"segments": segments} if segments else {}),
         "model": model,
         "backend": getattr(engine, "backend", ""),
         "language": spoken or service.config.transcription.language,
@@ -580,7 +632,7 @@ def _keep(
         **({"voices_audio": str(sound)} if voices and not keep else {}),
     }
     job.transcript_id = service.store.save(
-        mode="meeting",
+        mode=job.mode,
         text=text,
         raw_text=raw_text,
         audio_path=sound if keep else None,
@@ -597,7 +649,8 @@ def _keep(
         except (OSError, sqlite3.Error):
             # Its hash is in the saved row too; the next scan repairs this receipt.
             LOG.exception("Recording inbox receipt could not be saved")
-    service._file_meeting(job.transcript_id)
+    if not job.own and "titled" not in file:  # a folder's rule is about names people gave
+        service._file_meeting(job.transcript_id)
     if voices:
         return sound
     if not keep:

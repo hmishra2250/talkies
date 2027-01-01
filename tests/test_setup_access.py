@@ -87,6 +87,7 @@ def test_startup_checks_permissions_without_requesting_them(tmp_path, monkeypatc
         speakers=SimpleNamespace(restore=Mock()),
         recover_interrupted_voices=lambda: 0,
         warm_model_in_background=Mock(),
+        recording_inbox=Mock(),
     )
     instance.dashboard = None
     instance.key_watch = Mock()

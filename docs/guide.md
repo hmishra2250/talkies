@@ -870,6 +870,22 @@ starts, and the music too if that is within 5 minutes.
   "use tabs, no, I mean spaces" are written as said.
 - Set `behavior.paste = false` for clipboard-only operation.
 
+### Dictating to coding agents
+
+**I dictate to coding agents** (Settings › Cleanup, and setup's **Connect your assistants** step
+when Claude Code or Codex is on the computer) turns on three things in one go, which are off to begin
+with: [code said aloud](#spoken-code) is written as code, files become
+[@ mentions](#names-from-your-projects), and a long dictation is pasted into a terminal in
+[pieces you can read](#where-your-words-go). The first two go into a new mode, **Coding agents**, for
+terminals, code editors and coding agents. It is otherwise as the mode those apps had, so mail and
+chat don't change, and neither does an app you gave a mode by name. The row lists what it would change
+before you press **Turn on** and what it changed after, and **Undo** puts that back, also after a
+restart. If you have edited or renamed the new mode by then, Undo keeps it and only stops it applying
+by itself. If you have removed it, the mode those apps had before still gets them back.
+It isn't needed for an agent to read your meetings, which is
+[connecting it](mcp.md). @ mentions still need a folder you allowed, and a
+misheard flag is still misheard: read a command before you run it.
+
 ### Spoken code
 
 Code said aloud is written as code in the Exact cleanup, and in your own cleanup when you turn on
@@ -1497,6 +1513,14 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
 Markdown (with the write-up and your notes), or SRT or WebVTT subtitles. The people speaking are
 named when there is more than one. Subtitles need the times of the words, so they aren't offered
 once you have [written much of the text anew](#cancel-undo-and-corrections).
+
+**From your phone.** Settings › Connections, **Bring in recordings from this folder**, takes a
+folder that your phone's recordings are copied to. Talkies looks in it about once a minute, and asks
+once what it holds: conversations, which arrive as private meetings, or your own thoughts, which
+arrive as voice notes that the assistants you've connected can read. Getting the files from the
+phone into the folder is up to iCloud Drive, AirDrop, Syncthing or a cable. A recording with only a
+recorder's name ("New Recording 4") is called by its first words.
+[More about it](recording-inbox.md).
 
 ### In a terminal
 
@@ -2423,9 +2447,12 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
-  AI assistants rename speakers, add notes and add words" on (off by default), an assistant can also
-  rename a speaker or add to a meeting's notes, never in a private or discarded one, and add names
-  to [your dictionary](#your-dictionary) ("add our repo's names to Talkies"). With "Lets
+  AI assistants rename speakers, add notes, words and to-dos" on (off by default), an assistant can
+  also rename a speaker or add to a meeting's notes, never in a private or discarded one, and add
+  names to [your dictionary](#your-dictionary) ("add our repo's names to Talkies"). It can tick off a
+  to-do it has finished, with a link to the result, and add one when you ask. **To-dos** shows what
+  it ticked in the last week, with its name and **Undo**, and who added what. Talkies can't check
+  that the work was really done: the tick is the assistant's word. With "Lets
   AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
   question in the pill: hold the talk key to answer, or press Esc (macOS) or **Decline**. Your
   words go back to the agent that asked and are not pasted. Talkies never starts listening by
@@ -2640,6 +2667,23 @@ makes (a library's compiled code is out of their sight). Models are asked for wi
 sign-in (set `HF_HUB_DISABLE_IMPLICIT_TOKEN=0` if a model of yours is private), and Claude Code's
 and Codex's own usage reports and update checks are off when Talkies runs them.
 
+### A receipt for one call
+
+When a client asks where a call went, open the meeting and choose **Receipt of what left…** in its
+**More** menu. It says when the call began and how long it was, which models worked on it and where,
+whether **Never send anything** was on, every line of the record about that call (or "None since" and
+the date the record starts), and what the record can't see. Copy it, save it as Markdown, or save a
+PDF on a Mac; on Linux, **Print…** opens the system's print window where the window has one.
+`talkies receipt ID` prints the same as Markdown. It is a record, not a guarantee: Talkies notes the
+switch as a recording begins and as it is saved, not every change between, and for meetings from
+before it did so the receipt says that it wasn't noted. If the record starts after the call, it says
+that too. Text you select and have Claude Code or Codex edit could be from any app, a transcript
+too, and the record doesn't know which: the receipt says how often that happened since the call
+began. What **Never send anything** stopped is counted on one line a day, which may be about several
+recordings. No other meeting is named in it, nor what you called a destination or a shared page; the
+meeting's own title is, so read it before you hand it on. A private meeting needs
+`--include-private` in the terminal.
+
 ## Your things
 
 **Settings › Privacy › Your things** says where your words, sound and models are, how much room each
@@ -2686,8 +2730,14 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
   libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
-- **About 2.6 GB of free memory** and 3.4 GB of disk for the models (Parakeet v3, 2.5 GB, Whisper
-  `small.en`, the fallback, and those that tell voices apart).
+- **About 2.6 GB of free memory** and 2.2 GB of disk for the models (Parakeet v3, 1.3 GB, Whisper
+  `small.en`, the fallback, and those that tell voices apart). Parakeet's file
+  holds the weights in the smaller form Talkies runs them in; before, it fetched a 2.5 GB file and
+  made them smaller each time it loaded it. The smaller one comes from another repository, so
+  Talkies checks it after the download, and fetches the big one if it is gone or has changed, which
+  the window then says. A copy that is already here, from a download stopped before that check or
+  from another program, is known by its version and size; `talkies download-model` checks all of it. A
+  big copy you already have is used as it is, and nothing is downloaded again.
 
 ### Install from source
 
@@ -2993,7 +3043,7 @@ speech model and microphone, the talk key and voice note key, **Recordings** (wh
 and for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
-its delay, whether AI assistants may rename speakers, add notes and add words (MCP) or ask you a question
+its delay, whether AI assistants may rename speakers, add notes, words and to-dos (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
 model runs. **Privacy** has **Never send anything** and
 [the record of what left](#what-left-this-computer). Everything is saved to
@@ -3299,8 +3349,10 @@ talkies ask claude      # open Claude (or chatgpt) with the meeting and a reques
 talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear, --yes)
 talkies write-up        # write up the latest meeting (--template ID|NAME, --with local|claude|chatgpt)
 talkies templates       # write-up templates: list, show, add, edit, duplicate, delete
+talkies todos           # what is still to do, each with its id; done ID --note LINK | add TEXT --meeting ID --due DAY
 talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
+talkies receipt ID      # what left this computer about one meeting, as Markdown (--include-private)
 talkies clip ID FOLDER  # keep a passage's sound and words (--start S --end S; see docs/meeting-clips.md)
 talkies visual          # a picture and what to do about it on one page (see docs/visual-context.md)
 talkies collection      # write-ups you choose on one page: preview, create, refresh (see docs/collections.md)

@@ -32,6 +32,15 @@ screens do not verify macOS permission dialogs, real microphone recognition or n
 Keep the packaged Mac opening and speech tests, and verify denial and recovery in a disposable
 Mac account before release.
 
+## Checking an older macOS
+
+Talkies is built and tested on macOS 26 and supports macOS 14. Every PR and release CI run also
+installs it from source on macOS 15, the oldest Mac GitHub still offers, loads every module, starts
+the service on an empty history and runs `talkies doctor` (`scripts/check-older-mac.py`). That
+catches a Python module that needs a newer macOS to load. It doesn't open the packaged app or its
+Swift window, ask for a permission, record or paste, and nothing checks macOS 14 itself: try the
+disk image on one before a release.
+
 ## Releasing: what only the owner can do
 
 Once, in this order:
@@ -216,7 +225,7 @@ macOS or later.
    Accessibility and Input Monitoring take effect a few seconds after they are allowed: Talkies
    starts again by itself if macOS needs that, and its window says so.
 5. **The speech model.** It is not in the app. The first time, Talkies' Home page shows
-   **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 2.5 GB) and a
+   **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 1.3 GB) and a
    Download button, and the menu bar has **Download Speech Model…**. The download shows its
    progress, and Talkies uses the model as soon as it is in, without a restart. A dictation
    before then says "Download the speech model first" and opens the window at that step. It is

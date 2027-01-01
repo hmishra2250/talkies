@@ -273,7 +273,7 @@ Neither bundles the speech model: it downloads on first run. See
 ## Quick start
 
 1. **Follow the setup** on the Home page: the speech model, if the installer didn't download it
-   (Parakeet v3 is about 2.5 GB on Apple Silicon and 670 MB on Linux), permissions, microphone,
+   (Parakeet v3 is about 1.3 GB on Apple Silicon and 670 MB on Linux), permissions, microphone,
    talk key and a first try. Every step can be skipped.
 2. **Click into any text field, hold the talk key and speak.** On a Mac the key is **fn**; on
    Linux, **Right Ctrl** (change it under **Settings → Keys** or the Shortcuts page). Let go and
@@ -504,7 +504,7 @@ Code, Codex, Claude Desktop and other clients: the live meeting (or only what is
 assistant last looked), recent meetings, transcripts with speaker names, your notes and
 write-ups, search, and prompts such as "Catch me up". Meeting text is marked as data, not
 instructions. It only reads, unless you turn on Settings › Connections › "Lets AI assistants rename
-speakers, add notes and add words". Private meetings are left out. What a tool returns becomes part
+speakers, add notes, words and to-dos". Private meetings are left out. What a tool returns becomes part
 of your conversation with that assistant. Connect one in setup, in Settings › Connections, or with
 `talkies mcp install`. Setup: [docs/mcp.md](docs/mcp.md), also for
 [one client's folder only](docs/guide.md#two-clients).
@@ -691,7 +691,7 @@ Nemotron was trained on AMI's training and development sets, so AMI recordings m
 | | macOS | Linux |
 | --- | --- | --- |
 | System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
-| Memory and disk | About 2.6 GB free memory; 3.4 GB of disk for the models: Parakeet v3 (2.5 GB), Whisper `small.en` and the voice models | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
+| Memory and disk | About 2.6 GB free memory; 2.2 GB of disk for the models: Parakeet v3 (1.3 GB), Whisper `small.en` and the voice models | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 

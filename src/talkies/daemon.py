@@ -124,6 +124,7 @@ from .audio import (
 from .call_signs import CallSigns, side_quiet
 from .callwatch import CallWatch, Retries
 from .cleanup import CleanupProfile
+from .coding_choice import CodingChoice
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -369,6 +370,7 @@ KEPT_ON_RETRY = (
     # By the words of its lines: when a to-do was done, the day set for it, what a line the user
     # corrected first said, and that they did (corrections.py).
     "ticked",
+    "ticked_by",  # the assistant that did, and its note (agent_todos.py)
     "due",
     "reworded",
     "corrected",
@@ -386,6 +388,8 @@ KEPT_ON_RETRY = (
     "voices_error",
     # The calendar event the meeting was named after.
     "calendar",
+    "never_send",  # whether that switch was on as it was recorded, and what was joined to it
+    "joined",
     # Where an imported item came from, and its mark (store.as_imported): undoing the import finds
     # it, and sees that it has been worked on since.
     "source",
@@ -417,7 +421,7 @@ DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it
 # setting off.
 MCP_CHANGES_OFF = (
     "Assistants can only read Talkies: turn on Settings › Connections › "
-    "“Lets AI assistants rename speakers, add notes and add words” first."
+    "“Lets AI assistants rename speakers, add notes, words and to-dos” first."
 )
 WRITE_UP_HANDOFF_CHARS = 120_000
 # The most a meeting's typed notes may hold (the window's notes box stops there too).
@@ -1184,6 +1188,7 @@ class TalkiesService:
         self._typed: Typed | None = None  # what a spoken edit would change
         self._held: landing.Held | None = None  # a dictation the pill asks where to paste
         self.modes = ServiceModes(self)
+        self.coding = CodingChoice(self)
         self.panel = Panel(self)
         self.look = LookOver(self)
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
@@ -2339,6 +2344,7 @@ class TalkiesService:
             correct=correct,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
+            never_send=outbound.never() if mode == "meeting" else None,
         )
         # From here the microphone may be on: it is seen to be recording, or it is let go.
         try:
@@ -4520,6 +4526,8 @@ class TalkiesService:
             if active.mode == "meeting":
                 # History is ordered by the time it was saved. The title names the start.
                 metadata = {**metadata, "meeting_started_at": active.started_at.isoformat()}
+                # For its receipt (receipt.py): "Never send anything", as it began and now.
+                metadata["never_send"] = [active.never_send, outbound.never()]
             transcript_id = self.store.save(
                 mode=active.mode, metadata=metadata, app_name=active.app_name, **row
             )
@@ -11045,6 +11053,8 @@ class TalkiesService:
                     add_kind=str(request.get("add_kind") or ""),
                     remove_kind=str(request.get("remove_kind") or ""),
                 )
+            if command == "dictate_to_agents":  # Settings' and setup's one choice
+                return self.coding.switch(request.get("on") is True)
             if command == "remove_mode":
                 return self.modes.update(str(request.get("name") or ""), None)
             if command == "remove_named_transform":
@@ -11219,7 +11229,8 @@ class TalkiesService:
             if request.get("source") == "hotkey":  # nobody else would tell the user
                 self._say_now({"kind": "info", "message": str(exc)})
             return {"ok": False, "error": str(exc)}
-        if command in {"set_option", "set_mode", "remove_mode"} and isinstance(exc, ValueError):
+        checked = {"set_option", "set_mode", "remove_mode", "dictate_to_agents"}
+        if command in checked and isinstance(exc, ValueError):
             # A value Settings checks and refuses (out of range, not on this computer): the
             # window shows why; nothing went wrong in the service.
             LOG.info("Setting refused: %s", exc)
@@ -11971,6 +11982,13 @@ class Daemon:
         if self.dashboard:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
         self.service.warm_model_in_background()  # ready for the first dictation after login
+        # After the window, which empties the folder that files added are copied to.
+        threading.Thread(
+            target=self.service.recording_inbox.watch,
+            args=(lambda: self.running,),
+            name="talkies-recordings",
+            daemon=True,
+        ).start()
         try:
             self._serve_requests()
         finally:

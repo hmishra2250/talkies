@@ -74,7 +74,7 @@ const PANE_GROUPS = {
       ["How it is written", c.sw("written")],
       ["What you can tell it", c.sw("say")],
       ["Names and fixes", c.sw("names")],
-      ["When you dictate code", c.sw("code")],
+      ["When you dictate code", [...codingRows(), ...c.sw("code")]],
       shadow && ["A second opinion", shadow[1], shadow[2]],
     ];
   },
@@ -100,6 +100,7 @@ const PANE_GROUPS = {
     destinationGroup(),
     assistantGroup(c.sw("assistants")),
     terminalGroup(),
+    recordingFoldersGroup(),
     moveGroup(),
   ],
   privacy: (c) => [

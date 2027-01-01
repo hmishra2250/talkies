@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 from mac_keyboard import eventually
 from test_service import FakeRecorder, FakeTranscriber, service
+from test_web_app import NODE, run_page
+from test_web_setup import SETUP
 
 from talkies import daemon, parakeet, speech_model, transcriber
 from talkies.config import Config, TranscriptionConfig
@@ -134,9 +136,10 @@ def test_on_disk_asks_the_cache_without_the_network(monkeypatch) -> None:
     assert not real_on_disk("medium.en")
 
 
+@pytest.mark.usefixtures("empty_model_cache")
 def test_sizes_are_known_before_the_download(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
-    assert speech_model.approximate_size(PARAKEET) == 2_508_532_829
+    assert speech_model.approximate_size(PARAKEET) == 1_254_428_468
     assert speech_model.approximate_size(V2) == 2_471_596_080
     monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
     assert speech_model.approximate_size(PARAKEET) == 670_480_039
@@ -189,17 +192,18 @@ def test_fetch_reports_the_bytes_written_into_the_cache(monkeypatch, tmp_path: P
     written = [1000]  # already in the cache before: not counted
     heard: list[int] = []
 
-    def download(name, *, offline):
+    def download(name, *, offline, larger):
         assert not offline
         for _ in range(3):
             written[0] += 400
             time.sleep(0.03)
         return tmp_path / name
 
+    first = parakeet.repos(PARAKEET)[0]
     monkeypatch.setattr(speech_model, "POLL_SECONDS", 0.01)
     monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
     monkeypatch.setattr(parakeet, "model_path", download)
-    monkeypatch.setattr(speech_model, "cache_bytes", lambda _repo: written[0])
+    monkeypatch.setattr(speech_model, "cache_bytes", lambda repo: written[0] * (repo == first))
     assert speech_model.fetch(PARAKEET, heard.append) == tmp_path / PARAKEET
     assert heard and heard == sorted(heard) and 0 < heard[-1] <= 1200
 
@@ -323,13 +327,13 @@ def _first_run(tmp_path: Path, monkeypatch, *, published=None, windows=None):
     return instance
 
 
-@pytest.mark.usefixtures("cpu_model_selection")
+@pytest.mark.usefixtures("cpu_model_selection", "empty_model_cache")
 def test_status_says_the_model_is_missing_and_its_size(tmp_path: Path, monkeypatch) -> None:
     instance = _first_run(tmp_path, monkeypatch)
     status = instance.handle({"command": "status"})
     assert status["model_ready"] is False
     assert status["model_needed"] == PARAKEET
-    assert status["model_size"] == 2_508_532_829
+    assert status["model_size"] == 1_254_428_468
     assert status["model_download"] is None
     assert status["model_upgrade"] is None  # missing, not an upgrade: the first-run step
 
@@ -691,13 +695,13 @@ def _with_v2(tmp_path: Path, monkeypatch):
     return instance, resolved
 
 
-@pytest.mark.usefixtures("cpu_model_selection")
+@pytest.mark.usefixtures("cpu_model_selection", "empty_model_cache")
 def test_v2_keeps_dictating_and_v3_is_offered(tmp_path: Path, monkeypatch) -> None:
     instance, _resolved = _with_v2(tmp_path, monkeypatch)
     status = instance.handle({"command": "status"})
     assert status["model_ready"] is True and status["model"] == V2
     assert status["model_upgrade"] == PARAKEET and status["model_needed"] == PARAKEET
-    assert status["model_size"] == 2_508_532_829
+    assert status["model_size"] == 1_254_428_468
     assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
 
 
@@ -805,12 +809,12 @@ def test_downloads_are_pinned_to_a_commit(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
     monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot)
-    pin = parakeet.REVISIONS[f"mlx-community/{PARAKEET}"]
-    parakeet.model_path(PARAKEET, offline=False)
+    pin = parakeet.REVISIONS[f"mlx-community/{V2}"]
+    parakeet.model_path(V2, offline=False)
     assert asked[-1]["revision"] == pin and asked[-1]["local_files_only"] is False
     # Offline, the pinned copy first, then one downloaded before the pin.
     asked.clear()
-    assert parakeet.model_path(PARAKEET, offline=True) == tmp_path
+    assert parakeet.model_path(V2, offline=True) == tmp_path
     assert [a["revision"] for a in asked] == [pin, None]
     assert speech_model.revision("Systran/faster-whisper-small.en") == (
         "d1d751a5f8271d482d14ca55d9e2deeebbae577f"
@@ -875,6 +879,187 @@ def test_an_earlier_version_on_the_disk_still_loads(monkeypatch, tmp_path: Path)
     assert path.name == pinned and not parakeet.outdated(PARAKEET, path)
 
 
+BIG = f"mlx-community/{PARAKEET}"
+WEIGHTS = b"bfloat16 weights"
+
+
+def _two_copies(monkeypatch, tmp_path: Path, *, here: tuple = (), published: tuple, sends=WEIGHTS):
+    """A Mac, a cache with the repositories ``here``, and a hub with those ``published``, whose
+    half-size copy is the bytes ``sends``; the repositories asked over the network."""
+
+    import hashlib
+
+    import httpx
+    import huggingface_hub
+    from huggingface_hub.errors import RepositoryNotFoundError
+
+    asked: list[str] = []
+    monkeypatch.setattr(parakeet, "HALF_SIZE_BYTES", len(WEIGHTS))
+    monkeypatch.setattr(parakeet, "HALF_SIZE_SHA256", hashlib.sha256(WEIGHTS).hexdigest())
+
+    def folder(repo: str) -> Path:
+        return tmp_path / repo.replace("/", "--") / parakeet.REVISIONS[repo]
+
+    def put(repo: str) -> None:
+        folder(repo).mkdir(parents=True, exist_ok=True)
+        data = sends if repo == parakeet.HALF_SIZE else b"float32 weights"
+        (folder(repo) / "model.safetensors").write_bytes(data)
+
+    def snapshot(repo, *, revision=None, local_files_only=False, allow_patterns=None, **kwargs):
+        if not local_files_only:
+            asked.append(repo)
+            if repo not in published:
+                request = httpx.Request("GET", "https://huggingface.co")
+                answer = httpx.Response(404, request=request)
+                raise RepositoryNotFoundError("gone", response=answer)
+            if kwargs.get("dry_run"):
+                size = speech_model.SIZES[repo]
+                return [SimpleNamespace(filename="w", file_size=size, will_download=True)]
+            put(repo)
+        if revision == parakeet.REVISIONS[repo] and folder(repo).is_dir():
+            return str(folder(repo))
+        raise OSError("not in the cache")
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot)
+    for repo in here:
+        put(repo)
+    return asked
+
+
+def test_a_new_mac_downloads_the_half_size_copy(monkeypatch, tmp_path: Path) -> None:
+    asked = _two_copies(monkeypatch, tmp_path, published=(parakeet.HALF_SIZE, BIG))
+    assert speech_model.plan(PARAKEET)[0] == 1_254_428_468
+    path = parakeet.model_path(PARAKEET, offline=False)
+    assert path.name == parakeet.REVISIONS[parakeet.HALF_SIZE]
+    assert set(asked) == {parakeet.HALF_SIZE}
+    asked.clear()
+    assert parakeet.model_path(PARAKEET, offline=True) == path
+    assert parakeet.repo(PARAKEET) == parakeet.HALF_SIZE and not parakeet.outdated(PARAKEET, path)
+    assert asked == []
+
+
+def test_the_big_copy_that_is_here_is_used_and_nothing_is_downloaded(
+    monkeypatch, tmp_path: Path
+) -> None:
+    asked = _two_copies(monkeypatch, tmp_path, here=(BIG,), published=(parakeet.HALF_SIZE, BIG))
+    for offline in (True, False):
+        path = parakeet.model_path(PARAKEET, offline=offline)
+        assert path.name == parakeet.REVISIONS[BIG]
+    assert asked == []
+    assert parakeet.repo(PARAKEET) == BIG
+    assert speech_model.approximate_size(PARAKEET) == 2_508_532_829
+
+
+def test_half_a_half_size_copy_does_not_hide_the_big_one(monkeypatch, tmp_path: Path) -> None:
+    here = (parakeet.HALF_SIZE, BIG)
+    asked = _two_copies(monkeypatch, tmp_path, here=here, published=(), sends=WEIGHTS[:3])
+    assert parakeet.model_path(PARAKEET, offline=True).name == parakeet.REVISIONS[BIG]
+    assert asked == []
+
+
+@pytest.mark.parametrize("wrong", ["gone", "changed", "cut short"])
+def test_without_the_half_size_copy_the_big_one_is_downloaded(
+    monkeypatch, tmp_path: Path, wrong: str
+) -> None:
+    published = (BIG,) if wrong == "gone" else (parakeet.HALF_SIZE, BIG)
+    sends = {"changed": WEIGHTS[::-1], "cut short": WEIGHTS[:-1]}.get(wrong, WEIGHTS)
+    asked = _two_copies(monkeypatch, tmp_path, published=published, sends=sends)
+    if wrong == "gone":
+        assert speech_model.plan(PARAKEET)[0] == 2_508_532_829
+        asked.clear()
+    path = parakeet.model_path(PARAKEET, offline=False)
+    assert path.name == parakeet.REVISIONS[BIG] and asked == [parakeet.HALF_SIZE, BIG]
+    # Nothing that failed the check is left to be loaded later.
+    assert not list((tmp_path / parakeet.HALF_SIZE.replace("/", "--")).rglob("*.safetensors"))
+    assert parakeet.model_path(PARAKEET, offline=True) == path
+
+
+def test_an_explicit_download_checks_the_copy_that_is_here(monkeypatch, tmp_path: Path) -> None:
+    half = parakeet.HALF_SIZE
+    # Right in size and wrong inside: Talkies was stopped before the check, say.
+    asked = _two_copies(monkeypatch, tmp_path, here=(half,), published=(BIG,), sends=WEIGHTS[::-1])
+    path = parakeet.model_path(PARAKEET, offline=False)
+    assert path.name == parakeet.REVISIONS[BIG] and asked == [half, BIG]
+    assert not list((tmp_path / half.replace("/", "--")).rglob("*.safetensors"))
+
+
+def test_the_terminal_checks_the_copy_that_is_here(monkeypatch, tmp_path: Path, capsys) -> None:
+    from talkies import cli
+
+    half = parakeet.HALF_SIZE
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    asked = _two_copies(monkeypatch, tmp_path, here=(half,), published=())
+    assert cli._download_model(PARAKEET) == 0 and asked == []
+    assert "Already available offline" in capsys.readouterr().out
+    asked = _two_copies(monkeypatch, tmp_path, here=(half,), published=(BIG,), sends=WEIGHTS[::-1])
+    assert cli._download_model(PARAKEET) == 0 and asked == [half, BIG]
+    assert "Fetching the larger copy instead, 2.5 GB" in capsys.readouterr().out
+
+
+def test_the_larger_copy_starts_the_bar_again_with_its_own_size(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import huggingface_hub
+
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    _two_copies(monkeypatch, tmp_path, published=(parakeet.HALF_SIZE, BIG), sends=WEIGHTS[::-1])
+    download = speech_model.Download()
+    seen: list[dict] = []
+    fake = huggingface_hub.snapshot_download
+
+    def snapshot(repo, **how):
+        if not how.get("local_files_only") and not how.get("dry_run"):
+            seen.append(download.snapshot())
+            download._progress(1_254_428_468 if repo == parakeet.HALF_SIZE else 1_254_266_414)
+            seen.append(download.snapshot())
+        return fake(repo, **how)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot)
+    assert download.start(PARAKEET, lambda: None)
+    download.wait(5)
+    half, whole, big, going = seen
+    assert half["total"] == 1_254_428_468 and "larger" not in half and whole["percent"] == 100
+    assert (big["done"], big["total"], big["larger"]) == (0, 2_508_532_829, True)
+    assert going["percent"] == 49  # the bar moves again
+    assert download.snapshot()["state"] == "done" and "larger" not in download.snapshot()
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_the_window_says_why_the_download_grew(tmp_path: Path) -> None:
+    page = run_page(
+        tmp_path,
+        SETUP
+        + """
+Object.assign(service, { model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_download_for: "dictation", model_download: { state: "downloading", larger: true,
+    model: "parakeet-tdt-0.6b-v3", done: 500e6, total: 2508532829, percent: 19 } });
+await open();
+await click({ action: "setup-step", step: "model" });
+await H.advance(0);
+return region("step-main").innerHTML;
+""",
+    )
+    assert "2.5 GB" in page and "The smaller file couldn’t be used" in page
+
+
+def test_without_a_network_the_download_says_so(monkeypatch, tmp_path: Path) -> None:
+    import huggingface_hub
+
+    asked = []
+
+    def down(repo, *, local_files_only=False, **_kwargs):
+        if not local_files_only:
+            asked.append(repo)
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", down)
+    with pytest.raises(ConnectionError):
+        parakeet.model_path(PARAKEET, offline=False)
+    assert asked == [parakeet.HALF_SIZE]
+
+
 def test_every_pinned_commit_is_in_the_weekly_check() -> None:
     import re
     import runpy
@@ -882,6 +1067,7 @@ def test_every_pinned_commit_is_in_the_weekly_check() -> None:
     root = Path(__file__).resolve().parent.parent
     pins = runpy.run_path(str(root / "scripts/check-models.py"))["pins"]()
     assert pins[ONNX] == list(parakeet.versions(ONNX))
+    assert pins[parakeet.HALF_SIZE] == list(parakeet.versions(parakeet.HALF_SIZE))
     assert pins["Systran/faster-whisper-small.en"] == [
         transcriber.WHISPER_REVISIONS["Systran/faster-whisper-small.en"]
     ]

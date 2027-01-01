@@ -46,15 +46,23 @@ def _assistant(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     return {**_connections(service, request), "said": said}
 
 
-READS = {"/api/connections": "connections"}
+def _coding(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return service.coding.view()
+
+
+READS = {"/api/connections": "connections", "/api/coding-agents": "coding_agents"}
 WRITES: dict[str, Any] = {
     # The command put in place, or taken away: {"on"}.
     "/api/connections/terminal": ("connect_terminal", ("on",)),
     # Talkies put into an assistant's own file, or taken out of it: {"id": "codex", "on"}.
     "/api/connections/assistant": ("connect_assistant", ("id", "on")),
+    # "I dictate to coding agents", on or undone: {"on"}. It changes modes and a setting, so the
+    # service does it in its turn, as it does any change in Settings (coding_choice.py).
+    "/api/coding-agents": ("dictate_to_agents", ("on",)),
 }
 COMMANDS = {
     "connections": _connections,
+    "coding_agents": _coding,
     "connect_terminal": _terminal,
     "connect_assistant": _assistant,
 }

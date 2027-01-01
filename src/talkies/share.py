@@ -857,13 +857,21 @@ def pdf(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
     if not IS_MACOS:
         raise ValueError("A PDF can only be made on a Mac for now")
+    _row_, made = _given(service, request)
+    return as_pdf(made, "Notes")
+
+
+def as_pdf(made: Paper, unnamed: str) -> dict[str, Any]:
+    """The file, as the window saves it: ``unnamed`` is what it is called without a name."""
+
+    if not IS_MACOS:
+        raise ValueError("A PDF can only be made on a Mac for now")
     import base64
 
     from . import share_pdf
 
-    _row_, made = _given(service, request)
     data = share_pdf.draw(made)
-    name = f"{exports.safe_name(made.subject) or 'Notes'}.pdf"
+    name = f"{exports.safe_name(made.subject) or unnamed}.pdf"
     return {"ok": True, "name": name, "pdf": base64.b64encode(data).decode("ascii")}
 
 

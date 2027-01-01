@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    agent_todos,
     build,
     client,
     clips,
@@ -30,6 +31,7 @@ from . import (
     outbound,
     own_words,
     published,
+    receipt,
     recording_inbox,
     shared_words,
     support,
@@ -896,6 +898,8 @@ def _download_model(model: str) -> int:
     path = speech_model.local_path(model)
     if path is not None and nano.is_nano(model) and not nano.verified_copy(path, model):
         path = None  # Repair damaged conversions even if the file size still looks correct.
+    if path is not None and parakeet.is_parakeet(model) and not parakeet.verified_copy(path):
+        path = None  # the same for Parakeet's half-size file
     if path is not None and (runtime is None or model_available(model)):
         print(f"Already available offline: {model}")
         if parakeet.is_parakeet(model) and parakeet.outdated(model, path):
@@ -1004,7 +1008,18 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history", "captions", "draft", "format", "crm", "collection"}
+        command
+        in {
+            "status",
+            "history",
+            "captions",
+            "draft",
+            "format",
+            "crm",
+            "collection",
+            "todos",
+            "receipt",
+        }
         or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
         or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
@@ -1643,6 +1658,8 @@ def build_parser() -> argparse.ArgumentParser:
     collections.add_parser(subparsers)
     shared_words.add_parser(subparsers)
     recording_inbox.add_parser(subparsers)
+    agent_todos.add_parser(subparsers)
+    receipt.add_parser(subparsers)
     doctor_parser = subparsers.add_parser(
         "doctor", help="check what Talkies needs, and what went wrong lately"
     )
@@ -1892,6 +1909,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return cloud_comparison.run(args)
     if args.command == "clip":
         return clips.run(args, open_store=TranscriptStore)
+    if args.command == "receipt":
+        return receipt.run(args, open_store=TranscriptStore)
     if args.command == "visual":
         from . import visual
 
@@ -2148,6 +2167,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return crm.run(args, ask=ask_running)
     if args.command == "history":
         return _history(args)
+    if args.command == "todos":
+        return agent_todos.run(args, ask_running, _say)
     if args.command == "folders":
         return _folders(args)
     if args.command == "shadow":

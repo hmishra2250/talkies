@@ -710,7 +710,7 @@ function modelStep(service, ok) {
   } else if (download.state === "downloading") {
     const percent = Math.max(0, Math.min(100, Number(download.percent) || 0));
     const total = download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB";
-    detail = `${fmt(megabytes(download.done))}${total}, ${percent}%`;
+    detail = `${fmt(megabytes(download.done))}${total}, ${percent}%${largerCopy(download)}`;
     extra = `<span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span>`;
   } else if (download.state === "loading") {
     detail = "Downloaded. Getting it ready…";

@@ -4,7 +4,7 @@
    that can read Talkies. Setup shows the assistants too, in a step near its end. Each row says what
    is written where, and nothing is written until its button is pressed. */
 
-S.connect = { terminal: null, assistants: null, busy: "", said: {}, failed: "", unseen: "" };
+S.connect = { terminal: null, assistants: null, coding: null, busy: "", said: {}, failed: "", unseen: "" };
 
 const WHAT_THEY_READ = "A connected assistant can read your dictations, voice notes and meetings, with your notes and their write-ups, but never private ones. What it reads goes to the company that runs its model.";
 
@@ -13,6 +13,16 @@ async function loadConnections() {
     takeConnections(await getJson("/api/connections"));
   } catch (error) {
     S.connect.unseen = error.message; // what was known before stays as it is
+  }
+  await loadCoding();
+}
+
+async function loadCoding() {
+  try {
+    const now = await getJson("/api/coding-agents");
+    S.connect.coding = Array.isArray(now.lines) ? now : null;
+  } catch {
+    S.connect.coding = null; // an older service doesn't have the choice
   }
 }
 
@@ -82,6 +92,29 @@ function assistantGroup(switches) {
   return ["AI assistants", [...rows, ...switches], rows.length ? `${WHAT_THEY_READ} Your two switches above decide whether it may do more. A file that is changed is first copied beside itself, with the date.` : ""];
 }
 
+/* ---------- "I dictate to coding agents" ---------- */
+
+// Before the press it says what would change; after it, what did, and Undo puts that back.
+function codingRows() {
+  const now = S.connect.coding;
+  if (!now) return [];
+  const list = now.lines.length ? `<ul class="s said">${now.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` : "";
+  const button = (on, label, name) => `<button type="button" class="btn" data-action="connect-coding" data-on="${on}" data-focus="coding" aria-label="${name}"${S.connect.busy ? " disabled" : ""}>${label}</button>`;
+  const [detail, control] = now.on
+    ? [now.whole ? "On. This is what it changed. Mail and chat are as they were" : "You have changed some of this since. This is what it changed", button(false, "Undo", "Undo: I dictate to coding agents")]
+    : now.whole
+      ? ["Already set up: code, @ mentions and long pastes are all on there", '<span class="v ok">On</span>']
+      : ["This is what it would change. Mail and chat stay as they are, and so does any app you gave a mode by name", button(true, "Turn on", "Turn on: I dictate to coding agents")];
+  return [settingRow("coding-agents", "I dictate to coding agents", detail, control, { html: list + connectSaid("coding") })];
+}
+
+// Undo, here or with ⌘Z, and putting it on again change modes and a switch: all of them anew.
+const putCoding = (on) => async () => {
+  S.connect.coding = await sendJson("/api/coding-agents", "POST", { on });
+  S.modes = null;
+  await Promise.all([loadSettings(), loadModes()]);
+};
+
 /* ---------- setup's step ---------- */
 
 const noAssistants = () => Boolean(S.connect.assistants) && !assistantsHere().length;
@@ -93,12 +126,14 @@ function assistantsStatus() {
   return noAssistants() ? `None on ${where()}` : `${assistantsHere().length} found, optional`;
 }
 
+const codingHere = () => assistantsHere().some((one) => ["claude-code", "codex"].includes(one.id));
+
 function viewAssistants() {
   const settings = (label, id) => `<button type="button" class="link" data-page-link="settings" data-setting="${id}">${label}</button>`;
   let html;
   if (!S.connect.assistants) html = S.connect.unseen ? `<div class="plain">${lookAgain()}</div>` : '<p class="p">Looking for them…</p>';
   else if (noAssistants()) html = `<p class="p">Claude Code, Claude Desktop, Codex and Cursor can answer from your meetings. None of them is on ${where()}. When one is, connect it in ${settings(`${pageLabel("settings")}, Connections`, "AI assistants")}.</p>`;
-  else html = `<p class="p">Ask them “what did we decide about the launch?” and they look it up in Talkies. ${WHAT_THEY_READ} ${settings("What else they may do", "mcp_allow_changes")}</p><div class="plain">${assistantsHere().map(assistantRow).join("")}</div>`;
+  else html = `<p class="p">Ask them “what did we decide about the launch?” and they look it up in Talkies. ${WHAT_THEY_READ} ${settings("What else they may do", "mcp_allow_changes")}</p><div class="plain">${assistantsHere().map(assistantRow).join("")}</div>${codingHere() ? `<div class="plain">${codingRows().join("")}</div>` : ""}`;
   // The disk image comes without the command, and here is where to say so.
   const terminal = S.connect.terminal?.state === "ready" ? null : terminalGroup();
   paint("step-main", `${html}${terminal ? `<div class="plain">${terminal[1].join("")}</div>` : ""}`);
@@ -115,7 +150,7 @@ async function connectAction(action, target) {
     return;
   }
   const on = target.dataset.on === "true";
-  const id = action === "connect-terminal" ? "terminal" : target.dataset.id;
+  const id = { "connect-terminal": "terminal", "connect-coding": "coding" }[action] || target.dataset.id;
   Object.assign(c, { busy: id, said: {}, failed: "" });
   updatePage();
   try {
@@ -124,6 +159,10 @@ async function connectAction(action, target) {
       await send(on)();
       const [there, gone] = ["Put talkies in ~/.local/bin", "Took talkies out of ~/.local/bin"];
       did({ said: on ? there : gone, undone: on ? gone : there, back: send(!on), again: send(on) });
+    } else if (id === "coding") {
+      await putCoding(on)();
+      const [there, gone] = ["Set up for coding agents", "Put back as it was before"];
+      did({ said: on ? there : gone, undone: on ? gone : there, back: putCoding(!on), again: putCoding(on) });
     } else {
       const response = await sendJson("/api/connections/assistant", "POST", { id, on });
       takeConnections(response);

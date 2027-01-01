@@ -425,7 +425,7 @@ function viewModel() {
     const whole = model.state === "loading";
     const percent = whole ? 100 : model.percent;
     const left = whole ? "" : downloadLeft(model);
-    const detail = whole ? "Downloaded. Getting it ready." : `${sizeLabel(model.done) || "Starting"}${model.total ? ` of ${sizeLabel(model.total)}` : ""}${left ? `, ${left}` : ""}`;
+    const detail = whole ? "Downloaded. Getting it ready." : `${sizeLabel(model.done) || "Starting"}${model.total ? ` of ${sizeLabel(model.total)}` : ""}${left ? `, ${left}` : ""}${largerCopy(service.model_download)}`;
     html = `<p class="p">${whole ? "Loading" : "Downloading"} ${esc(model.target)} on ${where()}.</p>
       <div class="fetch"><span class="fetch-n">${percent}%</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${esc(detail)}"><i style="width:${percent}%"></i></span><span class="s">${esc(detail)}</span></div>
       <p class="p dim">${model.usable ? `You can keep dictating with ${esc(model.name)} in the meantime.` : "Continue with setup while this runs in the background. You’ll need the model for “Try it”."}</p>`;
