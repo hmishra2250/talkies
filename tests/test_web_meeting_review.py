@@ -244,3 +244,30 @@ return {rejected,error,nullSafe,calls:H.sent(endpoint).map(r=>r.body.do)};
     assert got["rejected"] and "meeting changed" in got["error"]
     assert got["nullSafe"]
     assert got["calls"] == ["options", "options"]
+
+
+def test_a_line_from_the_microphone_offers_the_user_and_sends_the_choice(tmp_path: Path) -> None:
+    got = run_page(
+        tmp_path,
+        REVIEW
+        + """
+const voices=[{value:'you',label:'You'},{value:'room-1',label:'Asha'}];
+segments[0].speaker='you'; segments[0].voice='room-1';
+H.routes[endpoint]=({body})=>body.do==='options'?{...options(0),voices}:{ok:true,item:{...item,shown:'v2'}};
+await openMeetingReview(item,[0]);
+const html=meetingReviewSheet.innerHTML;
+passageReview.voice='you';
+await applyPassageReview();
+const now=S.meeting.item;
+delete segments[0].voice;  // theirs now: the service says so, and that is no change meanwhile
+H.routes[endpoint]=({body})=>({...options(0),shown:now.shown,voices,voice:'you'});
+await openMeetingReview(now,[0]);
+return {html,sent:H.sent(endpoint).map(r=>r.body)[1],error:passageReview.error,
+  again:meetingReviewSheet.innerHTML};
+""",
+    )
+    assert '<option value="you" >You</option>' in got["html"]
+    assert got["sent"]["voice"] == "you"
+    assert got["error"] == ""
+    assert '<option value="you" selected>You</option>' in got["again"]
+    assert "Keep current attribution" not in got["again"]

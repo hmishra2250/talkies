@@ -16,11 +16,14 @@ from typing import Any
 
 from . import diarize, fixed_lines
 from .live import speaker_label
+from .live_speakers import NAME_COVERAGE, NAME_MARGIN, NAME_OVERLAP_SECONDS
 from .notefile import fingerprint, summary_before_change
 from .taking_back import CHANGED
 
 MOST = 10_000
 VOICE_FIXED = "voice_corrected"
+YOU = "you"  # the choice of the user themselves, who is none of a meeting's voices
+SAME_VOICE = 0.8  # how alike two analyses' prints of one person are, as diarize.carry_names
 _SLOT = "_review_slot"
 
 
@@ -42,12 +45,22 @@ def _track(segment: Mapping[str, Any]) -> str | None:
     )
 
 
+def voice_of(metadata: Mapping[str, Any], segment: Mapping[str, Any]) -> str:
+    """Who the passage is given to now, as one of its choices; "" when nobody is."""
+
+    if segment.get("voice"):
+        return str(segment["voice"])
+    own = segment.get("speaker") == "you" and not segment.get("attribution")
+    return YOU if own and not metadata.get("file") else ""
+
+
 def voice_choices(metadata: Mapping[str, Any], segment: Mapping[str, Any]) -> list[dict[str, str]]:
-    """Known voices on the passage's physical audio source, also used to validate a choice."""
+    """Who may have said the passage: the known voices on its physical audio source, and the
+    user for the microphone's. Also used to validate a choice."""
 
     voices = metadata.get("voices")
     if not isinstance(voices, dict):
-        return []
+        voices = {}
     source = _track(segment)
     # Imported mono meetings have no speaker side; only a single known physical source is safe.
     if source is None and not segment.get("speaker"):
@@ -67,11 +80,15 @@ def voice_choices(metadata: Mapping[str, Any], segment: Mapping[str, Any]) -> li
             ):
                 heard_on[line["voice"]].add(_track(line))
     choices = []
+    if source == "mic" and not metadata.get("file"):  # a file added is nobody's side
+        choices.append({"value": YOU, "label": speaker_label({"speaker": "you"})})
     for key, details in voices.items():
         if source not in heard_on[key] or not isinstance(details, dict):
             continue
         label = speaker_label({**segment, "voice": key}, voices) or key
         choices.append({"value": key, "label": label})
+    if [choice["value"] for choice in choices] == [YOU] == [voice_of(metadata, segment)]:
+        return []  # the user's own line, with nobody else to give it to
     return choices
 
 
@@ -147,12 +164,15 @@ def apply(
             choice["value"] for choice in voice_choices(metadata, segment)
         }:
             raise ValueError("Choose a known voice from the same recording source.")
+        said_by = None if voice == YOU else voice
         if (
             segment.get("heard") == "mic"
             or segment.get("speaker") == "mic"
             or (_track(segment) == "mic" and voice.startswith("them-"))
         ):
-            changed = diarize.from_microphone(changed, voice)
+            changed = diarize.from_microphone(changed, said_by)
+        elif said_by is None:
+            changed.pop("voice", None)
         else:
             changed["voice"] = voice
         changed.pop("attribution", None)
@@ -208,6 +228,58 @@ def for_analysis(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**line, _SLOT: index} for index, line in enumerate(lines)]
 
 
+def _same_as_before(
+    before: list[dict[str, Any]],
+    grouped: dict[int, list[dict[str, Any]]],
+    voices: dict[str, Any],
+    previous: dict[str, Any],
+    reserved: set[str],
+) -> dict[str, str]:
+    """Which of the new ``voices`` are the people the ``reserved`` ones were: by name, by
+    voiceprint, or, where there is none, by the lines both have, the corrected ones aside (the
+    same rule as live_speakers.carry_live_names). One each at most, the surest first."""
+
+    shared: dict[tuple[str, str], float] = {}
+    spoke: dict[str, float] = {}
+    for index, pieces in grouped.items():
+        if before[index].get(VOICE_FIXED):
+            continue
+        for piece in pieces:
+            old, new = str(before[index].get("voice") or ""), str(piece.get("voice") or "")
+            seconds = float(piece["end"]) - float(piece["start"])
+            shared[old, new] = shared.get((old, new), 0.0) + seconds
+            spoke[f"old {old}"] = spoke.get(f"old {old}", 0.0) + seconds
+            spoke[f"new {new}"] = spoke.get(f"new {new}", 0.0) + seconds
+
+    def by_lines(old: str, new: str) -> bool:
+        seconds = shared.get((old, new), 0.0)
+        rivals = [value for (a, b), value in shared.items() if (a == old) != (b == new)]
+        return (
+            seconds >= NAME_OVERLAP_SECONDS
+            and seconds >= NAME_COVERAGE * max(spoke[f"old {old}"], spoke[f"new {new}"])
+            and seconds >= NAME_MARGIN * max(rivals, default=0.0)
+        )
+
+    pairs: list[tuple[float, str, str]] = []
+    for old in reserved:
+        for new, details in voices.items():
+            if old.rsplit("-", 1)[0] != new.rsplit("-", 1)[0]:
+                continue
+            names = {str(one.get("name") or "").casefold() for one in (previous[old], details)}
+            prints = previous[old].get("embedding"), details.get("embedding")
+            if len(names) == 1 and "" not in names:
+                pairs.append((2.0, new, old))
+            elif all(prints):
+                pairs.append((diarize.similarity(*prints), new, old))
+            elif by_lines(old, new):
+                pairs.append((SAME_VOICE, new, old))
+    found: dict[str, str] = {}
+    for score, new, old in sorted(pairs, reverse=True):
+        if score >= SAME_VOICE and new not in found and old not in found.values():
+            found[new] = old
+    return found
+
+
 def keep_voices(
     before: list[dict[str, Any]],
     lines: list[dict[str, Any]],
@@ -219,7 +291,8 @@ def keep_voices(
     """Restore confirmed speaker choices without confusing newly numbered voices.
 
     Source positions survive diarization splits. A manually assigned line is retained exactly,
-    while the other lines may gain new labels. Reserved IDs keep the prior person's details.
+    while the other lines may gain new labels. Reserved IDs keep the prior person's details, and
+    a person found again keeps their ID on the other lines too.
     An analysis that loses this occurrence information cannot replace the saved transcript.
     """
 
@@ -232,6 +305,8 @@ def keep_voices(
     reserved: set[str] = set()
     for line in fixed.values():
         key = line.get("voice")
+        if key is None and line.get("speaker") == "you":
+            continue  # the user's own, whoever the others are
         if not isinstance(key, str) or not isinstance(previous.get(key), dict):
             raise ValueError(message)
         reserved.add(key)
@@ -244,8 +319,9 @@ def keep_voices(
     if any(not pieces for pieces in grouped.values()):
         raise ValueError(message)
     taken = set(voices) | reserved
-    renamed: dict[str, str] = {}
-    for key in sorted(voices.keys() & reserved):
+    renamed = _same_as_before(before, grouped, voices, previous, reserved)
+    again = {old: voices[new] for new, old in renamed.items()}
+    for key in sorted((voices.keys() & reserved) - renamed.keys()):
         prefix = key.rsplit("-", 1)[0]
         number = 1
         while (candidate := f"{prefix}-{number}") in taken:
@@ -253,7 +329,15 @@ def keep_voices(
         renamed[key] = candidate
         taken.add(candidate)
     kept = {renamed.get(key, key): details for key, details in voices.items()}
-    kept.update({key: previous[key] for key in reserved})
+    for key in reserved:
+        kept[key] = previous[key]
+        if key in again:  # heard afresh, and named as before
+            named_as = {
+                field: previous[key][field]
+                for field in ("name", "named_by", "match")
+                if previous[key].get("name") and field in previous[key]
+            }
+            kept[key] = {**again[key], **named_as}
     out = []
     for index, original in enumerate(before):
         if index in fixed:

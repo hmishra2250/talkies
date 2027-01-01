@@ -77,7 +77,7 @@ async function loadPassageOptions() {
     const line = view.item.metadata.segments[view.index];
     if (options.shown !== view.item.shown || options.index !== view.index || typeof options.review !== "string"
       || options.original !== line.text || options.start !== line.start || options.end !== line.end
-      || (options.voice || "") !== (line.voice || "")) throw new Error("The meeting changed. Reopen the passage to review it.");
+      || (options.voice === "you" ? "" : options.voice || "") !== (line.voice || "")) throw new Error("The meeting changed. Reopen the passage to review it.");
     view.options = options;
     view.text = options.original;
     view.suggestedBy = "";
@@ -112,7 +112,7 @@ function drawMeetingReview() {
     <div class="passage-controls">${select}<span class="note">${esc(clock(line.start))}–${esc(clock(line.end))}</span>${view.item.audio_path ? `<button type="button" class="btn" data-review="listen">${view.playing ? "Stop playback" : "Listen to passage"}</button>` : '<span class="note">Recording not retained. You can still correct the text.</span>'}</div>
     ${options ? `<div class="passage-compare"><section><h3>Saved words</h3><p dir="auto">${esc(options.original)}</p></section><label><span>Correction to apply</span><textarea class="field" rows="6" maxlength="10000" dir="auto" data-review-field="text" ${disabled}>${esc(view.text)}</textarea></label></div>
     <div class="passage-controls">${models}${voices}</div>${reasons}
-    ${options && view.voice !== (options.voice || "") ? '<p class="note">This changes one passage. Running speaker detection again can replace your choice.</p>' : ""}
+    ${options && view.voice !== (options.voice || "") ? '<p class="note">This changes one passage. Running speaker detection again keeps your choice for it.</p>' : ""}
     ${view.offered ? `<section class="passage-offer"><h3>New suggestion</h3><p dir="auto">${esc(view.offered)}</p><p class="note">Your current correction is kept above.</p><button type="button" class="btn" data-review="use-suggestion" ${disabled}>Replace correction with suggestion</button></section>` : ""}` : ""}
     <p class="note" role="${view.error ? "alert" : "status"}" data-part="passage-status">${view.suggestedBy ? `Suggestion from ${esc(view.suggestedBy)}. ` : ""}${esc(status)}</p></div>
     <div class="sh-foot"><div class="acts">${!options && !busy ? '<button type="button" class="btn" data-review="retry">Try again</button>' : ""}<button type="button" class="btn" data-review="close" ${busy === "apply" ? "disabled" : ""}>Cancel</button><button type="button" class="btn pri" data-review="apply" ${busy || !passageChanged(view) || !view.text.trim() ? "disabled" : ""}>Apply correction</button></div></div>`;

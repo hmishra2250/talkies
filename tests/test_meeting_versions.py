@@ -95,8 +95,12 @@ def meta_of(row):
     return json.loads(row["metadata_json"])
 
 
-def test_reanalysis_preserves_explicit_speaker_and_words_without_reusing_voice_id(meeting):
+@pytest.mark.parametrize("remember", [True, False])
+def test_reanalysis_preserves_explicit_speaker_and_words_without_reusing_voice_id(
+    meeting, remember
+):
     instance, number = meeting
+    instance.config.behavior.remember_voices = remember
     before = instance.store.get(number)
     passage_edit.apply(instance, before, 1, "Corrected answer.", "them-1")
     current = instance.store.get(number)
@@ -107,7 +111,11 @@ def test_reanalysis_preserves_explicit_speaker_and_words_without_reusing_voice_i
     after = meta(instance, number)
     assert after["segments"][1] == target
     assert after["voices"][target["voice"]]["name"] == "Alice"
-    assert after["segments"][0]["voice"] != target["voice"]
+    other = after["segments"][0]["voice"]
+    if remember:  # the voiceprint is Bob's, so it isn't the voice the line was given to
+        assert other != target["voice"] and after["voices"][other]["name"] == "Bob"
+    else:  # without voiceprints the line says it: still Alice's, and she stays one voice
+        assert other == target["voice"] and list(after["voices"]) == [other]
     assert "_review_slot" not in json.dumps(after)
     assert instance.store.get(number)["text"] == current["text"]
     assert after[fixed_lines.KEPT] == fixed_lines.fingerprint(current["text"])
@@ -284,7 +292,8 @@ def test_preserving_speaker_does_not_resurrect_cleared_voiceprint(meeting):
     )
     found = {"turns": [[0, 2, 9]], "voices": {"9": {"seconds": 60, "embedding": [0, 1]}}}
     assert instance._label_voices(number, found, None, None, time.perf_counter())["ok"]
-    assert "embedding" not in meta(instance, number)["voices"]["them-1"]
+    voices = meta(instance, number)["voices"]
+    assert [voice.get("embedding") for voice in voices.values()] == [[0, 1]]  # heard now
     assert instance.store.voice_samples() == []
 
 

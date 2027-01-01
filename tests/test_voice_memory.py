@@ -485,3 +485,26 @@ def test_a_person_forgotten_while_the_meeting_was_being_saved_is_marked_in_it(
     )
     assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
     assert instance.store.voice_samples("them") == []
+
+
+def test_a_corrected_line_does_not_stop_its_speaker_being_recognised(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    instance.name_voice("them-1", "Priya", _meeting_with_voices(instance))
+    meeting = _meeting_with_voices(instance)
+    lines = [
+        {"start": 0, "end": 60, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+        {"start": 60, "end": 120, "text": "Morning.", "speaker": "them", "voice": "them-2"},
+        {"start": 120, "end": 125, "text": "Yes.", "speaker": "them", "voice": "them-1"},
+    ]
+    lines[2]["voice_corrected"] = True
+    voices = {
+        "them-1": {"name": None, "seconds": 60, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 60, "embedding": [0.0, 1.0]},
+    }
+    instance.store.update_metadata(meeting, {"segments": lines, "voices": voices})
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    after = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert [line["voice"] for line in after["segments"]] == ["them-1", "them-2", "them-1"]
+    assert after["voices"]["them-1"]["name"] == "Priya"
+    assert after["voices"]["them-1"]["named_by"] == "voice"

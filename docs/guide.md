@@ -2226,7 +2226,8 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
 - **Review a passage.** Open a saved meeting's transcript and use the menu beside a paragraph
   to choose **Review passage**. An uncertain passage also has its own review button. Choose
   the timed line, listen if the audio is available, and edit the words or select a known
-  speaker from the same recording source. **Apply correction** updates just that line.
+  speaker from the same recording source. For a line from your microphone, **You** is one of
+  the choices. **Apply correction** updates just that line.
   Use **Undo** to restore it. Speaker analysis keeps the speaker you chose for that line.
   If it cannot match the corrected line safely, it leaves the transcript in place.
   Other lines may change speakers. Check existing write-ups after a correction.
