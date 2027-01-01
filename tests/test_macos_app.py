@@ -1510,12 +1510,15 @@ def test_fallback_ignores_old_draft_checks_after_a_replacement(controller, monke
 def test_retiring_stranded_supervisor_never_kills_or_races_a_replacement(
     tmp_path, monkeypatch, held
 ):
-    supervisor, spawned, _ = make_supervisor(tmp_path)
+    supervisor, spawned, clock = make_supervisor(tmp_path)
     supervisor.tick(daemon_reachable=False)
     monkeypatch.setattr(macos_app.one_service, "held", lambda: held)
     assert not supervisor.stop_restarting_if_absent()  # alive child may be starting
     assert not supervisor.stopping and not spawned[0].terminated
     spawned[0].code = 1
+    supervisor.next_start = clock.now + 8
+    assert not supervisor.stop_restarting_if_absent()  # the next try is already due
+    supervisor.next_start = clock.now
     retired = supervisor.stop_restarting_if_absent()
     assert retired is (held is False)
     assert supervisor.stopping is retired
@@ -1523,6 +1526,56 @@ def test_retiring_stranded_supervisor_never_kills_or_races_a_replacement(
     if retired:
         assert not supervisor.tick(daemon_reachable=False)
         assert len(spawned) == 1  # the poller cannot spawn after the final absence check
+
+
+@pytest.mark.parametrize("life", [1.0, 3.0])
+def test_a_service_that_keeps_crashing_is_still_retried(controller, monkeypatch, life) -> None:
+    """Its restarts come further and further apart: the menu stays, with the reason, until one
+    of them works."""
+
+    now, starts, quits = [0.0], [], []
+
+    class Service:
+        pid = None
+
+        def __init__(self, *_args, **_how) -> None:
+            self.at = now[0]
+            starts.append(self.at)
+            self.healthy = len(starts) == 6
+
+        def poll(self):
+            return None if self.healthy or now[0] - self.at < life else 1
+
+    supervisor = macos_app.DaemonSupervisor(["talkies"], popen=Service, clock=lambda: now[0])
+    monkeypatch.setattr(controller.core, "supervisor", supervisor)
+    monkeypatch.setattr(
+        controller.core, "_request", lambda *_args, **_how: {"ok": False, "unreachable": True}
+    )
+    monkeypatch.setattr(macos_app.why_not, "read", lambda: "The history file is damaged")
+    monkeypatch.setattr(
+        macos_app.one_service,
+        "held",
+        lambda: supervisor.alive and now[0] - supervisor.process.at >= 0.3,
+    )
+    monkeypatch.setattr(macos_app.time, "monotonic", lambda: now[0])
+    check = controller.checkWindowEngine.__func__
+    cells = dict(zip(check.__code__.co_freevars, check.__closure__, strict=True))
+    monkeypatch.setattr(
+        cells["nsapp"],
+        "cell_contents",
+        lambda: SimpleNamespace(terminate_=lambda _sender: quits.append(now[0])),
+    )
+    reasons = set()
+    while now[0] < 90:
+        controller.core.poll_once()
+        now[0] += 0.25
+        controller.checkWindowEngine()
+        if controller.engine_missing:
+            reasons.add(controller.menuState().why)
+        now[0] += 0.25
+    assert quits == [] and not supervisor.stopping
+    assert len(starts) == 6 and supervisor.alive and not controller.engine_missing
+    assert reasons == {"The history file is damaged"}
 
 
 def test_lost_engine_hides_live_panel_without_a_fallback_window(controller, monkeypatch):

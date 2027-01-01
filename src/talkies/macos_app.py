@@ -675,6 +675,8 @@ class DaemonSupervisor:
         with self._lock:
             if self.alive or one_service.held() is not False:
                 return False
+            if self._clock() < self.next_start:
+                return False  # it keeps crashing, and the next try is already due
             self.stopping = True
             return True
 
@@ -2059,7 +2061,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         @objc.python_method
         def menuState(self):
-            return _state("stopped") if self.engine_missing else self.core.state()
+            if not self.engine_missing:
+                return self.core.state()
+            return _state("stopped", why=str(self.core.status.get("why") or ""))
 
         @objc.python_method
         def menuItems(self):
@@ -2571,8 +2575,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     if event == "close" and one_service.held() is False:
                         if self.window is not None:
                             self.window.close()
-                        # Normal restart backoff is 1s. After the 4s grace a previously-live
-                        # owner with no child must not keep pretending the engine is there.
+                        # A previously-live owner with no child and no restart to come must not
+                        # keep pretending the engine is there.
                         if self.engine_seen and self.core.supervisor.stop_restarting_if_absent():
                             LOG.warning("Engine stayed stopped; closing its stranded menu app")
                             nsapp().terminate_(None)
