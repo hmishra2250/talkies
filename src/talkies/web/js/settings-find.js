@@ -47,6 +47,7 @@ const SETTING_WORDS = {
   return_finishes: "enter submit send hands-free shift finish key",
   spoken_edits: "command voice undo delete change scratch spoken",
   spoken_commands: "punctuation comma full stop period new line",
+  "coding-agents": "claude code codex cursor terminal editor developer programming prompt spoken code mentions readable paste",
   spoken_code: "camel snake case programming developer",
   spoken_numbers: "digits port version developer",
   hide_words_in_menu: "menu bar privacy screen sharing hidden recent",

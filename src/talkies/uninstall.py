@@ -52,6 +52,7 @@ NAMES = {
         "calls",
         "chat-sessions",
         "chats",
+        "coding-agents",
         "collections",
         "config",
         "dashboard-port",

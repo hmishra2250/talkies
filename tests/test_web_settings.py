@@ -84,6 +84,8 @@ H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 5, by_status: { past
 H.routes["/api/left"] = () => ({ ok: true, left: 0, since: "2026-12-01T00:00:00Z" });
 H.routes["/api/update"] = () => ({ ok: true, update: { state: "idle", build: "0.2.1" } });
 H.routes["/api/recording-folders"] = () => ({ ok: true, folders: [] });
+H.routes["/api/coding-agents"] = () => ({ ok: true, on: false, whole: false,
+  lines: ["A new mode"] });
 H.routes["/api/connections"] = () => ({ ok: true,
   terminal: { state: "ready", path: "~/.local/bin/talkies", ours: false },
   assistants: ["claude-code", "claude-desktop", "codex", "cursor"]

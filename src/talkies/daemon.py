@@ -124,6 +124,7 @@ from .audio import (
 from .call_signs import CallSigns, side_quiet
 from .callwatch import CallWatch, Retries
 from .cleanup import CleanupProfile
+from .coding_choice import CodingChoice
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -1187,6 +1188,7 @@ class TalkiesService:
         self._typed: Typed | None = None  # what a spoken edit would change
         self._held: landing.Held | None = None  # a dictation the pill asks where to paste
         self.modes = ServiceModes(self)
+        self.coding = CodingChoice(self)
         self.panel = Panel(self)
         self.look = LookOver(self)
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
@@ -11051,6 +11053,8 @@ class TalkiesService:
                     add_kind=str(request.get("add_kind") or ""),
                     remove_kind=str(request.get("remove_kind") or ""),
                 )
+            if command == "dictate_to_agents":  # Settings' and setup's one choice
+                return self.coding.switch(request.get("on") is True)
             if command == "remove_mode":
                 return self.modes.update(str(request.get("name") or ""), None)
             if command == "remove_named_transform":
@@ -11225,7 +11229,8 @@ class TalkiesService:
             if request.get("source") == "hotkey":  # nobody else would tell the user
                 self._say_now({"kind": "info", "message": str(exc)})
             return {"ok": False, "error": str(exc)}
-        if command in {"set_option", "set_mode", "remove_mode"} and isinstance(exc, ValueError):
+        checked = {"set_option", "set_mode", "remove_mode", "dictate_to_agents"}
+        if command in checked and isinstance(exc, ValueError):
             # A value Settings checks and refuses (out of range, not on this computer): the
             # window shows why; nothing went wrong in the service.
             LOG.info("Setting refused: %s", exc)

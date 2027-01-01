@@ -1794,6 +1794,7 @@ html[data-skin] .sw[aria-checked="true"] { background: var(--on); }
 .more-i:hover, .more-i[aria-expanded="true"] { color: var(--accInk); }
 .fr .s.set-more, .fr .s.said { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fr .s.said { margin-top: 4px; }
+.fr ul.said { margin-bottom: 0; padding-left: 18px; }
 .grp > .to-run { margin: 0 16px; }
 .grp:has(> .to-run:last-child) { padding-bottom: 12px; }
 .fr .s.set-more { margin-top: 4px; padding-left: 8px; box-shadow: inset 2px 0 0 var(--hair); color: var(--ink2); }

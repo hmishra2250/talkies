@@ -870,6 +870,21 @@ starts, and the music too if that is within 5 minutes.
   "use tabs, no, I mean spaces" are written as said.
 - Set `behavior.paste = false` for clipboard-only operation.
 
+### Dictating to coding agents
+
+**I dictate to coding agents** (Settings › Cleanup, and setup's **Connect your assistants** step
+when Claude Code or Codex is on the computer) turns on three things in one go, which are off to begin
+with: [code said aloud](#spoken-code) is written as code, files become
+[@ mentions](#names-from-your-projects), and a long dictation is pasted into a terminal in
+[pieces you can read](#where-your-words-go). The first two go into a new mode, **Coding agents**, for
+terminals, code editors and coding agents. It is otherwise as the mode those apps had, so mail and
+chat don't change, and neither does an app you gave a mode by name. The row lists what it would change
+before you press **Turn on** and what it changed after, and **Undo** puts that back, also after a
+restart. If you have edited the new mode by then, Undo keeps it and only stops it applying by itself.
+It isn't needed for an agent to read your meetings, which is
+[connecting it](mcp.md). @ mentions still need a folder you allowed, and a
+misheard flag is still misheard: read a command before you run it.
+
 ### Spoken code
 
 Code said aloud is written as code in the Exact cleanup, and in your own cleanup when you turn on
