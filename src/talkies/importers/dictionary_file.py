@@ -101,9 +101,14 @@ def read(path: Path, left: Left) -> Settings:
 _DRAGON = "@version=plato"  # the first line of a list made for Dragon
 
 
+# Two backslashes may also begin a shared folder's path, which is what to write: "team,\\host".
+_SAID_AS = re.compile(r"[^\s\\,;:\"']\\\\[^\s\\]")
+
+
 def _is_dragon(text: str, suffix: str) -> bool:
-    # Two backslashes in a CSV may be a shared folder's path, which is what to write.
-    return text.lstrip().casefold().startswith(_DRAGON) or (suffix == ".txt" and "\\\\" in text)
+    if text.lstrip().casefold().startswith(_DRAGON):
+        return True
+    return suffix == ".txt" and _SAID_AS.search(text) is not None
 
 
 def _from_dragon(text: str, out: Settings) -> None:

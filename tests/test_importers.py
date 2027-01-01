@@ -973,6 +973,17 @@ def test_a_spreadsheet_works_nothing_out_in_a_dictionary_somebody_else_shared(
         ("a.txt", "MB\\\\megabyte\nZetta\n", ["Zetta"], {"megabyte": "MB"}),
         ("a.csv", "share,\\\\host\\docs\n", [], {"share": "\\\\host\\docs"}),
         (
+            "a.txt",
+            'team share,\\\\host\\docs\nold share,"\\\\host\\old"\nacme corp,Acme Corp.\n',
+            [],
+            {
+                "team share": "\\\\host\\docs",
+                "old share": "\\\\host\\old",
+                "acme corp": "Acme Corp.",
+            },
+        ),
+        ("a.txt", "share\t\\\\host\\docs\n", [], {"share": "\\\\host\\docs"}),
+        (
             "a.json",
             ["Zetta", {"word": "Ada"}, ["zeta", "Zetta"]],
             ["Zetta", "Ada"],
