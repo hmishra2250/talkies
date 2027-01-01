@@ -18,6 +18,36 @@ Only committed words and replacements form the saved result. The foreground prev
 a growing file separately and shows a short, revisable tail. It never replaces a saved draft.
 Use a synthetic or public WAV for tests because the diagnostic prints recognized speech.
 
+## Limits of the pinned source
+
+The source pinned in `sources.json` predates fixes that upstream merged on 1 January 2027.
+With it, a clip of about one second can return no words, the first word after a sentence can
+be lost, and long sound without words can use more and more memory. The iPhone app stops a
+draft or preview when less than 300 MB is left to it, so the recorder keeps running. The saved
+recording is not affected by any of these.
+
+Revision `82df8aaa266baacd80f54f80459028dd24e55b31` contains the fixes. Of the files listed
+in `sources.json` only these differ, and the C header is unchanged:
+
+| File | SHA-256 |
+| --- | --- |
+| `src/file.rs` | `4bf9c5f4dd4ed0929f7fea995fa19e551e056d09cbaa37acc27302e5bb241b88` |
+| `src/model.rs` | `6722eedbeea4b898db950e3206e13d3ea64d3616c85bd2bc83e57813c3b0f14b` |
+| `src/session.rs` | `6127a2d5a219568f2c8b6fa99046f0512b6373faa74b0d261d82afd190e3c0e1` |
+| `src/text.rs` | `d6a6efc8849daacac4c781c9feeaad2f6a7080c06b3ed573cb8eb38a2f73117a` |
+
+To move, change the revision and those hashes in `sources.json` and the revision in
+`THIRD_PARTY_NOTICES.txt`. Then, before and after the move:
+
+1. Build `--target macos` and run `mobile/ios/TinySupport/test.sh`. Build `--target android`
+   and run `test-engine.cjs`, which needs speech longer than a second and 40 characters of text.
+2. Count empty drafts for public or synthetic clips cut to 0.5, 1 and 1.5 seconds.
+3. Record peak memory for two minutes of a looped 60 ms voiced sound and for an hour of silence.
+
+Talkies does not call TinyASR's language detection (`tinylid_*`). An
+[open upstream report](https://github.com/dkaraush/tinyasr/issues/176) describes a buffer
+overflow there. Keep it unused until that is settled.
+
 ## Android WebView compatibility
 
 This packages TinyASR as a single-threaded SIMD128 WebAssembly module with no host imports.

@@ -3,6 +3,9 @@ import Foundation
 #if TALKIES_TINYASR
 import CTinyASR
 #endif
+#if os(iOS)
+import os
+#endif
 
 /// Native drafts release the bundled model after each request.
 @MainActor
@@ -64,6 +67,26 @@ final class TinyASRCancellation: @unchecked Sendable {
     var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
     func cancel() { lock.lock(); stopped = true; lock.unlock() }
     func check() throws { if cancelled { throw CancellationError() } }
+}
+
+/// Long sound without words can make the engine keep growing until iOS ends the whole app.
+enum TinyASRMemory {
+    static let reserve = 300 * 1_024 * 1_024
+
+    static func check(available: Int? = remaining()) throws {
+        guard let available, available < reserve else { return }
+        throw TinyASRFailure("There was not enough memory to keep transcribing. Your recording is not affected.")
+    }
+
+    /// Nil where the system gives no answer, as on a Mac or a simulator.
+    static func remaining() -> Int? {
+        #if os(iOS)
+        let bytes = os_proc_available_memory()
+        return bytes > 0 ? bytes : nil
+        #else
+        return nil
+        #endif
+    }
 }
 
 /// Final words and interim words have separate lifetimes. Replace applies to all final words.
@@ -154,6 +177,7 @@ final class TinyASRSession {
               samples.allSatisfy({ $0.isFinite && $0 >= -1 && $0 <= 1 }) else {
             throw TinyASRFailure("TinyASR needs up to one second of finite mono 16 kHz samples per update.")
         }
+        try TinyASRMemory.check()
         let response = samples.withUnsafeBufferPointer { tinyasr_session_push(session, $0.baseAddress, $0.count) }
         try consume(response)
         return events.preview

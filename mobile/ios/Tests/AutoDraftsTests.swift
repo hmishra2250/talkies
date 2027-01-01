@@ -76,6 +76,10 @@ struct AutoDraftsTests {
     static func main() async throws {
         try check(AutoDrafts.preferredLanguage(locale: Locale(identifier: "uk_UA")) == "uk", "Supported locale")
         try check(AutoDrafts.preferredLanguage(locale: Locale(identifier: "de_DE")) == "en", "Supported default")
+        do { try TinyASRMemory.check(available: 200 * 1_024 * 1_024); try check(false, "Stop before iOS ends the app") }
+        catch is TinyASRFailure { checks += 1 }
+        try TinyASRMemory.check(available: 900 * 1_024 * 1_024)
+        try TinyASRMemory.check(available: nil)
         do {
             let h = try DraftHarness(enabled: false); defer { h.clean() }
             let clip = try h.clip()
