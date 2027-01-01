@@ -117,6 +117,10 @@ struct Home: View {
             .onChange(of: automaticDrafts) { _, _ in updateDrafts() }
             .onChange(of: capture.busy) { _, _ in updateDrafts() }
             .onChange(of: drafts.revision) { _, _ in reload() }
+            .onChange(of: drafts.workingClipID) { _, clip in
+                // Auto-lock would stop the draft and start it again from the beginning.
+                UIApplication.shared.isIdleTimerDisabled = clip != nil
+            }
             .onReceive(NotificationCenter.default.publisher(for: .talkiesWatchLibraryChanged)) { change in
                 reload()
                 if let saved = change.object as? URL { drafts.enqueue(saved) }
@@ -154,6 +158,7 @@ struct Home: View {
             .onDisappear {
                 recorderVisible = false
                 drafts.configure(visible: false, recording: capture.recording || capture.busy)
+                UIApplication.shared.isIdleTimerDisabled = false
                 captions.stop()
             }
             .tint(accent)
@@ -161,7 +166,7 @@ struct Home: View {
     }
 
     private func updateDrafts() {
-        drafts.configure(visible: recorderVisible && scenePhase == .active,
+        drafts.configure(visible: AutoDrafts.visible(recorder: recorderVisible, inBackground: scenePhase == .background),
                          recording: capture.recording || capture.busy)
     }
 

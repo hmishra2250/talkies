@@ -132,6 +132,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             guard attempt == currentAttempt else { return }
             guard !Task.isCancelled else {
                 busy = false
+                AutoDrafts.shared.recordingDidNotStart()
                 return
             }
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
@@ -183,6 +184,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         } catch {
             end(interrupted: true, explanation: "Could not start recording. \(error.localizedDescription)")
             feedback.haptic(.error)
+            AutoDrafts.shared.recordingDidNotStart()
         }
     }
 
@@ -194,6 +196,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             RecordingActivity.shared.stop()
             if busy { message = "Recording cancelled before it started." }
             busy = false
+            AutoDrafts.shared.recordingDidNotStart()
             return
         }
         if recording && !pendingInterrupted { pendingManualStop = true }

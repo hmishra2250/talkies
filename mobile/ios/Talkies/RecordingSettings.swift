@@ -52,7 +52,7 @@ struct RecordingSettings: View {
                     } header: {
                         Text("After recording")
                     } footer: {
-                        Text("TinyASR drafts new recordings up to one hour on this iPhone while the recorder is open. Turning this off cancels pending drafts. Audio and saved edits stay in your library.")
+                        Text("TinyASR drafts new recordings up to one hour on this iPhone while the recorder is open, and keeps the screen awake. Locking the phone or leaving the recorder starts the current draft again later. Turning this off cancels pending drafts. Audio and saved edits stay in your library.")
                     }
                 }
 

@@ -1,12 +1,14 @@
 import Combine
 import Foundation
 
-/// Opt-in drafts for newly saved recordings. Queue contents stay in this process only.
+/// Opt-in drafts for newly saved recordings. Waiting file names survive a restart of the app.
 @MainActor
 final class AutoDrafts: ObservableObject {
     static let shared = AutoDrafts()
     static let enabledKey = "autoDraftsEnabled"
     static let languageKey = "autoDraftLanguage"
+    static let pendingKey = "autoDraftPending"
+    static let startedKey = "autoDraftStarted"
     static let languages = ["en", "ru", "uk"]
 
     typealias Completion = (Result<String, Error>) -> Void
@@ -22,7 +24,8 @@ final class AutoDrafts: ObservableObject {
     private let save: (Clip, String) throws -> Bool
     private let recognize: Recognize
     private let cancelRecognition: () -> Void
-    private var pending: [URL] = []
+    /// File names, because iOS can move the app's folder between launches.
+    private var pending: [String] = []
     private var active: Clip?
     private var activeLanguage: String?
     private var visible = false
@@ -50,12 +53,22 @@ final class AutoDrafts: ObservableObject {
             }
             self.cancelRecognition = { engine.cancel() }
         }
+        pending = defaults.stringArray(forKey: Self.pendingKey) ?? []
+        // The app ended in the middle of this draft. Retrying could end it at every launch.
+        if let started = defaults.string(forKey: Self.startedKey) {
+            pending.removeAll { $0 == started }
+            remember()
+            message = "The last automatic draft was cut short. Open the recording to make a draft."
+        }
     }
 
     static func preferredLanguage(locale: Locale = .current) -> String {
         let language = locale.language.languageCode?.identifier ?? "en"
         return languages.contains(language) ? language : "en"
     }
+
+    /// Control Center or a notification only covers the screen. Leaving the app pauses drafts.
+    static func visible(recorder: Bool, inBackground: Bool) -> Bool { recorder && !inBackground }
 
     /// Call on visibility, recording and setting changes. A background pause resumes on return.
     func configure(visible: Bool, recording: Bool) {
@@ -73,21 +86,27 @@ final class AutoDrafts: ObservableObject {
         pause()
     }
 
+    /// A failed or cancelled start can end before any screen update calls configure.
+    func recordingDidNotStart() {
+        recording = false
+        schedule()
+    }
+
     /// Called only after a manual stop has successfully published its saved WAV.
     func enqueue(_ savedURL: URL) {
         guard enabled, available(), Self.languages.contains(language), savedURL.isFileURL else { return }
-        let url = savedURL.resolvingSymlinksInPath().standardizedFileURL
-        guard active?.url.resolvingSymlinksInPath().standardizedFileURL != url,
-              !pending.contains(url) else { return }
-        pending.append(url)
+        let name = savedURL.lastPathComponent
+        guard active?.url.lastPathComponent != name, !pending.contains(name) else { return }
+        pending.append(name)
+        remember()
         schedule()
     }
 
     /// Opening an editor or deleting a clip cancels its pending automatic work.
     func cancel(clipID: String? = nil) {
         if let clipID {
-            pending.removeAll { $0.lastPathComponent.hasSuffix("_\(clipID).wav") }
-            if active?.id != clipID { return }
+            pending.removeAll { $0.hasSuffix("_\(clipID).wav") }
+            if active?.id != clipID { remember(); return }
         } else {
             pending.removeAll()
         }
@@ -108,13 +127,18 @@ final class AutoDrafts: ObservableObject {
         active = nil
         activeLanguage = nil
         workingClipID = nil
+        remember()
+    }
+
+    /// Keep unfinished work, and note which clip is being read in case the app is ended.
+    private func remember() {
+        let started = active?.url.lastPathComponent
+        defaults.set([started].compactMap { $0 } + pending, forKey: Self.pendingKey)
+        defaults.set(started, forKey: Self.startedKey)
     }
 
     private func pause() {
-        if let clip = active {
-            let url = clip.url.resolvingSymlinksInPath().standardizedFileURL
-            if !pending.contains(url) { pending.insert(url, at: 0) }
-        }
+        if let name = active?.url.lastPathComponent, !pending.contains(name) { pending.insert(name, at: 0) }
         invalidate()
         message = nil
     }
@@ -135,10 +159,11 @@ final class AutoDrafts: ObservableObject {
     private func startNext() {
         guard enabled, visible, !recording, available(), active == nil,
               Self.languages.contains(language) else { return }
+        defer { remember() }
         while !pending.isEmpty {
-            let url = pending.removeFirst()
+            let name = pending.removeFirst()
             do {
-                guard let clip = try list().first(where: { $0.url.resolvingSymlinksInPath().standardizedFileURL == url }),
+                guard let clip = try list().first(where: { $0.url.lastPathComponent == name }),
                       clip.transcript.isEmpty, clip.metadataWarning == nil,
                       !clip.interrupted, clip.duration > 0, clip.duration <= 3_600 else { continue }
                 active = clip
@@ -162,6 +187,7 @@ final class AutoDrafts: ObservableObject {
         active = nil
         activeLanguage = nil
         workingClipID = nil
+        remember()
         defer { schedule() }
         guard enabled, visible, !recording else { return }
         switch result {

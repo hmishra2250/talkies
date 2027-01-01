@@ -18,6 +18,11 @@ final class DraftHarness {
         try Library.useDirectoryForTests(root)
         if enabled { defaults.set(true, forKey: AutoDrafts.enabledKey) }
         defaults.set("en", forKey: AutoDrafts.languageKey)
+        relaunch()
+    }
+
+    /// A new process starts with only what the last one saved.
+    func relaunch() {
         queue = AutoDrafts(defaults: defaults, available: { [weak self] in self?.available == true },
                            recognize: { [weak self] _, language, completion in
                                self?.languages.append(language)
@@ -183,8 +188,59 @@ struct AutoDraftsTests {
             h.queue.configure(visible: true, recording: false); await drain()
             try check(try h.text(clip) == "" && h.callbacks.count == 1, "Disable clears queue and stale results")
         }
+        try await pausesAndRestarts()
         try await exclusionsAndQueue()
         print("AutoDraftsTests passed \(checks) checks")
+    }
+
+    static func pausesAndRestarts() async throws {
+        do {
+            let h = try DraftHarness(); defer { h.clean() }
+            let clip = try h.clip()
+            func scene(background: Bool) async {
+                h.queue.configure(visible: AutoDrafts.visible(recorder: true, inBackground: background), recording: false)
+                await drain()
+            }
+            await scene(background: false); h.queue.enqueue(clip.url); await drain()
+            await scene(background: false)
+            try check(h.callbacks.count == 1, "Control Center keeps the running draft")
+            await scene(background: true); await scene(background: false)
+            try check(h.callbacks.count == 2, "Leaving the app restarts the draft")
+            try check(!AutoDrafts.visible(recorder: false, inBackground: false), "Another screen pauses drafts")
+        }
+        do {
+            let h = try DraftHarness(); defer { h.clean() }
+            let clip = try h.clip()
+            h.queue.configure(visible: true, recording: false); h.queue.enqueue(clip.url); await drain()
+            h.queue.recordingWillStart(); h.queue.recordingDidNotStart(); await drain()
+            try check(h.callbacks.count == 2, "Failed start resumes drafts without a screen update")
+            h.queue.configure(visible: false, recording: false)
+            h.queue.recordingWillStart(); h.queue.recordingDidNotStart(); await drain()
+            try check(h.callbacks.count == 2, "Failed start off screen does not draft")
+        }
+        do {
+            let h = try DraftHarness(); defer { h.clean() }
+            let first = try h.clip(); let second = try h.clip()
+            h.queue.configure(visible: true, recording: false)
+            h.queue.enqueue(first.url); h.queue.enqueue(second.url); await drain()
+            h.queue.configure(visible: false, recording: false)
+            h.relaunch(); h.queue.configure(visible: true, recording: false); await drain()
+            try check(h.callbacks.count == 2 && h.queue.workingClipID == first.id, "A closed app resumes its queue in order")
+            h.callbacks[1](.success("First")); await drain()
+            try check(h.queue.workingClipID == second.id, "Every waiting clip is kept")
+            h.relaunch()
+            try check(h.queue.message?.isEmpty == false, "Explain a draft that ended the app")
+            h.queue.configure(visible: true, recording: false); await drain()
+            try check(h.callbacks.count == 3, "A draft that ended the app is not retried at each launch")
+            h.queue.enqueue(second.url); await drain(); h.callbacks[3](.success("Second")); await drain()
+            h.relaunch(); h.queue.configure(visible: true, recording: false); await drain()
+            try check(h.callbacks.count == 4 && h.queue.message == nil, "Finished work is not repeated")
+            let third = try h.clip()
+            h.queue.configure(visible: false, recording: false); h.queue.enqueue(third.url)
+            h.queue.cancel(clipID: third.id)
+            h.relaunch(); h.queue.configure(visible: true, recording: false); await drain()
+            try check(h.callbacks.count == 4, "A cancelled clip stays cancelled after a restart")
+        }
     }
 
     static func exclusionsAndQueue() async throws {
