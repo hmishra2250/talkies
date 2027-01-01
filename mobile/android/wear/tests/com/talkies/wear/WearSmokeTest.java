@@ -24,6 +24,13 @@ import static org.robolectric.Shadows.shadowOf;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class WearSmokeTest {
  @Before public void reset(){CaptureService.recording=false;CaptureService.busy=false;CaptureService.elapsedMs=0;CaptureService.message=null;}
+ private static void addFilesApp(){
+  ComponentName files=new ComponentName("com.example.files","com.example.files.Save");
+  IntentFilter f=new IntentFilter(Intent.ACTION_CREATE_DOCUMENT);f.addCategory(Intent.CATEGORY_OPENABLE);f.addCategory(Intent.CATEGORY_DEFAULT);
+  try{f.addDataType("audio/wav");}catch(IntentFilter.MalformedMimeTypeException e){throw new AssertionError(e);}
+  shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).addActivityIfNotPresent(files);
+  shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).addIntentFilterForActivity(files,f);
+ }
  private static TextView find(View v,String s){
   if(v instanceof TextView&&((TextView)v).getText().toString().equals(s))return(TextView)v;
   if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++){TextView f=find(((ViewGroup)v).getChildAt(i),s);if(f!=null)return f;}
@@ -53,7 +60,20 @@ public class WearSmokeTest {
    waitFor(c.get(),"Record").performClick();waitFor(c.get(),"Unlock your watch, then tap Record.");assertFalse(CaptureService.busy);
   }
  }
+ @Test public void watchWithoutExportSaysSoBeforeTheFirstRecording()throws Exception{
+  shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+  try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+   waitFor(c.get(),"Record").performClick();AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(d);
+   assertEquals("Recordings stay on this watch",shadowOf(d).getTitle().toString());assertFalse(CaptureService.busy);
+   d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();shadowOf(Looper.getMainLooper()).idle();assertFalse(CaptureService.busy);
+   waitFor(c.get(),"Record").performClick();ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+   shadowOf(Looper.getMainLooper()).idle();assertTrue("The same press goes on to record",CaptureService.busy);
+   CaptureService.busy=false;ShadowAlertDialog.reset();shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));waitFor(c.get(),"Record").performClick();
+   assertNull("Said once",ShadowAlertDialog.getLatestAlertDialog());assertTrue(CaptureService.busy);
+  }
+ }
  @Test public void intentionalPressStartsOnceAndSecondCancelsPreparation()throws Exception{
+  addFilesApp();
   shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
   try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
    waitFor(c.get(),"Record").performClick();assertTrue(CaptureService.busy);

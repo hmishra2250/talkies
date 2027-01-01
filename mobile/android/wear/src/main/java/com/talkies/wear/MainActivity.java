@@ -119,8 +119,23 @@ public final class MainActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MICROPHONE); return;
         }
+        if (!canExport() && !getPreferences(MODE_PRIVATE).getBoolean("no_export_seen", false)) {
+            // Learning this after twenty minutes of talking is too late.
+            new AlertDialog.Builder(this).setTitle("Recordings stay on this watch")
+                    .setMessage("No app on this watch can export them, and Talkies can't send them to your phone. "
+                            + "You can play them here.")
+                    .setNegativeButton("Not now", null).setPositiveButton("Record anyway", (dialog, which) -> {
+                        getPreferences(MODE_PRIVATE).edit().putBoolean("no_export_seen", true).apply();
+                        toggleRecording();
+                    }).show();
+            return;
+        }
         stopPlayback(); result = null; CaptureService.start(this); update();
     }
+    private Intent exportIntent() {
+        return new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav");
+    }
+    private boolean canExport() { return exportIntent().resolveActivity(getPackageManager()) != null; }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
         if (request == MICROPHONE) result = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED
@@ -194,8 +209,7 @@ public final class MainActivity extends Activity {
         export.setOnClickListener(view -> {
             stopPlayback(); exportSource = clip.file;
             try {
-                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav")
+                startActivityForResult(exportIntent()
                         .putExtra(Intent.EXTRA_TITLE, clip.file.getName()), EXPORT);
             } catch (ActivityNotFoundException failure) {
                 status.setText("No file export app on this watch. The WAV is kept. Developer builds support ADB export.");
