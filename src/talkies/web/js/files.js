@@ -41,7 +41,7 @@ function fileState(job) {
 function fileText(job) {
   const share = fileProgress(job);
   const bar = share === null ? "" : `<span class="meter" role="progressbar" aria-label="${esc(job.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${share}"><i style="width:${share}%"></i></span>`;
-  return `<span class="say">${esc(job.name)}</span><span class="app-n">${esc(fileState(job))}</span>${bar}`;
+  return `<span class="say">${esc(job.name)}</span><span class="app-n">${esc(fileState(job))}${job.private && FILE_WORKING.includes(job.state) ? " · Private" : ""}</span>${bar}`;
 }
 
 function fileRow(job) {

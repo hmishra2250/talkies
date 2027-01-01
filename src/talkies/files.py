@@ -53,10 +53,12 @@ BLOCK_BYTES = 1024 * 1024
 STALL_SECONDS = 60.0  # a file announced and not sent, or stopped half way, is given up
 KEPT_JOBS = 30  # finished ones listed until dismissed, the oldest dropped first
 
-_PHONE_NAME = re.compile(
+_PHONE_EXPORT = (
     r"Talkies_([0-9]{8}T[0-9]{6}Z)_"
     r"(?i:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-    r"(?: (?:[0-9]+|[(][0-9]+[)]))?[.]wav"  # Files and AirDrop can number duplicate names.
+)
+_PHONE_NAME = re.compile(
+    _PHONE_EXPORT + r"(?: (?:[0-9]+|[(][0-9]+[)]))?[.]wav"  # Files and AirDrop number duplicates.
 )
 
 
@@ -80,6 +82,13 @@ class FileError(ValueError):
 
 class _Cancelled(BaseException):
     """Not an Exception: the transcript keeps what it has heard when a part of it fails."""
+
+
+def from_phone(name: str) -> bool:
+    """Whether the native phone apps exported it. It stays private however it was copied or
+    converted since: "… copy.wav", "Copy of …", "… (1).m4a"."""
+
+    return re.search(_PHONE_EXPORT, name, re.IGNORECASE) is not None
 
 
 def phone_recording_time(name: str) -> datetime | None:
@@ -121,6 +130,10 @@ class Job:
             return "Phone recording"
         return Path(self.name).stem.strip() or self.name
 
+    @property
+    def private(self) -> bool:
+        return bool(self.inbox_sha256) or self.phone
+
     def check(self) -> None:
         if self.cancelled.is_set():
             raise _Cancelled
@@ -140,6 +153,7 @@ class Job:
             "transcript_id": self.transcript_id,
             "error": self.error,
             "can_cancel": self.state in CANCELLABLE,
+            "private": self.private,
         }
 
 
@@ -209,7 +223,7 @@ class FileJobs:
         path = self.folder / f"{key}{suffix if re.fullmatch(r'[.][a-z0-9]{1,5}', suffix) else ''}"
         name = label or "Recording"
         # Clock skew can invalidate a timestamp without revoking the privacy default.
-        phone = _PHONE_NAME.fullmatch(name) is not None
+        phone = from_phone(name)
         job = Job(
             key, name, size, path, inbox_sha256=inbox_sha256,
             made=phone_recording_time(name) or made, phone=phone,
@@ -554,7 +568,7 @@ def _keep(
     metadata = {
         "file": file,
         **({"inbox_sha256": job.inbox_sha256} if job.inbox_sha256 else {}),
-        **({"private": True} if job.inbox_sha256 or job.phone else {}),
+        **({"private": True} if job.private else {}),
         "title": job.title,
         "segments": segments,
         "model": model,

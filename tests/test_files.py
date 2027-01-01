@@ -546,6 +546,27 @@ def test_only_valid_native_phone_export_times_override_the_clock(name):
     assert files.phone_recording_time(name) is None
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 copy.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310 (copy).wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310-1.wav",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.WAV",
+        "Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.m4a",
+        "Copy of Talkies_20260305T111000Z_e3494821-df91-4c8b-bb58-e0b05a9f8310.wav",
+    ],
+)
+def test_a_copied_or_converted_phone_recording_stays_private(talkies, name):
+    from talkies.store import is_private
+
+    done = finished(talkies, add(talkies, name))
+    assert done["state"] == "done" and done["private"]
+    assert is_private(talkies.store.get(done["transcript_id"]))
+    other = finished(talkies, add(talkies, "Talkies_notes.wav"))
+    assert not other["private"] and not is_private(talkies.store.get(other["transcript_id"]))
+
+
 def test_phone_upload_prefers_valid_embedded_time(talkies, monkeypatch):
     from datetime import datetime
 
