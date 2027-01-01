@@ -90,7 +90,13 @@ _PARTS = re.compile(r"[,;:–—]\s|\b(?:and|but|although|while|then|so|if)\b", 
 _STAMP = re.compile(r"\s*[\[(](\d{1,2}(?::\d{2}){1,2})[\])]")
 _QUOTATION = re.compile(r'“([^”]+)”|"([^"]+)"')
 _OWNER = re.compile(r"^([^\W\d_][\w.'’-]*(?: [^\W\d_][\w.'’-]*){0,2}):\s+(?=\S)")
-UNNAMED = re.compile(r"(?:them|in the room|(?:speaker|room) \d+|mic|)", re.IGNORECASE)
+# As live.speaker_label writes those nobody has named, or nobody could tell apart.
+UNNAMED = re.compile(
+    r"(?:them|in the room|(?:speaker|room) \d+|mic"
+    r"|(?:overlapping voices|speaker unclear)(?: \((?:call|mic)\))?|)",
+    re.IGNORECASE,
+)
+MAYBE_YOU = ("Mic", "Overlapping voices (mic)", "Speaker unclear (mic)")  # the user, perhaps
 _YOU = {"you", "me", "i", "myself"}
 
 
@@ -1321,13 +1327,14 @@ class Transcript:
 
     def _maybe_you(self, claim: _Claim, first: int, last: int) -> bool:
         """Whether "Mic" says there that they'll do it, and nobody else does: whoever the user's
-        microphone heard while the call was silent, so it may be the user."""
+        microphone heard while the call was silent, or over or beside somebody else, so it may be
+        the user."""
 
         said = self.said[first : last + 1]
         return any(
-            piece.speaker == "Mic" and _COMMITS.search(_plain(piece.text)) for piece in said
+            piece.speaker in MAYBE_YOU and _COMMITS.search(_plain(piece.text)) for piece in said
         ) and not any(
-            piece.speaker not in ("You", "Mic") and self._takes(piece, claim, {"you"})
+            piece.speaker not in ("You", *MAYBE_YOU) and self._takes(piece, claim, {"you"})
             for piece in said
         )
 

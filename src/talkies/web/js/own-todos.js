@@ -118,13 +118,14 @@ const ownAsk = {
 const OPENS = /^(?:(?:yeah|yes|yep|ok|okay|so|and|but|right|sure|well|great|then|no|alright|perfect|cool|thanks|um|uh)\b[,.]?\s+)+/i;
 const ASKED = /^(?:can|could|will|would) you (?:please |just )?(.+)/i;
 const PROMISED = /^(?:I['’]ll|I will|I['’]m going to|I am going to|I can|let me|we['’]ll|we will) (?:just |then |also )?(.+)/i;
-const NOBODY = /^(?:mic|in the room)?$/i;
+const NOBODY = /^(?:mic|in the room|(?:overlapping voices|speaker unclear)(?: \((?:call|mic)\))?)?$/i;
 
 // A paragraph as a to-do: its first sentence that promises or asks for something, else its longest,
 // said as a thing to do, with the time of the lines it is in. What somebody else said they would
 // do begins with their name; what they asked for is the user's.
 function asTodo(lines, segments, who) {
-  const mine = segments[lines[0].n].speaker === "you";
+  const line = segments[lines[0].n];
+  const mine = line.speaker === "you" && !line.voice && !speakerAttribution(line); // not somebody beside them
   const whole = lines.map((line) => line.text).join(" ");
   const said = (whole.match(/[^.!?]+[.!?]*\s*/g) || [whole]).map((one) => ({ one, plain: one.trim().replace(OPENS, "").replace(/[\s.!?…]+$/, "") }));
   const longest = said.reduce((best, { plain }, i) => (plain.length > said[best].plain.length ? i : best), 0);

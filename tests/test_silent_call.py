@@ -354,7 +354,11 @@ def test_assistants_are_told_who_mic_is() -> None:
     for text in told("mic"):
         assert '"Mic" is whoever' in text and "perhaps somebody else" in text
     for text in told("you"):
-        assert "Mic" not in text
+        assert "Mic" not in text and "Speaker unclear" not in text
+    lines = [{"start": 0, "end": 4, "text": TASK, "speaker": "them", "attribution": "overlap"}]
+    view = chat.MeetingView(title="Sync", started_at=None, live=False, segments=lines)
+    for text in (companion.build_context(lines, started_at=None).text, chat._header(view)):
+        assert '"Overlapping voices" and "Speaker unclear" are not names' in text
 
 
 # ---- who the microphone heard ------------------------------------------------------------------

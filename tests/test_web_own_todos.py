@@ -87,12 +87,19 @@ const made = (text, who = "Priya Raman", speaker = "them") => asTodo(
 const long = [{ start: 0, end: 4, speaker: "you", text: "Lovely. That is all I had." },
   { start: 5, end: 9, speaker: "you", text: "OK, I'll find the five people." },
   { start: 9, end: 12, speaker: "you", text: "Thanks." }];
+const promised = (about, text = "I'll send the contract tomorrow.") => asTodo([{ n: 0, text }],
+  [{ start: 3, end: 8, text, ...about }],
+  speakerLabel(about, { "room-1": { name: "Asha Rao" } })).text;
 return {
   mine: made("Yes, so I'll find the five people. I still have a list.", "You", "you"),
   theirs: made("I will send the draft on Friday."),
   asked: made("Could you please send me the numbers?"),
   unnamed: made("I'll find them.", "Speaker 3"),
   other: made("Right. The export drops every attachment."),
+  room: promised({ speaker: "you", voice: "room-1" }),
+  roomAsked: promised({ speaker: "you", voice: "room-1" }, "Could you send me the numbers?"),
+  unclear: ["you", "mic", "them"].flatMap((speaker) => ["overlap", "uncertain"]
+    .map((attribution) => promised({ speaker, attribution }))),
   moment: asTodo(long.map((line, n) => ({ n, text: line.text })), long, "You"),
 };
 """,
@@ -103,6 +110,9 @@ return {
         "asked": "Send Priya the numbers",
         "unnamed": "Speaker 3: find them",
         "other": "The export drops every attachment",
+        "room": "Asha: send the contract tomorrow",
+        "roomAsked": "Send Asha the numbers",
+        "unclear": ["Send the contract tomorrow"] * 6,
         "moment": {"text": "Find the five people", "start": 5, "end": 9},
     }
 

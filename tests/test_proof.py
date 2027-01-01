@@ -7,6 +7,7 @@ import pytest
 from proof_meetings import HELD_OUT, TUNED, Meeting
 
 from talkies import proof
+from talkies.live import speaker_label
 
 
 def row_of(
@@ -251,6 +252,30 @@ def test_a_voice_without_a_name_is_never_proof_of_whose_it_is() -> None:
     # It isn't the user's voice, though.
     mine = line.replace("Priya", "You")
     assert not proof.Transcript(pieces).prove(mine, kind="actions").places
+
+
+NOBODYS = [
+    speaker_label({"speaker": speaker, "attribution": attribution})
+    for speaker in ("them", "you", "mic", "")
+    for attribution in ("overlap", "uncertain", None)
+    if attribution or speaker not in ("you", "")
+]
+
+
+@pytest.mark.parametrize("label", NOBODYS)
+def test_a_line_nobody_could_be_given_is_still_the_source_to_check(label: str) -> None:
+    said = [
+        proof.Piece("The venue is booked for the spring.", 0.0, 4.0, "You"),
+        proof.Piece("I'll send the pricing spreadsheet to the client on Friday.", 4.0, 9.0, label),
+    ]
+    text = said[1].text
+    line = "Priya: send the pricing spreadsheet to the client on Friday"
+    found = proof.Transcript(said, people={"Priya"}).prove(line, kind="actions")
+    assert [turn.text for place in found.places for turn in place.turns] == [text]
+    assert not found.sure
+    # On the microphone it may be the user's own.
+    mine = proof.Transcript(said).prove(line.replace("Priya", "You"), kind="actions")
+    assert bool(mine.places) == (label in proof.MAYBE_YOU) and not mine.sure
 
 
 # A write-up's lines -------------------------------------------------------------------------------

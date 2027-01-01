@@ -229,6 +229,11 @@ def build_context(
             ' "Mic" is whoever my microphone heard while the call was silent: perhaps me, perhaps'
             " somebody else."
         )
+    if any(item.get("attribution") and not item.get("voice") for item in items):
+        lines[0] += (
+            ' "Overlapping voices" and "Speaker unclear" are not names: who spoke there, on the'
+            " call or on my microphone (mic), could not be told."
+        )
     if notes.strip():
         lines += ["", "My own notes so far:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]
     lines += ["", "<transcript>", body or "(nothing transcribed yet)", "</transcript>"]

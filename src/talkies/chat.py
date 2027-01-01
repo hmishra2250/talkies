@@ -169,6 +169,11 @@ def _header(view: MeetingView) -> str:
             ' "Mic" is whoever the user\'s microphone heard while the call was silent: perhaps the '
             "user, perhaps somebody else."
         )
+    if any(s.get("attribution") and not s.get("voice") for s in view.segments):
+        line += (
+            ' "Overlapping voices" and "Speaker unclear" are not names: who spoke there, on the '
+            "call or on the user's microphone (mic), could not be told."
+        )
     return line
 
 

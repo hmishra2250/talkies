@@ -57,6 +57,7 @@ from . import (
     outcomes,
     own_todos,
     pauses,
+    proof,
     questions,
     typed,
     words,
@@ -2465,7 +2466,9 @@ def _is_yours(item: outcomes.Item, names: set[str], others: set[str]) -> bool:
     "Mic" may be the user (live.SPEAKER_NAMES): given with that name on it, to be judged."""
 
     if not item.text:
-        return item.heard == "taken on" and bool(item.line and item.line.speaker in ("You", "Mic"))
+        return item.heard == "taken on" and bool(
+            item.line and item.line.speaker in ("You", *proof.MAYBE_YOU)
+        )
     text = f"{item.owner}: {item.text}" if item.owner else item.text
     owner = meeting_recall.whose(text, names, others)
     return owner == meeting_recall.YOU or (item.added and owner != meeting_recall.OTHERS)
