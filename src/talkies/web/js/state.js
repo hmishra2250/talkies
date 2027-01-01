@@ -85,6 +85,7 @@ const S = {
   // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
   // service said it had when they were fetched.
   appLearned: [],
+  appLearnedRefused: 0, // how many fixes aren't to be suggested again
   appLearnedRevision: null, // the service's learned_revision the list was loaded at
   appLearnedLoading: false,
   // The folders whose projects' names dictation may use, and the one to ask about

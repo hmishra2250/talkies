@@ -411,6 +411,12 @@ async function onClick(event) {
     case "app-learn-dismiss":
       await answerAppLearned(Number(target.dataset.index), action === "app-learn-add", target.dataset.list);
       break;
+    case "app-learn-never":
+      await answerAppLearned(Number(target.dataset.index), false, "", true);
+      break;
+    case "app-learn-again":
+      await offerAppLearnedAgain();
+      break;
     case "learn-dismiss":
       S.learned = null;
       updateHistory();

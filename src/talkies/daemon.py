@@ -9369,6 +9369,10 @@ class TalkiesService:
         if said is not None:
             pairs = [pair for pair in pairs if pair["heard"] in said]
         pairs = modes.offered(pairs, lists)
+        wanted = [pair for pair in pairs if not self.unwanted(pair)]
+        skipped["not wanted again"] += len(pairs) - len(wanted)
+        skipped += Counter()  # without those that are none
+        pairs = wanted
         added = []
         with self._learned_lock:
             if not self._learning_valid_locked(transcript_id, source):
@@ -9434,14 +9438,33 @@ class TalkiesService:
 
     def learned(self) -> dict[str, Any]:
         with self._learned_lock:
-            return {"ok": True, "suggestions": [dict(item) for item in self._learned]}
+            return {
+                "ok": True,
+                "suggestions": [dict(item) for item in self._learned],
+                "refused": len(self.dictionary_offers.refused_fixes()),
+            }
+
+    def unwanted(self, pair: Mapping[str, Any]) -> bool:
+        """Whether the user said not to suggest this fix again, for the same dictionaries."""
+
+        fix = [str(pair["heard"]).casefold(), pair["written"], *pair.get("lists", [""])]
+        return fix in self.dictionary_offers.refused_fixes()
+
+    def offer_learned_again(self) -> dict[str, Any]:
+        """Fixes the user didn't want suggested again may be, the next time they make them."""
+
+        self.dictionary_offers.offer_fixes_again()
+        return self.learned()
 
     def dismiss_learned(
-        self, heard: str, written: str, lists: list[str] | None = None
+        self, heard: str, written: str, lists: list[str] | None = None, *, never: bool = False
     ) -> dict[str, Any]:
         """A suggestion answered: added to a dictionary, or not wanted. ``lists``: those it was
-        offered for; the same word fixed for another client is a suggestion of its own."""
+        offered for; the same word fixed for another client is a suggestion of its own.
+        ``never``: nor is it when they make the same fix again; else that is asked about anew."""
 
+        if never and heard and written:
+            self.dictionary_offers.refuse_fix(heard, written, [""] if lists is None else lists)
         with self._learned_lock:
             self._learned = [
                 item
@@ -11027,11 +11050,14 @@ class TalkiesService:
             if command == "misspelled":
                 return self.dictionary_offers.command(request)
             if command == "dismiss_learned":
+                if request.get("again") is True:
+                    return self.offer_learned_again()
                 lists = request.get("lists")
                 return self.dismiss_learned(
                     str(request.get("heard", "")),
                     str(request.get("written", "")),
                     lists if isinstance(lists, list) else None,
+                    never=request.get("never") is True,
                 )
             if command == "set_replacement":
                 return self.update_replacement(

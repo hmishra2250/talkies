@@ -898,6 +898,7 @@ async function loadAppLearned(revision) {
   try {
     const response = await getJson("/api/learned");
     S.appLearned = response.suggestions || [];
+    S.appLearnedRefused = response.refused || 0;
     S.appLearnedRevision = revision;
   } catch {
     /* busy: the next status tries again */
@@ -935,24 +936,45 @@ function learnQuestion(pairs) {
 
 const learnRow = (pair) => `learn-row${learnLists(pair).length > 1 ? " many" : ""}`;
 
-// The suggestions from fixes made in apps (all of them, or one dictation's), with Add and Not now.
+// The suggestions from fixes made in apps (all of them, or one dictation's): Add, Not now (asked
+// again when the same fix is made again) and Don't suggest again.
 function appLearnedCard(transcriptId = null) {
   const shown = S.appLearned.map((pair, i) => [pair, i]).filter(([pair]) => transcriptId === null || pair.transcript_id === transcriptId);
   if (!shown.length) return "";
   const rows = shown
-    .map(([pair, i]) => `<div class="${learnRow(pair)}"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0">${learnAdd(pair, "app-learn-add", i)}<button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
+    .map(([pair, i]) => `<div class="${learnRow(pair)}"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0">${learnAdd(pair, "app-learn-add", i)}<button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button><button type="button" class="link" data-action="app-learn-never" data-index="${i}">Don’t suggest again</button></span></div>`)
     .join("");
   return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. ${learnQuestion(shown.map(([pair]) => pair))}</p>${rows}</div>`;
 }
 
-async function answerAppLearned(index, add, list = "") {
+// On the Dictionary page, for a change of mind.
+function appRefusedNote() {
+  const count = S.appLearnedRefused;
+  return count ? `<div class="side-note"><p class="note">You asked not to be offered ${fmt(count)} ${count === 1 ? "fix" : "fixes"} again. <button type="button" class="link" data-action="app-learn-again">Offer ${count === 1 ? "it" : "them"} again</button></p></div>` : "";
+}
+
+async function offerAppLearnedAgain() {
+  try {
+    const response = await sendJson("/api/learned/dismiss", "POST", { again: true });
+    S.appLearned = response.suggestions || [];
+    S.appLearnedRefused = response.refused || 0;
+    showToast("Talkies will ask when you make the same fix again");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  if (S.page === "dictionary") updateDictionary();
+}
+
+async function answerAppLearned(index, add, list = "", never = false) {
   const pair = S.appLearned[index];
   if (!pair) return;
   if (add && !(await updateReplacement(pair.heard, pair.written, list))) return;
   try {
-    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written, lists: learnLists(pair) });
+    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written, lists: learnLists(pair), ...(never ? { never } : {}) });
     S.appLearned = response.suggestions || [];
-  } catch {
+    S.appLearnedRefused = response.refused || 0;
+  } catch (error) {
+    if (never) return showToast(error.message, "error"); // not said to be kept when it isn't
     S.appLearned = S.appLearned.filter((p) => p !== pair);
   }
   if (S.page === "dictionary") updateDictionary();

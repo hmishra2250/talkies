@@ -5,6 +5,8 @@ adds what they accept. It looks when the page is opened, and at most once a day 
 so that it can say that there is something to answer (not when "Learns from your fixes" is off).
 Nothing is added without a click.
 
+It also keeps which fixes the user doesn't want offered again ("Don't suggest again", daemon.py).
+
 What was turned down is kept in a private file on this computer, with when Talkies last looked. The
 names it has told the user about are kept there as digests: History can be deleted, and nothing from
 it should stay behind that the user didn't answer. The log gets counts and never a word.
@@ -304,6 +306,24 @@ class DictionaryOffers:
             refused += [word for word in map(squashed, words) if word and word not in refused]
             self._write({**kept, "refused": refused[-REFUSED_KEPT:]})
 
+    def refuse_fix(self, heard: str, written: str, lists: Iterable[str]) -> None:
+        """A fix made in an app that isn't to be offered for these dictionaries again."""
+
+        fix = [heard.casefold(), written, *lists]
+        with self._lock:
+            kept = self._read()
+            fixes = [each for each in kept.get("fixes") or () if each != fix]
+            self._write({**kept, "fixes": [*fixes, fix][-REFUSED_KEPT:]})
+
+    def refused_fixes(self) -> list[list[str]]:
+        """Each as [heard, written, dictionary, ...]."""
+
+        return self._read().get("fixes") or []
+
+    def offer_fixes_again(self) -> None:
+        with self._lock:
+            self._write({**self._read(), "fixes": []})
+
     def _change(self, **values: object) -> None:
         with self._lock:
             self._write({**self._read(), **values})
@@ -316,7 +336,8 @@ class DictionaryOffers:
                     key: value
                     for key, value in kept.items()
                     if isinstance(
-                        value, list if key in ("refused", "told", "added") else (int, float)
+                        value,
+                        list if key in ("refused", "told", "added", "fixes") else (int, float),
                     )
                 }
         return {}

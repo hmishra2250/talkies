@@ -1741,8 +1741,10 @@ move to another field or app, the next dictation starts, or a minute has passed.
 dictation between the text that was around it, also in the box a coding agent draws in a terminal,
 and compares the two as it does when you [fix a word](#cancel-undo-and-corrections) in History. What
 you fixed is offered in a notification that names no word ("Add a word to your dictionary?"), and
-with **Add** or **Not now** on the Dictionary page and on that item in History. Turning the switch
-off, or starting another recording, ends the watch at once.
+with **Add** or **Not now** on the Dictionary page and on that item in History. After **Not now**
+it is offered again when you next make the same fix; after **Don’t suggest again** it isn’t, until
+you press **Offer them again** on the Dictionary page. Turning the switch off, or starting another
+recording, ends the watch at once.
 
 Only the dictation is compared; the rest of the field is read to find it and never kept, logged or
 sent, and neither is your edited text. Password fields are never read. A dictation you sent with
@@ -3148,7 +3150,7 @@ uses the model at once, without a restart.
 | Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
 | Meeting chats; the empty folder each chat's CLI runs in | `~/.local/state/talkies/chats/`; `~/.local/state/talkies/chat-sessions/` |
 | Names from the projects you allow (0600); the folders asked about | `~/.local/state/talkies/projects/`; `~/.local/state/talkies/project-folders.json` |
-| Misspelled names you turned down (0600) | `~/.local/state/talkies/dictionary-offers.json` |
+| Misspelled names and fixes you turned down (0600) | `~/.local/state/talkies/dictionary-offers.json` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
 | How big the window's text is (Linux) | `~/.local/state/talkies/text-size` |
 | How far setup got | `~/.local/state/talkies/setup.json` |

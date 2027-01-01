@@ -687,7 +687,8 @@ class _DashboardContext:
         pairs = learn_corrections(
             before, after, replacements, vocabulary_terms(prompt, replacements)
         )
-        return modes.offered(pairs, lists)
+        unwanted = getattr(self.target, "unwanted", lambda _pair: False)
+        return [pair for pair in modes.offered(pairs, lists) if not unwanted(pair)]
 
     def set_status(self, transcript_id: int, status: str) -> dict[str, object]:
         if status not in VALID_STATUSES:
@@ -1758,7 +1759,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({**answer, "settings": context.settings()})
                 return
             if parsed.path == "/api/learned/dismiss":
-                # A suggestion from a fix made in another app, answered: added, or not now.
+                # A suggestion from a fix made in another app, answered: added, not now, or never
+                # ("again" takes every never back).
                 payload = self._read_json()
                 self._send_json(
                     self.server.context.service_call(
@@ -1767,6 +1769,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                             "heard": str(payload.get("heard") or ""),
                             "written": str(payload.get("written") or ""),
                             "lists": payload.get("lists"),
+                            "never": payload.get("never") is True,
+                            "again": payload.get("again") is True,
                         }
                     )
                 )
