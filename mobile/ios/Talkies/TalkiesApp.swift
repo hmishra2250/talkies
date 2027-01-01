@@ -9,7 +9,7 @@ struct TalkiesApp: App {
         do {
             try Library.recover()
         } catch {
-            Capture.shared.message = "Couldn’t recover every recording. Originals are kept on this phone. \(error.localizedDescription)"
+            Capture.shared.message = "Couldn’t recover every recording. Share or delete what is left under Unfinished recordings. \(error.localizedDescription)"
         }
         _ = RecordingActivity.shared
         WatchInbox.shared.start()

@@ -90,6 +90,10 @@ struct LibraryTests {
         try Data().write(to: zero)
         try rejects({ try Library.recover() }, "report nonempty unrecoverable recording")
         try check(FileManager.default.fileExists(atPath: damaged.path), "preserve damaged source")
+        let stuck = try Library.unreadable()
+        try check(stuck.count == 1 && stuck[0].url.lastPathComponent == damaged.lastPathComponent && stuck[0].bytes == 13,
+                  "a source that failed recovery can be reached")
+        try check(try Data(contentsOf: stuck[0].url) == ascii("not wave data"), "listing leaves the source unchanged")
         try check(!FileManager.default.fileExists(atPath: empty.path), "remove recording with no audio")
         try check(!FileManager.default.fileExists(atPath: zero.path), "remove zero-byte recording")
         let emptyWithMetadata = try Library.begin()
@@ -151,6 +155,27 @@ struct LibraryTests {
         try check(!FileManager.default.fileExists(atPath: sidecar.path), "explicit deletion removes corrupt metadata")
         try check(!FileManager.default.fileExists(atPath: recovered.url.path), "explicit deletion removes affected audio")
         try check(try Library.list().isEmpty, "delete damaged metadata recording normally")
+
+        try FileManager.default.removeItem(at: link)
+        let source = try Library.begin()
+        try wav().write(to: source)
+        let spoiled = try Library.finish(source, interrupted: false)
+        try check(try Library.unreadable().count == 1, "a healthy saved clip is not reported")
+        let healthy = UnreadableRecording(url: spoiled, date: try Library.list()[0].date, bytes: try Data(contentsOf: spoiled).count)
+        try rejects({ try Library.discard(healthy) }, "discard refuses a playable recording")
+        try wav().write(to: source)
+        try check(try Library.unreadable().count == 1, "a source already saved is not reported twice")
+        try ascii("damaged later").write(to: spoiled)
+        try check(try Library.list().isEmpty && Library.unreadable().count == 3, "a saved clip that stops opening is reported")
+        let saved2 = try Library.unreadable().first(where: { $0.url.lastPathComponent == spoiled.lastPathComponent
+            && $0.url.deletingLastPathComponent().lastPathComponent == "Saved" })!
+        try Library.discard(saved2)
+        try check(try Data(contentsOf: source) == wav(), "discarding a damaged copy keeps the good source")
+        try rejects({ try Library.recover() }, "damaged source still reported before it is discarded")
+        try check(try Library.list().count == 1, "the good source is recovered")
+        for item in try Library.unreadable() { try Library.discard(item) }
+        try Library.recover()
+        try check(try Library.unreadable().isEmpty && Library.list().count == 1, "recovery stops failing once the source is discarded")
         print("LibraryTests passed \(checks) checks")
     }
 }

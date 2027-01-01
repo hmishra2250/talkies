@@ -9,6 +9,8 @@ struct Home: View {
     @Environment(\.openURL) private var openURL
     @AppStorage("hasSeenRecordingIntroduction") private var hasSeenIntroduction = false
     @State private var clips: [Clip] = []
+    @State private var unreadable: [UnreadableRecording] = []
+    @State private var discarding: UnreadableRecording?
     @State private var search = ""
     @State private var libraryError: String?
     @State private var showingHelp = false
@@ -63,6 +65,9 @@ struct Home: View {
                                 }
                                 .frame(minHeight: 44)
                             }
+                        }
+                        if !unreadable.isEmpty && !capture.recording && !capture.busy && !capture.needsSaveRetry {
+                            unfinished
                         }
                         library
                     }
@@ -323,6 +328,41 @@ struct Home: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var unfinished: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Unfinished recordings", systemImage: "exclamationmark.circle").font(.headline)
+            Text("Talkies kept these files but could not add them to your recordings. It tries again each time it starts. You can share a file to try another app, or delete it.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(unreadable) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                    Text(Int64(item.bytes), format: .byteCount(style: .file))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 20) {
+                        ShareLink(item: item.url) { Text("Share file") }
+                        Button("Delete", role: .destructive) { discarding = item }
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+        .confirmationDialog("Delete this unfinished recording?", isPresented: Binding(
+            get: { discarding != nil }, set: { if !$0 { discarding = nil } }
+        ), titleVisibility: .visible, presenting: discarding) { item in
+            Button("Delete file", role: .destructive) {
+                do { try Library.discard(item) }
+                catch { capture.message = error.localizedDescription }
+                reload()
+            }
+        } message: { _ in Text("If you have no other copy, its audio cannot be brought back.") }
+    }
+
     private var library: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
@@ -548,6 +588,8 @@ struct Home: View {
         do {
             clips = try Library.list()
             libraryError = nil
+            // The live recording is also an unfinished file.
+            if !capture.recording && !capture.busy && !capture.needsSaveRetry { unreadable = (try? Library.unreadable()) ?? [] }
         } catch {
             libraryError = error.localizedDescription
         }

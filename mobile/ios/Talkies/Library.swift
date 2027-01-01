@@ -23,6 +23,14 @@ struct Clip: Identifiable, Equatable {
     }
 }
 
+/// Kept audio that cannot be listed as a clip, so the user can still copy or remove it.
+struct UnreadableRecording: Identifiable, Equatable {
+    var id: String { url.path }
+    let url: URL
+    let date: Date
+    let bytes: Int
+}
+
 /// The recording remains in Pending until both its playable copy and metadata are saved.
 /// All operations are serialized, including reads, so a screen refresh cannot observe a half save.
 enum Library {
@@ -148,6 +156,38 @@ enum Library {
                     )
                 }
                 .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+        }
+    }
+
+    /// Files that failed recovery or whose saved audio is damaged. Call only while not recording.
+    static func unreadable() throws -> [UnreadableRecording] {
+        try locked {
+            let folders = try directories()
+            func files(_ folder: URL, _ stuck: (URL) -> Bool) throws -> [UnreadableRecording] {
+                try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).compactMap { file in
+                    guard let identity = identity(file), stuck(file) else { return nil }
+                    let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                    guard values?.isRegularFile == true, values?.isSymbolicLink != true,
+                          let bytes = values?.fileSize, bytes > 0 else { return nil }
+                    return UnreadableRecording(url: file, date: identity.date, bytes: bytes)
+                }
+            }
+            // A pending file can outlive its own successful save. That one is already in the list.
+            let pending = try files(folders.pending) {
+                (try? waveInfo(folders.saved.appendingPathComponent($0.lastPathComponent))) == nil
+            }
+            let saved = try files(folders.saved) { (try? waveInfo($0)) == nil }
+            return (pending + saved).sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+        }
+    }
+
+    /// Remove one file the user chose. Another copy with the same identity is left alone.
+    static func discard(_ recording: UnreadableRecording) throws {
+        try locked {
+            guard try unreadable().contains(recording) else { throw Failure.outsideLibrary }
+            try manager.removeItem(at: recording.url)
+            let sidecar = metadataURL(recording.url)
+            if manager.fileExists(atPath: sidecar.path) { try manager.removeItem(at: sidecar) }
         }
     }
 
