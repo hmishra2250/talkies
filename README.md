@@ -46,14 +46,20 @@
   with a GTK window (or your browser) on Ubuntu and Debian with GNOME, on Xorg or Wayland. The
   same pages on both.
 - **Made for talking to coding agents.** In a project you allow, "auth provider dot tsx" is written
-  `AuthProvider.tsx`, as that project spells it. "Port eighty eighty" is port 8080. The Exact mode
-  writes "dash dash dry run" as `--dry-run` and leaves out nothing but "um" and "uh". Copy a line
-  while you talk and it goes in below your words; think aloud for two minutes, and
-  [look it over](docs/guide.md#look-it-over) before the agent gets it. ⌃⌘J goes to the agent that
-  has waited longest for you. An assistant such as Claude Code can read your dictations, voice notes
-  and meetings through [MCP](docs/mcp.md), if you connect it.
+  `AuthProvider.tsx`, as that project spells it, in a terminal as well as in an editor. "Port eighty
+  eighty" is port 8080. The Exact mode writes "dash dash dry run" as `--dry-run` and leaves out
+  nothing but "um" and "uh". Copy a line while you talk and it goes in below your words; think aloud
+  for two minutes, and [look it over](docs/guide.md#look-it-over) before the agent gets it. ⌃⌘J goes
+  to the agent that has waited longest for you. An assistant such as Claude Code can read your
+  dictations, voice notes and meetings through [MCP](docs/mcp.md), if you connect it.
 - **You can hear that it's true.** Every decision and to-do in a write-up plays the moment it rests
-  on, and one nothing was found for says so.
+  on, and one nothing was found for says so. The recording of a meeting stays on your computer until
+  you delete it, unless you choose a shorter time, so you can play any line again.
+- **A failed transcription keeps the recording.** It waits in History with its sound: press **Try
+  again**.
+- **Music keeps its quality.** With **Automatic**, the choice on a new install, Talkies listens
+  through the computer's own microphone rather than a Bluetooth headset's, which would make
+  everything you hear sound like a phone call.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
   past meetings, write-ups, a personal dictionary, and per-app styles.
 
@@ -80,11 +86,13 @@ words or copy a formatted version while keeping the original.
 
 ### Meetings with speakers
 
-Record a Zoom, Teams or Meet call without a bot. The transcript appears live; afterwards the
-people on the call are told apart by voice, on this computer, and you name them once. The words
-light up as you listen, and each voice has its own lane. If you turn it on, your calendar names
-the meeting, offers to join and record it a minute before, and briefs you beforehand on earlier
-decisions and open to-dos.
+Record a Zoom, Teams or Meet call. No bot joins it, and Talkies doesn't upload the recording. Tell
+people that you are recording. The transcript appears live; afterwards the people on the call are
+told apart by voice, on this computer, and you name them. With their permission you can turn on
+**Remember voices across meetings**: somebody you named is then recognised in later calls, and in
+recordings you add as files. The words light up as you listen, and each voice has its own lane. If
+you turn it on, your calendar names the meeting, offers to join and record it a minute before, and
+briefs you beforehand on earlier decisions and open to-dos.
 
 </td>
 </tr>
@@ -99,8 +107,10 @@ decisions and open to-dos.
 
 A summary, decisions and to-dos from a template (general, standup, 1:1, interview, customer call,
 or one you write), by a model on your computer, or by Claude Code or Codex if you choose them.
-Press a line to hear where it was said. To-dos know when they are due ("by Thursday"). **Share**
-shows the notes as the other person will read them: copy, email, or a PDF on a Mac.
+Press a line to hear where it was said. To-dos know whose they are and when they are due ("by
+Thursday"). **Share** shows the notes as the other person will read them: copy, email, or a PDF on a
+Mac. A line that nothing said in the meeting supports is marked **No source found**, for you alone,
+so you can leave it out.
 
 </td>
 <td valign="top">
@@ -733,6 +743,16 @@ Open **Help** (⌘K, "help"; on a Mac also in the Help menu). It looks at the mi
 permissions, the speech model and what became of your last dictation, and says which one it was and
 what to do. Your words are in History unless it says otherwise. See
 [Help](docs/guide.md#help-when-nothing-appears).
+
+</details>
+
+<details>
+<summary><b>Does it work with AirPods or another Bluetooth headset?</b></summary>
+
+You hear through the headset, and Talkies listens through the computer's own microphone, so that
+music and calls keep their quality. To use the headset's microphone, choose it by name in Settings ›
+Speech › Microphone. An install from before **Automatic** keeps the system's microphone until you
+choose Automatic there ([how it chooses](docs/guide.md#which-microphone)).
 
 </details>
 

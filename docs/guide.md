@@ -2189,7 +2189,8 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   **Settings → Meetings**. With it on, Talkies can recognise people you name on the call
   in later meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
   ("It's Priya"). This covers voices on the call; people in the room can be named but are not
-  recognised in later meetings. Voiceprints stay on this computer. Get permission before
+  recognised in later meetings. A recording you add as a file counts as a call: the people in it
+  are recognised, and learned when you name them. Voiceprints stay on this computer. Get permission before
   remembering voices. **Settings → Meetings → Forget voice** removes a named person's
   reusable profile (`talkies speakers --people`, `--forget Priya`). It leaves existing meeting
   files, speaker data and names in place.
@@ -2747,6 +2748,11 @@ that overrides system protections. With **Choose Apps** instead, macOS hides the
 Talkies and drops its Command+V, so Talkies treats it as not allowed: your words stay on the
 clipboard and in History, and it says so. This follows what Apple and other apps' developers
 describe; Talkies has not been tried on 27.3.
+
+macOS 27.3 also shows in the menu bar when an app controls other apps. Expect to see Talkies named
+there: it uses this permission to hear the talk key, to paste your words, and to read the text around
+the cursor and names in the window you dictate into ([Screen context](#screen-context)). Reports say
+that the large notice can be switched off for each app, and that a small one always stays.
 
 ### Keys
 

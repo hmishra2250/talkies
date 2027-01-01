@@ -8,7 +8,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from test_service import _meeting_with_voices, service
+from test_service import _meeting_with_voices, _per_channel, service
 
 from talkies.finishing import follow_up
 from talkies.live_speakers import LiveSpeakers, carry_live_names
@@ -548,3 +548,37 @@ def test_a_corrected_line_does_not_teach_one_persons_voice_as_anothers(tmp_path,
     learned = {one["name"]: one["embedding"] for one in instance.store.voice_samples("them")}
     assert learned["Bob"] == pytest.approx([1.0, 0.0])
     assert learned["Priya"] == pytest.approx([0.85, 0.527])
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_a_person_named_in_one_file_is_known_in_the_next(tmp_path, monkeypatch, remember):
+    """README.md says so, for those who turned voice memory on."""
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = remember
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
+    heard = {}
+    monkeypatch.setattr(
+        "talkies.daemon.diarize.run_channels", _per_channel(lambda _path, *, channel: heard)
+    )
+
+    def add(embedding):
+        line = {"start": 4.0, "end": 7.0, "text": "Morning.", "speaker": None}
+        number = instance.store.save(
+            mode="meeting",
+            text="Morning.",
+            audio_path=None,
+            note_path=None,
+            metadata={"file": {"name": "site.m4a", "bytes": 9}, "segments": [line]},
+        )
+        voice = {"seconds": 90.0, "embedding": embedding}
+        heard.update(turns=[[4.0, 7.0, 1]], voices={"1": voice})
+        instance._separate_voices(number, tmp_path / "x.wav")
+        return number
+
+    first = add([1.0, 0.0, 0.0])
+    name = {"command": "name_voice", "transcript_id": first, "voice": "them-1", "name": "Priya"}
+    assert instance.handle(name)["ok"]
+    metadata = json.loads(instance.store.get(add([0.96, 0.28, 0.0]))["metadata_json"])
+    assert (metadata["voices"]["them-1"].get("name") == "Priya") is remember
