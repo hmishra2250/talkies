@@ -32,6 +32,15 @@ screens do not verify macOS permission dialogs, real microphone recognition or n
 Keep the packaged Mac opening and speech tests, and verify denial and recovery in a disposable
 Mac account before release.
 
+## Checking an older macOS
+
+Talkies is built and tested on macOS 26 and supports macOS 14. Every PR and release CI run also
+installs it from source on macOS 15, the oldest Mac GitHub still offers, loads every module, starts
+the service on an empty history and runs `talkies doctor` (`scripts/check-older-mac.py`). That
+catches a Python module that needs a newer macOS to load. It doesn't open the packaged app or its
+Swift window, ask for a permission, record or paste, and nothing checks macOS 14 itself: try the
+disk image on one before a release.
+
 ## Releasing: what only the owner can do
 
 Once, in this order:

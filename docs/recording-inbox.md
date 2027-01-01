@@ -24,8 +24,8 @@ folder that isn't there, such as one on a disk you unplugged, is looked for agai
 recording that failed is tried again when it changes, when you press **Look now** and when Talkies
 starts again. So is one you cancelled in History: take its file out of the folder to be rid of it.
 
-Changing what a folder holds, or taking it out, changes nothing that has come in. Settings warns
-about Downloads, Desktop, Documents and a home folder, because every sound and video file that
+Changing what a folder holds, or taking it out, changes nothing that has come in, and a
+recording being transcribed at that moment keeps the earlier answer. Settings warns about Downloads, Desktop, Documents and a home folder, because every sound and video file that
 lands there would come in. It doesn't offer to take only Talkies' own phone recordings from such a
 folder; `--phone-only` below does. On a Mac, macOS may ask once whether Talkies may read the folder.
 
