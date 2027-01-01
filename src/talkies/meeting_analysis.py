@@ -14,8 +14,8 @@ from collections import deque
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import earlier_text, notefile
-from .llm.base import ProviderError
+from . import earlier_text, notefile, outbound
+from .llm.base import ProviderError, SendingOff
 from .platform import in_words
 
 if TYPE_CHECKING:
@@ -204,6 +204,12 @@ class Analysis:
                 with self._lock:
                     self._progress.completed(job.number)
                     self._progress.error = str(exc)
+            except (outbound.Blocked, SendingOff) as exc:
+                # "Never send anything" was turned on: it worked, and holds for the rest too.
+                with self._lock:
+                    self._progress.skipped += 1
+                    self._progress.error = str(exc)
+                    self._stop()
             except Exception as exc:
                 LOG.warning("Analysis of meeting %d failed (%s)", job.number, type(exc).__name__)
                 with self._lock:

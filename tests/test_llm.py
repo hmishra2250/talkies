@@ -277,7 +277,8 @@ def test_the_choices_list_only_installed_clis() -> None:
     choices = llm.notes_providers(find=only_claude)
     assert [choice["id"] for choice in choices] == ["local", "claude-cli"]
     assert choices[1]["consent"] == (
-        "Meeting transcripts are sent to Anthropic (Claude) when you write up notes."
+        "Meeting transcripts, and the notes you typed in them, are sent to Anthropic (Claude) "
+        "when you write up notes."
     )
     # The one chosen stays listed when its CLI has gone, marked so.
     gone = llm.notes_providers("codex-cli", find=only_claude)
@@ -285,7 +286,7 @@ def test_the_choices_list_only_installed_clis() -> None:
     assert llm.cli_provider("codex-cli", find=only_claude) is None
     # What Codex can still do before it is stopped is said where it is chosen.
     codex = CodexCLI("/x/codex").consent
-    assert codex.startswith("Meeting transcripts are sent to OpenAI (Codex)")
+    assert codex.startswith("Meeting transcripts, and the notes you typed in them, are sent")
     assert "can't be turned off entirely" in codex
     claude = llm.cli_provider("claude-cli", model="opus", find=only_claude)
     assert isinstance(claude, ClaudeCLI) and claude.model == "opus" and claude.cloud

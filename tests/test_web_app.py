@@ -990,7 +990,8 @@ def test_a_new_key_in_a_later_fragment_is_taken_and_used(tmp_path: Path) -> None
 
 # Settings' "Write meeting notes with": this computer, or a subscription CLI that is installed.
 NOTES_PROVIDERS = """
-const CONSENT = "Meeting transcripts are sent to Anthropic (Claude) when you write up notes.";
+const CONSENT = "Meeting transcripts, and the notes you typed in them, are sent to Anthropic "
+  + "(Claude) when you write up notes.";
 const choices = [
   { id: "local", label: "A model on this computer" },
   { id: "claude-cli", name: "Claude Code", label: "Claude Code, on your Claude plan",

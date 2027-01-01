@@ -34,7 +34,7 @@ return { before, preview, after: H.sent("/api/meetings/analyze").map(r => r.body
     )
     assert result["before"] == [{"action": "preview"}]
     assert "47 meetings" in result["preview"]
-    assert "Anthropic" in result["preview"]
+    assert "Anthropic" in result["preview"] and "any notes you typed" in result["preview"]
     assert result["after"] == [
         {"action": "preview"},
         {"action": "start", "token": "snapshot-47", "consent": True},

@@ -135,6 +135,27 @@ def test_cloud_needs_current_preview_and_confirmation_and_never_automatic(tmp_pa
     assert _wait(s)["done"] == 1 and len(writer.prompts) == 1
 
 
+def test_never_send_in_the_middle_of_a_batch_stops_it_and_says_so(tmp_path, monkeypatch):
+    """The window said "Check your meeting notes model" to somebody whose switch had worked."""
+
+    from talkies import outbound
+
+    s = service(tmp_path, monkeypatch)
+    for _ in range(3):
+        _plain_meeting(s)
+    s.config.behavior.notes_provider = "claude-cli"
+    provider = FakeCloudProvider()
+    monkeypatch.setattr(s, "_notes_provider", lambda: provider)
+    check = _call(s, "preview")
+    assert check["count"] == 3
+    monkeypatch.setattr(outbound, "never", lambda: True)
+    assert _call(s, "start", token=check["token"], consent=True)["ok"]
+    state = _wait(s)
+    assert not provider.prompts
+    assert (state["failed"], state["skipped"], state["done"]) == (0, 3, 0)
+    assert "Never send anything" in state["error"]
+
+
 @pytest.mark.parametrize("change", ["private", "cancelled", "summary", "edit", "file"])
 def test_no_overwrite_or_new_data_after_concurrent_change(tmp_path, monkeypatch, change):
     s = service(tmp_path, monkeypatch)

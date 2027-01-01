@@ -418,7 +418,8 @@ class _CLIProvider:
     @property
     def consent(self) -> str:
         consent = (
-            f"Meeting transcripts are sent to {self.company} ({self.name}) when you write up notes."
+            f"Meeting transcripts, and the notes you typed in them, are sent to {self.company} "
+            f"({self.name}) when you write up notes."
         )
         return f"{consent} {self.caveat}" if self.caveat else consent
 

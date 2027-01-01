@@ -147,7 +147,7 @@ function updateMeetingAnalysis() {
     } else {
       const model = preview.model;
       detail = model.cloud
-        ? `Sends the transcripts of ${number} to ${model.destination || model.server} using ${model.model}. Private meetings and existing notes are skipped.`
+        ? `Sends the transcripts of ${number}, with any notes you typed in them, to ${model.destination || model.server} using ${model.model}. Private meetings and existing notes are skipped.`
         : `Writes notes for ${number} on ${where()} using ${model.model}. Existing notes are kept. You can stop the remaining work at any time.`;
       actions = button("start", ui.busy ? "Starting…" : `Analyze ${number}`, true) + button("dismiss", "Cancel");
     }
