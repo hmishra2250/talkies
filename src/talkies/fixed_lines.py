@@ -103,7 +103,8 @@ def mended(lines: list[Any], before: str | None, after: str) -> list[dict[str, A
 
 
 def cleaned(line: dict[str, Any], text: str) -> dict[str, Any]:
-    """Keep the surviving word starts when cleanup removes fillers from a timed line."""
+    """Keep the word starts of a timed line when cleanup takes fillers out of it or makes one
+    word of two ("lang chain", LangChain): that one begins where the first of them did."""
 
     result = {**line, "text": text}
     times = line.get("words")
@@ -112,8 +113,8 @@ def cleaned(line: dict[str, Any], text: str) -> dict[str, Any]:
     before, after = _words(line), text.split()
     if len(times) == len(before) == len(after):
         return result
-    # Changed word counts would make speaker assignment treat the entire line as one
-    # turn. Only reuse exact surviving words, with the same alignment from both ends.
+    # Without a time for each word, speaker assignment treats the entire line as one turn.
+    # First the exact surviving words, with the same alignment from both ends.
     result.pop("words", None)
     if len(times) != len(before) or len(after) >= len(before):
         return result
@@ -125,7 +126,17 @@ def cleaned(line: dict[str, Any], text: str) -> dict[str, Any]:
     last = [next((i for i in right if old[i] == word), -1) for word in reversed(new)]
     if -1 not in first and first == last[::-1]:
         result["words"] = [times[i] for i in first]
-    return result
+        return result
+    # Then words that stand for others: each has the time of the first it stands for.
+    changes = changed_words(old, new)
+    if rewritten(changes, len(old)) or any(i1 == i2 for _tag, i1, i2, _j1, _j2 in changes):
+        return result
+    starts, at = [], 0
+    for _tag, i1, i2, j1, j2 in changes:
+        starts += times[at:i1]
+        starts += times[i1:i2] if j2 - j1 == i2 - i1 else [times[i1]] * (j2 - j1)
+        at = i2
+    return {**result, "words": starts + times[at:]}
 
 
 def agreed(lines: list[dict[str, Any]], text: str) -> tuple[list[dict[str, Any]], str]:
