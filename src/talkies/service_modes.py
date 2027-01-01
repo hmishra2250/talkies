@@ -182,6 +182,8 @@ class ServiceModes:
         new = mode.name if mode else ""
         if self.picked.casefold() == old:
             self.picked = new
+        if previous and new:
+            self._service.coding.renamed(previous, new)
         if config.behavior.default_mode.casefold() == old and config.behavior.default_mode != new:
             self._service.set_option("default_mode", new or modes.EVERYDAY)
         self._service._apply_transform_keys()

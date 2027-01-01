@@ -112,6 +112,23 @@ class CodingChoice:
             self._path.unlink(missing_ok=True)
         return self.view()
 
+    def renamed(self, old: str, new: str) -> None:
+        """A mode has another name: Undo goes on finding it. The new mode is then the user's own,
+        as after any other edit."""
+
+        before = self._before()
+        if before is None or old == new:
+            return
+        ours = {
+            key: new
+            for key in ("mode", "owner")
+            if str(before.get(key) or "").casefold() == " ".join(old.split()).casefold()
+        }
+        if ours:
+            if "mode" in ours:
+                before.pop("table", None)
+            write_private_file(self._path, json.dumps({**before, **ours}) + "\n")
+
     def _turn_on(self) -> None:
         missing = self._missing()
         if not missing:
@@ -145,15 +162,16 @@ class CodingChoice:
         name = str(before.get("mode") or "")
         mode = modes.find(name, service.modes.all()) if name else None
         if mode is not None:
-            applied = KIND in mode.kinds
             if service.config.modes.get(mode.name) == before.get("table"):
                 service.modes.update(mode.name, None)
-            elif applied:  # edited since: the user's own now, which only stops applying
+            elif KIND in mode.kinds:  # edited since: the user's own now, which only stops applying
                 kinds = [kind for kind in mode.kinds if kind != KIND]
                 service.modes.update(mode.name, {"kinds": kinds})
-            owner = modes.find(str(before.get("owner") or ""), service.modes.all())
-            if applied and owner is not None:
-                service.modes.update(owner.name, {"kinds": [*owner.kinds, KIND]})
+        # Also when the user has removed the new mode. Apps given to another mode since stay there.
+        everything = service.modes.all()
+        owner = modes.find(str(before.get("owner") or ""), everything)
+        if owner is not None and not any(KIND in mode.kinds for mode in everything.values()):
+            service.modes.update(owner.name, {"kinds": [*owner.kinds, KIND]})
         if before.get("readable") is False and service.config.behavior.readable_terminals:
             service.set_option(READABLE, False)
 

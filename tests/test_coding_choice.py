@@ -116,6 +116,42 @@ def test_undo_keeps_a_mode_the_user_has_edited_since(talkies) -> None:
     assert talkies.config.modes["Coding agents 2"]["kinds"] == ["code"]
 
 
+def _rename(instance, old: str, new: str) -> None:
+    request = {"command": "set_mode", "name": new, "previous": old, "fields": {}}
+    assert instance.handle(request)["ok"]
+
+
+def test_undo_finds_modes_the_user_has_renamed(talkies) -> None:
+    _mode(talkies, "Work", kinds=["messages", "code"])
+    _switch(talkies, True)
+    _rename(talkies, "Coding agents", "Agents")
+    _rename(talkies, "Work", "Office")
+    assert AS_CODE in _dictate(talkies, "Terminal")
+    assert not _switch(talkies, False)["on"]
+    # Kept, as any edited mode is, but it applies nowhere by itself.
+    assert "kinds" not in talkies.config.modes["Agents"]
+    assert sorted(talkies.config.modes["Office"]["kinds"]) == ["code", "messages"]
+    assert AS_CODE not in _dictate(talkies, "Terminal")
+
+
+def test_undo_gives_the_apps_back_when_the_new_mode_was_removed(talkies) -> None:
+    _mode(talkies, "Work", kinds=["messages", "code"])
+    before = {name: dict(table) for name, table in talkies.config.modes.items()}
+    _switch(talkies, True)
+    assert talkies.handle({"command": "remove_mode", "name": "Coding agents"})["ok"]
+    _switch(talkies, False)
+    assert talkies.config.modes == before
+
+
+def test_undo_leaves_the_apps_with_a_mode_they_were_given_since(talkies) -> None:
+    _mode(talkies, "Work", kinds=["messages", "code"])
+    _switch(talkies, True)
+    _mode(talkies, "Review", kinds=["code"])
+    _switch(talkies, False)
+    assert talkies.config.modes["Review"]["kinds"] == ["code"]
+    assert talkies.config.modes["Work"]["kinds"] == ["messages"]
+
+
 def test_a_change_that_fails_leaves_nothing_behind(talkies, monkeypatch) -> None:
     real = talkies.set_option
 

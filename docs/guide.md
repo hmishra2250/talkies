@@ -880,7 +880,8 @@ with: [code said aloud](#spoken-code) is written as code, files become
 terminals, code editors and coding agents. It is otherwise as the mode those apps had, so mail and
 chat don't change, and neither does an app you gave a mode by name. The row lists what it would change
 before you press **Turn on** and what it changed after, and **Undo** puts that back, also after a
-restart. If you have edited the new mode by then, Undo keeps it and only stops it applying by itself.
+restart. If you have edited or renamed the new mode by then, Undo keeps it and only stops it applying
+by itself. If you have removed it, the mode those apps had before still gets them back.
 It isn't needed for an agent to read your meetings, which is
 [connecting it](mcp.md). @ mentions still need a folder you allowed, and a
 misheard flag is still misheard: read a command before you run it.
