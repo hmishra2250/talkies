@@ -447,6 +447,8 @@ def test_a_model_made_for_notes_is_chosen_before_one_for_code() -> None:
         ("llama3.2:3b-instruct-q4_K_M", True),
         ("google/gemma-3-12b", True),
         ("gemma-3-4b-it-qat", True),
+        ("gemma3:12b-it-fp16", True),
+        ("gemma-3-12b-it-bf16", True),
         ("llama3.2:1b", False),
         ("gemma3n:4b", False),
         ("llama3.2-vision", False),

@@ -233,7 +233,9 @@ def same_model(one: str, other: str) -> bool:
 # other, and the user sees which one it is.
 _MADE_FOR_ELSE = re.compile(r"code|guard|vision|llava|rerank", re.IGNORECASE)
 # What may follow a model's name and size: how it was tuned, packed or named, not another model.
-_SAME_MODEL = r"(?:[-_.:@](?:it|instruct|qat|gguf|mlx|talkies|q\d\w*|k|[sml]|\d+bit|b?f\d+))*"
+_SAME_MODEL = (
+    r"(?:[-_.:@](?:it|instruct|qat|gguf|mlx|talkies|q\d\w*|k|[sml]|\d+bit|(?:bf|fp|f)\d+))*"
+)
 
 
 def recommended_model(model: str) -> bool:
