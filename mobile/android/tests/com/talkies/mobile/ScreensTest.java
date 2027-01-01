@@ -2,12 +2,15 @@ package com.talkies.mobile;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.Intent;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.TextView;
 import java.io.File;
 import java.io.RandomAccessFile;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
@@ -83,6 +86,36 @@ public final class ScreensTest {
             await("No stale warning", () -> !shows(screen.get(), "needs recovery") && CaptureService.message == null);
             assertEquals(2, library.list().size());
             assertFalse(stuck.exists());
+        }
+    }
+    private static boolean staysOn(Activity activity) {
+        return (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
+    }
+    @Test public void screenStaysOnOnlyWhileDrafting() throws Exception {
+        assertTrue("Native speech runtime is available", NativeDraft.available());
+        Library.Clip clip = saved(unfinished());
+        AutoDrafts.configure(app, true, "en");
+        AutoDrafts.enqueue(app, clip.file);
+        try (ActivityController<MainActivity> screen = Robolectric.buildActivity(MainActivity.class).setup()) {
+            assertTrue("An automatic draft keeps the display awake", staysOn(screen.get()));
+            screen.pause();
+            assertFalse(staysOn(screen.get()));
+            screen.resume();
+            assertTrue(staysOn(screen.get()));
+            await("Draft ended", () -> !AutoDrafts.active(screen.get()));
+            assertFalse("An idle recorder may sleep", staysOn(screen.get()));
+        } finally { AutoDrafts.configure(app, false, "en"); }
+
+        Intent open = new Intent(app, DetailActivity.class).putExtra("id", clip.id);
+        try (ActivityController<DetailActivity> screen = Robolectric.buildActivity(DetailActivity.class, open).setup()) {
+            await("Opened", () -> find(screen.get().getWindow().getDecorView(), "Make local draft").isEnabled());
+            assertFalse(staysOn(screen.get()));
+            Method start = DetailActivity.class.getDeclaredMethod("startDraft", String.class);
+            start.setAccessible(true);
+            start.invoke(screen.get(), "en");
+            assertTrue("A manual draft keeps the display awake", staysOn(screen.get()));
+            find(screen.get().getWindow().getDecorView(), "Stop draft generation").performClick();
+            assertFalse(staysOn(screen.get()));
         }
     }
     private Library.Clip saved(File pending) throws Exception {

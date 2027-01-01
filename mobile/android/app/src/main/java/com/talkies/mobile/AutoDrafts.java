@@ -132,6 +132,12 @@ final class AutoDrafts {
         });
     }
 
+    /** A draft is running for this screen. It ends when the display sleeps. */
+    static boolean active(Activity activity) {
+        AutoDrafts queue = get(activity);
+        return queue.owner == activity && queue.activeId != null;
+    }
+
     static String status(Context context) {
         AutoDrafts queue = get(context);
         if (!enabled(context)) return null;

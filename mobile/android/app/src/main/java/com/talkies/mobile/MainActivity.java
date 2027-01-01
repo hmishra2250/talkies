@@ -300,9 +300,16 @@ public final class MainActivity extends Activity {
     }
 
     private void showDraftStatus() {
+        keepScreenOn(getWindow(), visible && AutoDrafts.active(this));
         String status = AutoDrafts.status(this);
         draftStatus.setText(status);
         draftStatus.setVisibility(status == null || status.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** A sleeping display ends a draft. Without this, only people who keep tapping get long ones. */
+    static void keepScreenOn(android.view.Window window, boolean on) {
+        int flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if (on) window.addFlags(flag); else window.clearFlags(flag);
     }
 
     @Override protected void onResume() {
@@ -328,6 +335,7 @@ public final class MainActivity extends Activity {
         visible = false;
         remote.reset();
         AutoDrafts.pause(this);
+        keepScreenOn(getWindow(), false);
         stopCaptions();
         handler.removeCallbacks(poll);
         super.onPause();

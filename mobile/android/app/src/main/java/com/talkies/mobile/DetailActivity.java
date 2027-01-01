@@ -178,6 +178,7 @@ public final class DetailActivity extends Activity {
     private boolean capturing() { return CaptureService.recording || CaptureService.busy; }
     private void controls() {
         if (status == null || play == null || copy == null) return;
+        MainActivity.keepScreenOn(getWindow(), drafting && visible);
         String message = working ? "Saving… Keep Talkies open until this finishes."
                 : capturing() ? "Recording is active. Use its notification to stop before playback or draft generation."
                 : notice == null ? "" : notice;
