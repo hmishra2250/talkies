@@ -2007,6 +2007,8 @@ class TalkiesService:
                 with self._writing_lock:
                     if transcript_id in self._retrying or transcript_id in self._writing_up:
                         continue  # the next time
+                    if self.takeout.running:
+                        break  # it would stay in the folder being written: once that is done
                     self._deleting.add(transcript_id)
                 try:
                     with self._privacy_lock:
@@ -7697,6 +7699,7 @@ class TalkiesService:
             )
             if busy:
                 raise ValueError("Talkies is still working on it: try again when that's done")
+            self._not_while_taken_out()
             self._deleting.add(transcript_id)
         pending_kept = []
         try:
@@ -7742,6 +7745,14 @@ class TalkiesService:
             "message": f"Deleted permanently.{chat}" if chat else "Deleted permanently",
         }
 
+    def _not_while_taken_out(self) -> None:
+        """Under the writing lock: what is deleted now could be in the folder already."""
+
+        if self.takeout.running:
+            raise ValueError(
+                "Talkies is taking everything out. Finish or stop that export before deleting"
+            )
+
     def _remove_imported(self, source: str, worked_on: bool = False) -> int:
         """Delete what an import from ``source`` added to History (importers.undo), as
         delete_permanently deletes one item: not while Talkies is working on any of it. What the
@@ -7754,6 +7765,7 @@ class TalkiesService:
                 raise ValueError(
                     "Talkies is still working on one of them: try again when that's done"
                 )
+            self._not_while_taken_out()
             self._deleting |= ids
         try:
             with self._privacy_lock:

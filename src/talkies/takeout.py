@@ -207,8 +207,12 @@ class TakeOut:
     def _run(self, work: _Work, plan: _Plan, private: bool) -> None:
         unfinished = work.folder
         try:
-            _Writer(self._service, unfinished, work, plan, private).write()
-            work.folder = _finished(unfinished)
+            writer = _Writer(self._service, unfinished, work, plan, private)
+            writer.write()
+            # Made private after this, an item was in a folder that was whole before.
+            with self._service._privacy_lock:
+                writer.still_allowed()
+                work.folder = _finished(unfinished)
             work.state = "done"
             LOG.info("Everything was taken out: %d recordings", work.done)
         except _Stopped:
@@ -373,6 +377,7 @@ class _Writer:
         self._plan, self._private = plan, private
         self._names: dict[Path, set[str]] = {}
         self._sounds = 0
+        self._written: set[int] = set()  # the recordings something of which is in the folder
 
     def write(self) -> None:
         kept = settings(self._service.config)
@@ -381,6 +386,7 @@ class _Writer:
         for name, text in pages(kept).items():
             self._save(name, text)
         todos = own_todos.items(own_todos.rows(self._service.store), private=self._private)
+        self._written.update(one["meeting_id"] for one in todos if one["meeting_id"])
         self._save(TODOS_FILE, _page("To-dos you added", _to_do(todos), "\n", "None yet."))
         with self._open(self._folder / EVERYTHING_FILE) as file:
             # One recording at a time: all of them at once can be more than the memory there is.
@@ -403,14 +409,33 @@ class _Writer:
             self._check()
             row = self._service.store.get(outline["id"])
             # Deleted, discarded or made private since this began.
-            if (
-                row
-                and row["status"] != "cancelled"
-                and (self._private or not is_private(row))
-                and (entry := self._recording(row, outline["id"] in self._plan.sound))
-            ):
+            if row and row["status"] == "cancelled":
+                self._plan.discarded += 1
+            elif row and not self._private and is_private(row):
+                self._plan.private += 1
+            elif row and (entry := self._recording(row, outline["id"] in self._plan.sound)):
+                self._written.add(outline["id"])
                 yield entry
             self._work.done += 1
+
+    def still_allowed(self) -> None:
+        """Nothing in the folder was deleted, discarded or made private since it was written:
+        "Read me.txt" says that those aren't in it, and the folder may be handed to somebody."""
+
+        now = {row["id"]: row for row in self._service.store.outlines()}
+        for number in self._written:
+            row = now.get(number)
+            if row is None:
+                changed = "deleted" if self._service.store.get(number) is None else ""
+            elif row["discarded"]:
+                changed = "discarded"
+            else:
+                changed = "made private" if row["private"] and not self._private else ""
+            if changed:
+                raise TakeOutError(
+                    f"A recording was {changed} while this was being written, so the folder was "
+                    "removed again. Take everything out once more"
+                )
 
     def _recording(self, row: dict[str, Any], with_sound: bool) -> dict[str, Any] | None:
         metadata = _metadata(row)

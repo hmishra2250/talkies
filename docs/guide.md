@@ -2649,7 +2649,9 @@ them; discarded recordings always do. **The folder isn't protected**: whoever ha
 hear it. So the keys and addresses that let anybody in (your calendar's, Slack, Notion, webhooks) are
 never in it, nor are the voiceprints of people Talkies knows. It is written in the background under
 a name that ends in "(not finished)" and gets its own when it is whole. An earlier folder is never
-written over, and if you stop it or the disk fills up, what was written is removed.
+written over, and if you stop it or the disk fills up, what was written is removed. The same happens
+if you discard a recording that is in it already, or make one private when those stay out: take
+everything out once more. Nothing can be deleted for good until it is done.
 
 **Bring things in from another computer** takes `Words and settings.json` from such a folder. It
 shows what is new here, ticked, and what is different here, with both, not ticked: only what you tick
