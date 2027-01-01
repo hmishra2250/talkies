@@ -965,6 +965,14 @@ def test_a_spreadsheet_works_nothing_out_in_a_dictionary_somebody_else_shared(
         ("a.csv", "heard,write\nzeta,Zetta\n".encode("utf-16"), [], {"zeta": "Zetta"}),
         ("a.csv", "", [], {}),
         (
+            "a.txt",
+            "@version=Plato-UTF8\r\nMB\\\\megabyte\r\nSmith, Jones\\\\smith jones\r\nKubernetes",
+            ["Kubernetes"],
+            {"megabyte": "MB", "smith jones": "Smith, Jones"},
+        ),
+        ("a.txt", "MB\\\\megabyte\nZetta\n", ["Zetta"], {"megabyte": "MB"}),
+        ("a.csv", "share,\\\\host\\docs\n", [], {"share": "\\\\host\\docs"}),
+        (
             "a.json",
             ["Zetta", {"word": "Ada"}, ["zeta", "Zetta"]],
             ["Zetta", "Ada"],

@@ -3,7 +3,8 @@
 Written out, a CSV has three columns (``kind``, ``heard``, ``write``) and JSON three lists, and
 either read back gives the same dictionary. Read in, a file may be simpler or someone else's:
 one word on each line, two columns (what is heard, what to write), a JSON list of words, or an
-object with the lists under the names other apps use.
+object with the lists under the names other apps use. A Dragon word list has a word on each line,
+as it is written and then, after two backslashes, as it is said.
 """
 
 from __future__ import annotations
@@ -87,12 +88,33 @@ def read(path: Path, left: Left) -> Settings:
             hex_words.read(data, out)
         else:
             _from_json(kept, out)
+    elif _is_dragon(text, path.suffix.casefold()):
+        _from_dragon(text, out)
     else:
         try:
             _from_table(text, out)
         except csv.Error as exc:
             raise ImportProblem(f"{path.name} isn’t CSV Talkies can read") from exc
     return out
+
+
+_DRAGON = "@version=plato"  # the first line of a list made for Dragon
+
+
+def _is_dragon(text: str, suffix: str) -> bool:
+    # Two backslashes in a CSV may be a shared folder's path, which is what to write.
+    return text.lstrip().casefold().startswith(_DRAGON) or (suffix == ".txt" and "\\\\" in text)
+
+
+def _from_dragon(text: str, out: Settings) -> None:
+    for line in text.splitlines():
+        written, _, said = (part.strip() for part in line.partition("\\\\"))
+        if not written or written.casefold().startswith(_DRAGON):
+            continue
+        if said:
+            out.replacement(said, written)
+        else:
+            out.word(written)
 
 
 def _from_table(text: str, out: Settings) -> None:
