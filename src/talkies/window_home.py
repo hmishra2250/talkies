@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import (
+    agent_todos,
     answerers,
     brief,
     calendars,
@@ -83,8 +84,12 @@ WRITES = {
     "/api/day/copy": ("copy_update", ("text",)),
     "/api/check/copy": ("copy_checked", ("transcript_id", "shown", "detail", "written")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
-    # was done, for a tick put back (⌘Z). One added by hand (own_todos.py) by its number: {"own"}.
-    "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at", "own")),
+    # was done, for a tick put back (⌘Z), with the assistant that did it. One added by hand
+    # (own_todos.py) by its number: {"own"}.
+    "/api/home/action": (
+        "tick_action",
+        ("meeting_id", "text", "done", "at", "own", "done_by", "done_note"),
+    ),
     "/api/home/pin": ("home_pin", ("id", "pinned")),
     # The day one is due, {"day": "2026-12-31"}, or "" for none: {"meeting_id", "text", "day"}.
     "/api/todos/due": ("set_due", ("meeting_id", "text", "day", "own")),
@@ -481,7 +486,7 @@ def _copy_update(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "chars": len(text)}
 
 
-def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+def tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     if request.get("own"):
         return own_todos.tick(service, request)
     meeting_id = int(request.get("meeting_id") or 0)
@@ -493,25 +498,33 @@ def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         row = service.store.get(meeting_id)
         if row is None or row.get("mode") != "meeting":
             raise ValueError("That meeting is no longer in History")
+        if refused := service._assistant_refusal(request, row):
+            raise ValueError(refused)
         if meeting_id in service._writing_up:
             raise ValueError("Talkies is writing this meeting up: try again when that’s done")
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         summary = brief.tick(str(metadata.get("summary") or ""), text, done)
         if summary is None:
             raise ValueError("Its write-up has changed since: open the meeting to see it")
-        # When, for the update of the day it was done (day.py).
-        ticked = metadata.get("ticked")
-        ticked = {**ticked} if isinstance(ticked, dict) else {}
-        was = ticked.pop(text, None)
+        # When, for the update of the day it was done (day.py), and who did, when it was an
+        # assistant (agent_todos.py).
+        ticked, ticked_by = (
+            {**kept} if isinstance(kept := metadata.get(key), dict) else {}
+            for key in ("ticked", "ticked_by")
+        )
+        was, was_by = ticked.pop(text, None), ticked_by.pop(text, None)
         if done:
+            if by := own_todos.done_by(request):
+                ticked_by[text] = by
             at = request.get("at")
             when = datetime.fromisoformat(str(at)) if at else datetime.now()
             ticked[text] = when.astimezone().isoformat(timespec="seconds")
-        service.store.update_metadata(meeting_id, {"summary": summary, "ticked": ticked})
+        kept_by = {"ticked_by": ticked_by} if ticked_by or "ticked_by" in metadata else {}
+        service.store.update_metadata(meeting_id, {"summary": summary, "ticked": ticked, **kept_by})
     # Outside it: this reads the newest write-up itself, under the note's own lock.
     note_error = service._sync_note(meeting_id)
     more = {key: value for key, value in (("at", was), ("note_error", note_error)) if value}
-    return {"ok": True, "done": done, **more}
+    return {"ok": True, "done": done, **more, **(was_by or {})}
 
 
 COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
@@ -536,13 +549,14 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "copy_update": _copy_update,
     "copy_checked": written.copy_checked,
     "home_next": _start_next,
-    "tick_action": _tick_action,
+    "tick_action": tick_action,
     "set_due": window_proof.set_due,
     "answerers": _answerers,
     "answerer_open": _open_answerer,
     "proofs": window_proof.proofs,
     "copy_todos": window_proof.copy_todos,
     **panel.COMMANDS,
+    **agent_todos.COMMANDS,  # asked by an assistant or a terminal, never by the page
 }
 # The pages with a module of their own.
 for _page in (

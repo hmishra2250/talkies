@@ -283,6 +283,7 @@ function lineMenuKey(event) {
 Object.assign(PROOF_ACTIONS, {
   "own-add": () => (S.adding ? closeOwn() : openOwn()),
   "own-close": closeOwn,
+  "agent-undo": (button) => tickTodo(S.todos.items?.[Number(button.dataset.index)], false),
   "own-remove": (button) => removeOwn(Number(button.dataset.own)),
   "line-menu": (button) => {
     const { left, bottom } = button.getBoundingClientRect();

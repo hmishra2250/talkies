@@ -167,8 +167,10 @@ def test_an_assistant_gets_them_as_the_users_own_words(talkies) -> None:
     added(talkies, "Priya: call the bank", day="2026-12-31")
     result = call("get_action_items", store=talkies.store)
     text = result["content"][0]["text"]
-    assert "- Find the five people (added by the user)\n  [00:05] You: “I'll find the five" in text
-    assert "Added by the user, about no meeting\n- Priya: call the bank (due 2026-12-31)" in text
+    by = "(added by the user)"
+    assert f"- Find the five people {by} [own-1]\n  [00:05] You: “I'll find the five" in text
+    bank = f"- Priya: call the bank (due 2026-12-31) {by} [own-2]"
+    assert f"Added by the user, about no meeting\n{bank}" in text
     found = result["structuredContent"]
     items = found["meetings"][0]["items"]
     assert items[0]["added_by_user"] and items[0]["at"] == "00:05"

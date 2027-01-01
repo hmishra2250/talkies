@@ -320,10 +320,18 @@ class TranscriptStore:
                     end REAL,
                     done_at TEXT,
                     due TEXT,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    added_by TEXT,
+                    done_by TEXT,
+                    done_note TEXT
                 )
                 """
             )
+            # The assistant that added or ticked it, and its note (agent_todos.py); NULL: the user.
+            has = {row[1] for row in connection.execute("PRAGMA table_info(own_todos)")}
+            for name in ("added_by", "done_by", "done_note"):
+                if name not in has:
+                    connection.execute(f"ALTER TABLE own_todos ADD COLUMN {name} TEXT")
             _trigger(
                 connection,
                 """CREATE TRIGGER transcripts_deleted_todos AFTER DELETE ON transcripts

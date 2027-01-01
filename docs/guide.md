@@ -2423,9 +2423,12 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
-  AI assistants rename speakers, add notes and add words" on (off by default), an assistant can also
-  rename a speaker or add to a meeting's notes, never in a private or discarded one, and add names
-  to [your dictionary](#your-dictionary) ("add our repo's names to Talkies"). With "Lets
+  AI assistants rename speakers, add notes, words and to-dos" on (off by default), an assistant can
+  also rename a speaker or add to a meeting's notes, never in a private or discarded one, and add
+  names to [your dictionary](#your-dictionary) ("add our repo's names to Talkies"). It can tick off a
+  to-do it has finished, with a link to the result, and add one when you ask. **To-dos** shows what
+  it ticked in the last week, with its name and **Undo**, and who added what. Talkies can't check
+  that the work was really done: the tick is the assistant's word. With "Lets
   AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
   question in the pill: hold the talk key to answer, or press Esc (macOS) or **Decline**. Your
   words go back to the agent that asked and are not pasted. Talkies never starts listening by
@@ -2993,7 +2996,7 @@ speech model and microphone, the talk key and voice note key, **Recordings** (wh
 and for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
-its delay, whether AI assistants may rename speakers, add notes and add words (MCP) or ask you a question
+its delay, whether AI assistants may rename speakers, add notes, words and to-dos (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
 model runs. **Privacy** has **Never send anything** and
 [the record of what left](#what-left-this-computer). Everything is saved to
@@ -3299,6 +3302,7 @@ talkies ask claude      # open Claude (or chatgpt) with the meeting and a reques
 talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear, --yes)
 talkies write-up        # write up the latest meeting (--template ID|NAME, --with local|claude|chatgpt)
 talkies templates       # write-up templates: list, show, add, edit, duplicate, delete
+talkies todos           # what is still to do, each with its id; done ID --note LINK | add TEXT --meeting ID --due DAY
 talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies clip ID FOLDER  # keep a passage's sound and words (--start S --end S; see docs/meeting-clips.md)

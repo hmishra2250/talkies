@@ -369,6 +369,7 @@ KEPT_ON_RETRY = (
     # By the words of its lines: when a to-do was done, the day set for it, what a line the user
     # corrected first said, and that they did (corrections.py).
     "ticked",
+    "ticked_by",  # the assistant that did, and its note (agent_todos.py)
     "due",
     "reworded",
     "corrected",
@@ -417,7 +418,7 @@ DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it
 # setting off.
 MCP_CHANGES_OFF = (
     "Assistants can only read Talkies: turn on Settings › Connections › "
-    "“Lets AI assistants rename speakers, add notes and add words” first."
+    "“Lets AI assistants rename speakers, add notes, words and to-dos” first."
 )
 WRITE_UP_HANDOFF_CHARS = 120_000
 # The most a meeting's typed notes may hold (the window's notes box stops there too).

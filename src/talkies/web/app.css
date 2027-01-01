@@ -3096,3 +3096,6 @@ ul.pins { list-style: none; margin: 0; padding: 4px; display: grid; grid-templat
   .snippet-row .word { flex-basis: 100%; }
   .snip-adapt .acts { flex-wrap: wrap; }
 }
+/* What an assistant ticked or added (agent_todos.py): its note can be a long link. */
+.by-agent { overflow-wrap: anywhere; }
+.mem > .by-undo { align-self: center; padding: 6px 8px; }

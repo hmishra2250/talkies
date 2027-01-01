@@ -171,3 +171,43 @@ return { one, none: await press() };
     )
     assert "1 to-do copied, without the one from a private meeting." in result["one"]
     assert "1 to-do copied." in result["none"] and "private" not in result["none"]
+
+
+def test_what_an_assistant_ticked_says_so_and_is_undone(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const mine = { text: "You: renew the lease", say: "Renew the lease", whose: "you", group: "you",
+  done: true, done_by: "Claude Code", done_note: "https://example.com/<b>7", older: false,
+  ticked: new Date().toISOString(), meeting_id: 4, title: "Kickoff",
+  created_at: new Date().toISOString() };
+const old = { ...mine, text: "You: old", say: "Old", ticked: "2026-01-01T10:00:00+00:00" };
+const given = { ...mine, own: 3, text: "Call Bo", say: "Call Bo", done: false, done_by: undefined,
+  added_by: "Codex" };
+const copies = () => [mine, old, given].map((one) => ({ ...one }));
+H.routes["/api/todos"] = () => ({ ok: true, days: 30, items: copies() });
+H.routes["/api/proofs"] = () => ({ ok: true, meetings: [] });
+H.routes["/api/home/action"] = ({ body }) => {
+  mine.done = body.done;
+  return { ok: true, done: body.done, ...(body.done ? {} : { at: "2026-12-31T10:00:00+00:00",
+    done_by: "Claude Code", done_note: "https://example.com/<b>7" }) };
+};
+go("todos");
+await H.advance(0);
+const list = region("todo-list").innerHTML;
+await PROOF_ACTIONS["agent-undo"]({ dataset: { index: "0" } });
+const undone = region("todo-list").innerHTML;
+await Promise.all([takeBack("undo"), H.advance(0)]);
+return { list, undone, sent: H.sent("/api/home/action").map((one) => one.body),
+  back: region("todo-list").innerHTML };
+""",
+    )
+    assert "Ticked by an assistant" in result["list"] and ">Old<" not in result["list"]
+    assert "Ticked by Claude Code: https://example.com/&lt;b&gt;7" in result["list"]
+    assert "Added by Codex" in result["list"]
+    assert "Ticked by an assistant" not in result["undone"]
+    assert "Renew the lease" in result["undone"]
+    first, second = result["sent"]
+    assert first["done"] is False and "done_by" not in first
+    assert second["done"] and second["done_by"] == "Claude Code" and second["at"]
+    assert "Ticked by Claude Code" in result["back"]

@@ -630,6 +630,12 @@ with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /a
   moments, and deleting the meeting for good deletes them with it. An older Talkies opens the same
   file and doesn't see them. Ask, the day's update, **Copy list** and the MCP server's
   `get_action_items` have them too. Those of a private meeting are shown in the window alone.
+- **To-dos from a terminal or an assistant.** `talkies todos` lists the open ones with their ids,
+  `talkies todos done 41-3fa9c2d1 --note LINK` ticks one and `talkies todos add "Call the venue"`
+  adds one. An assistant connected through MCP can do the same once you let it make changes
+  ([mcp.md](mcp.md#letting-an-assistant-make-changes)). When a coding agent runs these commands
+  itself, the same rules hold for it, as far as its environment says that it is one. What it ticked
+  or added carries its name, in To-dos. `agent_todos.py`.
 - **Naming a voice** suggests the people Talkies knows: likely ones for that voice, those invited,
   those named in other meetings or known by voice, found by first or last name. A first name that is
   one known person's is offered whole ("It's Leo Brandt"), so that one person isn't kept as two.

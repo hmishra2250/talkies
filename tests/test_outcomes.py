@@ -187,6 +187,7 @@ def test_action_items_have_their_owner_and_leave_out_the_ticked(store: Transcrip
     save(store, summary=WRITE_UP)
     result = call(store, "get_action_items")
     ((item,),) = [found["items"] for found in result["structuredContent"]["meetings"]]
+    assert item.pop("todo") == outcomes.todo_id(1, "Priya: " + item["text"])
     assert item == {
         "text": "write the streaming reader, by this week",
         "owner": "Priya",

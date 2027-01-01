@@ -242,7 +242,7 @@ def merged(
     if two.get("call_ended"):
         out["call_ended"] = two["call_ended"]
     # What is kept by the words of a write-up's lines (corrections.py): of both write-ups.
-    for key in ("ticked", "due", "reworded"):
+    for key in ("ticked", "ticked_by", "due", "reworded"):
         if any(isinstance(m.get(key), dict) for m in (one, two)):
             out[key] = {**(two.get(key) or {}), **(one.get(key) or {})}
     if voices:
