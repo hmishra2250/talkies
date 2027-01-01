@@ -2734,8 +2734,10 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
   `small.en`, the fallback, and those that tell voices apart). Parakeet's file
   holds the weights in the smaller form Talkies runs them in; before, it fetched a 2.5 GB file and
   made them smaller each time it loaded it. The smaller one comes from another repository, so
-  Talkies checks it after the download, and fetches the big one if it is gone or has changed. A big
-  copy you already have is used as it is, and nothing is downloaded again.
+  Talkies checks it after the download, and fetches the big one if it is gone or has changed, which
+  the window then says. A copy that is already here, from a download stopped before that check or
+  from another program, is known by its version and size; `talkies download-model` checks all of it. A
+  big copy you already have is used as it is, and nothing is downloaded again.
 
 ### Install from source
 

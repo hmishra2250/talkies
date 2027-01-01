@@ -898,6 +898,8 @@ def _download_model(model: str) -> int:
     path = speech_model.local_path(model)
     if path is not None and nano.is_nano(model) and not nano.verified_copy(path, model):
         path = None  # Repair damaged conversions even if the file size still looks correct.
+    if path is not None and parakeet.is_parakeet(model) and not parakeet.verified_copy(path):
+        path = None  # the same for Parakeet's half-size file
     if path is not None and (runtime is None or model_available(model)):
         print(f"Already available offline: {model}")
         if parakeet.is_parakeet(model) and parakeet.outdated(model, path):

@@ -21,6 +21,7 @@ import logging
 import platform
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from pathlib import Path
@@ -163,8 +164,11 @@ def outdated(model: str, path: Path) -> bool:
     return any(path.name in EARLIER.get(name, ()) for name in repos(model))
 
 
-def model_path(model: str, *, offline: bool = True) -> Path:
-    """The model's local folder, downloading it first unless ``offline``."""
+def model_path(
+    model: str, *, offline: bool = True, larger: Callable[[str], None] | None = None
+) -> Path:
+    """The model's local folder, downloading it first unless ``offline``. ``larger`` hears the
+    repository of the big file before that is fetched in the half-size one's place."""
 
     *first, last = repos(model)
     if not first:
@@ -175,18 +179,21 @@ def model_path(model: str, *, offline: bool = True) -> Path:
             path = _from_repo(model, name, offline=True)
         except Exception:  # noqa: BLE001 - not in the cache
             continue
-        if _complete(name, path):
+        if _complete(name, path) and (offline or verified_copy(path)):
             return path
     if offline:
         raise FileNotFoundError(f"{model} isn't downloaded")
     for name in first:
         if (path := _half_size(model, name)) is not None:
             return path
+    if larger is not None:
+        larger(last)
     return _from_repo(model, last, offline=False)
 
 
 def _complete(name: str, path: Path) -> bool:
-    """Whether the weights in ``path`` are all there. Their bytes were checked on arrival."""
+    """Whether the weights in ``path`` are all there, by their size: this is asked often. Their
+    bytes are checked when Talkies downloads them or is asked to (verified_copy)."""
 
     try:
         size = (path / "model.safetensors").stat().st_size
@@ -195,6 +202,23 @@ def _complete(name: str, path: Path) -> bool:
     if name != HALF_SIZE:
         return size > 0
     return size == HALF_SIZE_BYTES and path.name in versions(name)
+
+
+def verified_copy(path: Path) -> bool:
+    """Whether the half-size file in ``path`` has the bytes it should; one that hasn't is removed.
+    True for any other copy."""
+
+    if path.name not in versions(HALF_SIZE):
+        return True
+    weights = path / "model.safetensors"
+    if _complete(HALF_SIZE, path):
+        with weights.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() == HALF_SIZE_SHA256:
+                return True
+    LOG.warning("%s isn't the file it was: it is removed, and not used", HALF_SIZE)
+    for file in (weights.resolve(), weights):  # the cache's file, and its name in the folder
+        file.unlink(missing_ok=True)
+    return False
 
 
 def _half_size(model: str, name: str) -> Path | None:
@@ -208,15 +232,7 @@ def _half_size(model: str, name: str) -> Path | None:
     except HfHubHTTPError as exc:  # the repository, the commit or a file is gone, or refused
         LOG.warning("%s can't be downloaded (%s)", name, type(exc).__name__)
         return None
-    weights = path / "model.safetensors"
-    if _complete(name, path):
-        with weights.open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() == HALF_SIZE_SHA256:
-                return path
-    LOG.warning("%s isn't the file it was: it is removed, and not used", name)
-    for file in (weights.resolve(), weights):  # the cache's file, and its name in the folder
-        file.unlink(missing_ok=True)
-    return None
+    return path if verified_copy(path) else None
 
 
 def _from_repo(model: str, name: str, *, offline: bool) -> Path:

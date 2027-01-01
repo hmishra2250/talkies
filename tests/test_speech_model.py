@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 from mac_keyboard import eventually
 from test_service import FakeRecorder, FakeTranscriber, service
+from test_web_app import NODE, run_page
+from test_web_setup import SETUP
 
 from talkies import daemon, parakeet, speech_model, transcriber
 from talkies.config import Config, TranscriptionConfig
@@ -190,7 +192,7 @@ def test_fetch_reports_the_bytes_written_into_the_cache(monkeypatch, tmp_path: P
     written = [1000]  # already in the cache before: not counted
     heard: list[int] = []
 
-    def download(name, *, offline):
+    def download(name, *, offline, larger):
         assert not offline
         for _ in range(3):
             written[0] += 400
@@ -971,6 +973,74 @@ def test_without_the_half_size_copy_the_big_one_is_downloaded(
     # Nothing that failed the check is left to be loaded later.
     assert not list((tmp_path / parakeet.HALF_SIZE.replace("/", "--")).rglob("*.safetensors"))
     assert parakeet.model_path(PARAKEET, offline=True) == path
+
+
+def test_an_explicit_download_checks_the_copy_that_is_here(monkeypatch, tmp_path: Path) -> None:
+    half = parakeet.HALF_SIZE
+    # Right in size and wrong inside: Talkies was stopped before the check, say.
+    asked = _two_copies(monkeypatch, tmp_path, here=(half,), published=(BIG,), sends=WEIGHTS[::-1])
+    path = parakeet.model_path(PARAKEET, offline=False)
+    assert path.name == parakeet.REVISIONS[BIG] and asked == [half, BIG]
+    assert not list((tmp_path / half.replace("/", "--")).rglob("*.safetensors"))
+
+
+def test_the_terminal_checks_the_copy_that_is_here(monkeypatch, tmp_path: Path, capsys) -> None:
+    from talkies import cli
+
+    half = parakeet.HALF_SIZE
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    asked = _two_copies(monkeypatch, tmp_path, here=(half,), published=())
+    assert cli._download_model(PARAKEET) == 0 and asked == []
+    assert "Already available offline" in capsys.readouterr().out
+    asked = _two_copies(monkeypatch, tmp_path, here=(half,), published=(BIG,), sends=WEIGHTS[::-1])
+    assert cli._download_model(PARAKEET) == 0 and asked == [half, BIG]
+    assert "Fetching the larger copy instead, 2.5 GB" in capsys.readouterr().out
+
+
+def test_the_larger_copy_starts_the_bar_again_with_its_own_size(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import huggingface_hub
+
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    _two_copies(monkeypatch, tmp_path, published=(parakeet.HALF_SIZE, BIG), sends=WEIGHTS[::-1])
+    download = speech_model.Download()
+    seen: list[dict] = []
+    fake = huggingface_hub.snapshot_download
+
+    def snapshot(repo, **how):
+        if not how.get("local_files_only") and not how.get("dry_run"):
+            seen.append(download.snapshot())
+            download._progress(1_254_428_468 if repo == parakeet.HALF_SIZE else 1_254_266_414)
+            seen.append(download.snapshot())
+        return fake(repo, **how)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot)
+    assert download.start(PARAKEET, lambda: None)
+    download.wait(5)
+    half, whole, big, going = seen
+    assert half["total"] == 1_254_428_468 and "larger" not in half and whole["percent"] == 100
+    assert (big["done"], big["total"], big["larger"]) == (0, 2_508_532_829, True)
+    assert going["percent"] == 49  # the bar moves again
+    assert download.snapshot()["state"] == "done" and "larger" not in download.snapshot()
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_the_window_says_why_the_download_grew(tmp_path: Path) -> None:
+    page = run_page(
+        tmp_path,
+        SETUP
+        + """
+Object.assign(service, { model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_download_for: "dictation", model_download: { state: "downloading", larger: true,
+    model: "parakeet-tdt-0.6b-v3", done: 500e6, total: 2508532829, percent: 19 } });
+await open();
+await click({ action: "setup-step", step: "model" });
+await H.advance(0);
+return region("step-main").innerHTML;
+""",
+    )
+    assert "2.5 GB" in page and "The smaller file couldn’t be used" in page
 
 
 def test_without_a_network_the_download_says_so(monkeypatch, tmp_path: Path) -> None:

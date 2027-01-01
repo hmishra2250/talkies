@@ -274,13 +274,14 @@ def local_path(name: str) -> Path | None:
 
 def fetch(
     name: str,
-    progress: Callable[[int], None] | None = None,
+    progress: Callable[..., None] | None = None,
     *,
     terminal: bool = False,
 ) -> Path:
     """Download ``name`` into the Hugging Face cache; the network use the user asked for.
 
-    ``progress`` hears the bytes written so far, every half second; ``terminal`` shows the
+    ``progress`` hears the bytes written so far, every half second, and also the new total when a
+    larger copy has to be fetched instead of the one that was planned; ``terminal`` shows the
     hub's progress bars, for ``talkies download-model`` and ``talkies setup``. Qwen3-ASR's
     runtime is installed first when it isn't yet; its progress is what it has put on disk.
     """
@@ -312,9 +313,19 @@ def fetch(
 
         watcher = threading.Thread(target=watch, name="talkies-download-progress", daemon=True)
         watcher.start()
+
+    def larger(repo: str) -> None:
+        size = SIZES[repo]
+        LOG.info("Fetching the larger copy of %s instead, %d bytes", name, size)
+        if terminal:
+            print(f"Fetching the larger copy instead, {size / 1e9:.1f} GB…")
+        if progress is not None:
+            written = max(0, sum(map(cache_bytes, sources)) - start)
+            progress(written, written + size)
+
     try:
         if parakeet.is_parakeet(name):
-            return parakeet.model_path(name, offline=False)
+            return parakeet.model_path(name, offline=False, larger=larger)
         if qwen.is_qwen(name) or nano.is_nano(name):
             if runtime:
                 module.install_runtime(terminal=terminal)
@@ -369,6 +380,7 @@ class Download:
         self.file: str | None = None
         self.error: str | None = None
         self.load_failed = False
+        self.larger = False  # the planned copy couldn't be had, and a larger one is coming
 
     @property
     def running(self) -> bool:
@@ -389,6 +401,7 @@ class Download:
                 "file": self.file,
                 "error": self.error,
                 **({"load_failed": True} if self.load_failed else {}),
+                **({"larger": True} if self.larger and self.state == "downloading" else {}),
             }
 
     def start(self, name: str, on_done: Callable[[], None], *, load_only: bool = False) -> bool:
@@ -408,7 +421,7 @@ class Download:
                 None,
                 None,
             )
-            self.load_failed = False
+            self.load_failed = self.larger = False
             self.total = (self._size or approximate_size)(name)
             if load_only:
                 self.done = self.total or 0
@@ -448,8 +461,10 @@ class Download:
         if thread is not None:
             thread.join(timeout)
 
-    def _progress(self, done: int) -> None:
+    def _progress(self, done: int, total: int | None = None) -> None:
         with self._lock:
+            if total is not None:  # another copy than planned: the bar starts over
+                self.done, self.total, self.larger = done, total, True
             self.done = max(self.done, done)
 
     def _run(self, name: str, on_done: Callable[[], None], load_only: bool = False) -> None:

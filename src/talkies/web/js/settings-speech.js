@@ -235,6 +235,9 @@ function speechNeeds(speech, { key, value }) {
   return "";
 }
 
+// The smaller file was gone or not as it should be: why the size went up.
+const largerCopy = (download) => (download?.larger ? ". The smaller file couldn’t be used, so this is the larger one" : "");
+
 function speechDownloadRow(download, retry = "model-download") {
   const name = modelName(download.model);
   if (download.state === "failed") {
@@ -245,7 +248,7 @@ function speechDownloadRow(download, retry = "model-download") {
   const detail =
     download.state === "loading"
       ? "Downloaded. Getting it ready…"
-      : `${fmt(megabytes(download.done))}${download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB"}, ${percent}%`;
+      : `${fmt(megabytes(download.done))}${download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB"}, ${percent}%${largerCopy(download)}`;
   return `<div class="fr"><span><b>${download.state === "loading" ? "Loading" : "Downloading"} ${esc(name)}</b><span class="s">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
 }
 
