@@ -24,6 +24,11 @@ The ticket was forty euros.
 It costs sixty two dollars and fifty cents.
 The ticket is twenty dollars.
 Tickets are forty five.
+I paid sixty two fifty for lunch.
+I paid sixty two fifty.
+The bill came to thirty eight fifty.
+Lunch was twenty three fifty.
+Dinner cost nineteen fifty.
 # Scores, splits and odds.
 It was two nil at half time.
 It's a fifty fifty chance.
@@ -32,7 +37,13 @@ We split it sixty forty.
 Nine times out of ten it works.
 Status is ten out of ten.
 Two thirds of them agreed.
+They won twenty one fourteen.
+We lost thirty one twenty eight.
+The final score was twenty one seventeen.
 # Heights, sizes and ages.
+Her height is five ten.
+The height is six two.
+The size is ten twelve.
 I am five ten.
 The width is ten feet.
 Windows ten feet high.

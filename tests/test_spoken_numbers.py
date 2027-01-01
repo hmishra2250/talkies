@@ -64,6 +64,17 @@ It gives me a four oh four when I reload. -> It gives me a 404 when I reload.
 The book is called nineteen eighty four. -> The book is called 1984.
 Play it in ten eighty. -> Play it in 1080.
 Put it back on twenty twenty six. -> Put it back on 2026.
+The repair was fifteen twenty six dollars. -> The repair was 1526 dollars.
+It moves fifteen fifty-five tons per hour. -> It moves 1555 tons per hour.
+They live at thirteen seventy three Maple Street. -> They live at 1373 Maple Street.
+The house was built in seventeen seventy six. -> The house was built in 1776.
+They won the cup in twenty fourteen. -> They won the cup in 2014.
+The firm was founded eighteen sixty five. -> The firm was founded 1865.
+Set the width to ten eighty. -> Set the width to 1080.
+Set the width to ten twenty four. -> Set the width to 1024.
+Set the height to two fifty. -> Set the height to 250.
+The height is ten eighty. -> The height is 1080.
+It is still on fifty one seventy three. -> It is still on 5173.
 """
 
 LEFT = """
@@ -114,6 +125,11 @@ The answer is point five.
 Hundred percent.
 One hundred and one hundred.
 Forty hundred twenty.
+We scored twenty one seventeen on Sunday.
+We beat them twenty one fourteen Saturday.
+We won twenty fourteen.
+It was sixty two fifty plus tax.
+Lunch was twenty fifty.
 """
 
 # Beside a label, and still words.
