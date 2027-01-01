@@ -494,10 +494,10 @@ class CallWatch:
         self._remove_files(gone, keep_note=not automatic)
         if automatic:
             self.log.noted("Joined with the part before it dropped")
-            try:
-                service.analysis.joined(first, second)
-            except Exception:  # the meeting is whole without its notes
-                LOG.exception("Could not queue the analysis of a joined meeting")
+        try:
+            service.analysis.joined(first, second)
+        except Exception:  # the meeting is whole without its notes
+            LOG.exception("Could not queue the analysis of a joined meeting")
         if self.last is not None and self.last.transcript_id == second:
             self.last = None
         return {

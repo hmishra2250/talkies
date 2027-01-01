@@ -469,8 +469,31 @@ def test_a_call_in_two_parts_gets_one_write_up_of_the_whole(tmp_path, monkeypatc
     assert not s.store.meetings_without_notes()
 
 
+@pytest.mark.parametrize("second_done", [True, False])
+def test_parts_joined_by_hand_get_one_write_up_of_the_whole(tmp_path, monkeypatch, second_done):
+    """Their notes stayed those of the first part, or one after the other."""
+
+    s = service(tmp_path, monkeypatch)
+    first, second, prompts = _call_in_two_parts(s, monkeypatch, True)
+    s.calls.joins.clear()  # Talkies isn't sure they are one call: it offers to join them
+    if second_done:
+        s._auto_analyze_meeting(second)
+        assert _wait(s)["done"] == 1
+    else:
+        monkeypatch.setattr(s, "_model_idle", lambda: False)  # its notes still wait
+        s._auto_analyze_meeting(second)
+    s.calls.join(first, second)
+    monkeypatch.setattr(s, "_model_idle", lambda: True)
+    assert _wait(s)["failed"] == 0
+    assert len(prompts) == 2 + second_done
+    after = _meta(s, first)
+    assert after["summary"] == "# Whole release call\n\n## Decisions\n- Ship on Monday"
+    assert after["title"] == "Whole release call" and after["summary_partial"] is False
+
+
+@pytest.mark.parametrize("by_hand", [True, False])
 @pytest.mark.parametrize("touch", ["corrected", "ticked", "text", "title", "no model"])
-def test_notes_on_a_part_that_somebody_worked_on_stay(tmp_path, monkeypatch, touch):
+def test_notes_on_a_part_that_somebody_worked_on_stay(tmp_path, monkeypatch, touch, by_hand):
     s = service(tmp_path, monkeypatch)
     first, second, prompts = _call_in_two_parts(s, monkeypatch, True)
     s.store.update_metadata(
@@ -485,7 +508,11 @@ def test_notes_on_a_part_that_somebody_worked_on_stay(tmp_path, monkeypatch, tou
     )
     if touch == "no model":
         monkeypatch.setattr(s, "_notes_provider", lambda: None)
-    s.calls.join_waiting()
+    if by_hand:
+        s.calls.joins.clear()
+        s.calls.join(first, second)
+    else:
+        s.calls.join_waiting()
     _wait(s)
     after = _meta(s, first)
     if touch == "title":  # the name is the user's, the notes weren't
