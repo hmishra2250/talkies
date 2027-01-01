@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 import queue
-import re
 import sys
 import time
 import unicodedata
@@ -14,20 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import TranscriptionConfig
+from .text import UNSPACED_SCRIPT
 from .transcriber import candidates, make_transcriber
 
 try:
     import resource
 except ImportError:  # pragma: no cover - resource is unavailable on Windows.
     resource = None
-
-# Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Burmese and
-# Khmer. Their words cannot be told apart from the text alone, so a reference in one of them
-# is scored by characters (CER) instead of words.
-UNSPACED_SCRIPT = re.compile(
-    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff"
-    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f]"
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,6 +337,7 @@ def error_unit(reference: str) -> str:
     (Chinese, Japanese, Thai...), else "word"."""
 
     text = unicodedata.normalize("NFKC", reference)  # half-width katakana, for one
+    # Words cannot be told apart in these scripts, so a reference in one is scored by characters.
     return "character" if UNSPACED_SCRIPT.search(text) else "word"
 
 

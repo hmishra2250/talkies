@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from .second_try import Tries
 
 from .pauses import gap_line
+from .text import UNSPACED_SCRIPT
 
 LOG = logging.getLogger(__name__)
 
@@ -273,8 +274,9 @@ def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None)
 
 
 ASIDE_WORDS = 2
+ASIDE_CHARACTERS = 4  # where no spaces show how many words it is: "对对", "そうだね"
 ASIDE_GAP_SECONDS = 0.5
-_SENTENCE_ENDS = re.compile(r"[.!?…।][\"'”’)\]]*$")
+_SENTENCE_ENDS = re.compile(r"[.!?…।॥。！？][\"'”’)\]]*$")
 
 
 def asides(segments: list[dict[str, Any]]) -> set[int]:
@@ -286,6 +288,11 @@ def asides(segments: list[dict[str, Any]]) -> set[int]:
         unclear = not segment.get("voice") and segment.get("attribution")
         return None if unclear else (segment.get("speaker"), segment.get("voice"))
 
+    def short(text: str) -> bool:
+        if UNSPACED_SCRIPT.search(text):
+            return len(text) <= ASIDE_CHARACTERS
+        return len(text.split()) <= ASIDE_WORDS
+
     found = set()
     for at in range(1, len(segments) - 1):
         before, this, after = segments[at - 1 : at + 2]
@@ -294,7 +301,7 @@ def asides(segments: list[dict[str, Any]]) -> set[int]:
             and whose(before) is not None
             and whose(before) == whose(after)
             and this.get("speaker") == before.get("speaker")
-            and len(str(this["text"]).split()) <= ASIDE_WORDS
+            and short(str(this["text"]).strip())
             and not any(_SENTENCE_ENDS.search(str(one["text"]).strip()) for one in (before, this))
             and float(this["start"]) - float(before["end"]) <= ASIDE_GAP_SECONDS
             and float(after["start"]) - float(this["end"]) <= ASIDE_GAP_SECONDS
@@ -340,17 +347,18 @@ def copy_text(
         return format_segments(within_last(segments, minutes) if minutes else segments, voices)
     start, end = span
     inside = [
-        segment
-        for segment in segments
+        (at, segment)
+        for at, segment in enumerate(segments)
         if float(segment["start"]) >= start - 0.01 and float(segment["end"]) <= end + 0.01
     ]
     if not inside:
         return ""
-    label = speaker_label(inside[0], voices)
-    within = asides(inside)
+    first, begun = inside[0]
+    label = speaker_label(begun, voices)
+    within = asides(segments) - {first}  # of all the lines: one can end the turn
     text = " ".join(
         _aside(segment) if at in within else str(segment["text"]).strip()
-        for at, segment in enumerate(inside)
+        for at, segment in inside
         if at in within or speaker_label(segment, voices) == label
     )
     return f"{label}: {text}" if label else text

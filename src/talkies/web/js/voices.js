@@ -34,13 +34,16 @@ function speakerLabel(seg, voices) {
 
 // The lines that are a word or two nobody can be given, in the middle of one person's sentence:
 // shown inside it, marked, instead of cutting it in three. As live.py does (asides).
-const SENTENCE_ENDS = /[.!?…।]["'”’)\]]*$/;
+const SENTENCE_ENDS = /[.!?…।॥。！？]["'”’)\]]*$/;
+// Chinese, Japanese, Thai, Lao, Burmese and Khmer, written without spaces between words.
+const UNSPACED_SCRIPT = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3134f}]/u;
+const isShort = (text) => (UNSPACED_SCRIPT.test(text) ? [...text].length <= 4 : text.split(/\s+/).length <= 2);
 function asidesOf(segments) {
   const whose = (seg) => (speakerAttribution(seg) ? null : `${seg.speaker || ""}/${seg.voice || ""}`);
   return new Set(segments.map((_, at) => at).filter((at) => {
     const [before, seg, after] = [segments[at - 1], segments[at], segments[at + 1]];
     return before && after && speakerAttribution(seg) && whose(before) !== null && whose(before) === whose(after)
-      && (seg.speaker || "") === (before.speaker || "") && seg.text.trim().split(/\s+/).length <= 2
+      && (seg.speaker || "") === (before.speaker || "") && isShort(seg.text.trim())
       && ![before, seg].some((one) => SENTENCE_ENDS.test(one.text.trim()))
       && seg.start - before.end <= 0.5 && after.start - seg.end <= 0.5 && !seg.after_pause && !after.after_pause;
   }));

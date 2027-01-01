@@ -33,6 +33,12 @@ _INDIC_LETTER = re.compile(f"[{INDIC}]")
 _INDIC_FULL_STOP = "।॥"
 # Hindi (and Marathi, Nepali) letters: the scripts whose sentences end with a danda.
 _DEVANAGARI = re.compile("[\u0900-\u0963\u0966-\u097f]")
+# Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Burmese and
+# Khmer. How many words a text in one of them has cannot be told from the text alone.
+UNSPACED_SCRIPT = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f]"
+)
 
 SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
