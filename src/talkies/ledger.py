@@ -362,3 +362,40 @@ def trips(
                 )
             ]
     return rows
+
+
+def about_items(items: Iterable[Item]) -> list[dict[str, Any]]:
+    """Every trip about one recording, oldest first, by whatever the record calls it (``items``:
+    its number with the time it was made, or None with its start). ``others``: whether the trip was
+    about another recording too, which isn't said further."""
+
+    with connect() as db:
+        _settle(db)
+        found: set[int] = set()
+        for item, made in items:
+            which = "item = ? AND made = ?" if item else "item IS ? AND substr(made, 1, 19) = ?"
+            values = (item, made if item else made[:19])
+            found |= {row for (row,) in db.execute(f"SELECT trip FROM items WHERE {which}", values)}
+        mine = {(item, made if item else made[:19]) for item, made in items}
+        db.row_factory = sqlite3.Row
+        rows = []
+        for row in sorted(found):
+            (trip,) = db.execute("SELECT * FROM trips WHERE id = ?", (row,)).fetchall()
+            about = db.execute("SELECT item, made FROM items WHERE trip = ?", (row,)).fetchall()
+            others = any((i, made if i else made[:19]) not in mine for i, made in about)
+            rows.append({**dict(trip), "others": others})
+    return rows
+
+
+def without_items(*, since: str) -> int:
+    """How many trips of the user's words since then say nothing of which recording they were
+    about. Those that were stopped carried nothing."""
+
+    with connect() as db:
+        (count,) = db.execute(
+            "SELECT count(*) FROM trips WHERE kind IN ('sent', 'handed', 'read') "
+            "AND state NOT IN (?, ?) AND datetime(until) >= datetime(?) "
+            "AND id NOT IN (SELECT trip FROM items)",
+            (BLOCKED, UNSENT, since),
+        ).fetchone()
+    return int(count)

@@ -387,6 +387,8 @@ KEPT_ON_RETRY = (
     "voices_error",
     # The calendar event the meeting was named after.
     "calendar",
+    "never_send",  # whether that switch was on as it was recorded, and what was joined to it
+    "joined",
     # Where an imported item came from, and its mark (store.as_imported): undoing the import finds
     # it, and sees that it has been worked on since.
     "source",
@@ -2340,6 +2342,7 @@ class TalkiesService:
             correct=correct,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
+            never_send=outbound.never() if mode == "meeting" else None,
         )
         # From here the microphone may be on: it is seen to be recording, or it is let go.
         try:
@@ -4521,6 +4524,8 @@ class TalkiesService:
             if active.mode == "meeting":
                 # History is ordered by the time it was saved. The title names the start.
                 metadata = {**metadata, "meeting_started_at": active.started_at.isoformat()}
+                # For its receipt (receipt.py): "Never send anything", as it began and now.
+                metadata["never_send"] = [active.never_send, outbound.never()]
             transcript_id = self.store.save(
                 mode=active.mode, metadata=metadata, app_name=active.app_name, **row
             )

@@ -31,6 +31,7 @@ from . import (
     outbound,
     own_words,
     published,
+    receipt,
     recording_inbox,
     shared_words,
     support,
@@ -1006,7 +1007,17 @@ def only_reads(args: argparse.Namespace) -> bool:
     command, action = args.command, getattr(args, "action", None)
     return (
         command
-        in {"status", "history", "captions", "draft", "format", "crm", "collection", "todos"}
+        in {
+            "status",
+            "history",
+            "captions",
+            "draft",
+            "format",
+            "crm",
+            "collection",
+            "todos",
+            "receipt",
+        }
         or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
         or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
@@ -1646,6 +1657,7 @@ def build_parser() -> argparse.ArgumentParser:
     shared_words.add_parser(subparsers)
     recording_inbox.add_parser(subparsers)
     agent_todos.add_parser(subparsers)
+    receipt.add_parser(subparsers)
     doctor_parser = subparsers.add_parser(
         "doctor", help="check what Talkies needs, and what went wrong lately"
     )
@@ -1895,6 +1907,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return cloud_comparison.run(args)
     if args.command == "clip":
         return clips.run(args, open_store=TranscriptStore)
+    if args.command == "receipt":
+        return receipt.run(args, open_store=TranscriptStore)
     if args.command == "visual":
         from . import visual
 

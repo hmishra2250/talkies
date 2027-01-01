@@ -58,6 +58,7 @@ class ActiveRecording:
     cues: Any = None  # a dictation's, in a mode with cue words: where in them it is (cues.Cueing)
     notes: str = ""  # what the user typed on the Meeting page while it recorded
     note_times: list[Any] = field(default_factory=list)  # and when, line by line (typed.py)
+    never_send: bool | None = None  # a meeting: whether "Never send anything" was on as it began
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown

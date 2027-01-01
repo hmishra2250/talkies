@@ -150,6 +150,12 @@ def join(
     text = "\n".join(t for t in (str(first["text"]), str(second["text"])) if t.strip())
     metadata |= _write_ups(first, second, text)
     metadata.pop(meeting_analysis.WRITTEN, None)
+    # What the record of what left this computer calls the second (receipt.py).
+    metadata["joined"] = [
+        *(one.get("joined") or []),
+        [second["id"], str(second["created_at"])],
+        *(two.get("joined") or []),
+    ]
     written = [part for part in (one, two) if part.get("summary")]
     if written and all(meeting_analysis.untouched(part) for part in written):
         # Nobody has changed them: a write-up of the whole call may take their place.
@@ -239,6 +245,10 @@ def merged(
         # Private for either is private for both.
         "private": bool(one.get("private") or two.get("private")),
     }
+    # Of both, or of neither: it isn't known of the whole when it isn't of a part.
+    noted = [part.get("never_send") or [None] for part in (one, two)]
+    if noted != [[None], [None]]:
+        out["never_send"] = [*noted[0], *noted[1]]
     if two.get("call_ended"):
         out["call_ended"] = two["call_ended"]
     # What is kept by the words of a write-up's lines (corrections.py): of both write-ups.

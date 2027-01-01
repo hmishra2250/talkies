@@ -2643,6 +2643,20 @@ makes (a library's compiled code is out of their sight). Models are asked for wi
 sign-in (set `HF_HUB_DISABLE_IMPLICIT_TOKEN=0` if a model of yours is private), and Claude Code's
 and Codex's own usage reports and update checks are off when Talkies runs them.
 
+### A receipt for one call
+
+When a client asks where a call went, open the meeting and choose **Receipt of what left…** in its
+**More** menu. It says when the call began and how long it was, which models worked on it and where,
+whether **Never send anything** was on, every line of the record about that call (or "None since" and
+the date the record starts), and what the record can't see. Copy it, save it as Markdown, or save a
+PDF on a Mac; on Linux, **Print…** opens the system's print window where the window has one.
+`talkies receipt ID` prints the same as Markdown. It is a record, not a guarantee: Talkies notes the
+switch as a recording begins and as it is saved, not every change between, and for meetings from
+before it did so the receipt says that it wasn't noted. If the record starts after the call, it says
+that too. No other meeting is named in it, nor what you called a destination or a shared page; the
+meeting's own title is, so read it before you hand it on. A private meeting needs
+`--include-private` in the terminal.
+
 ## Your things
 
 **Settings › Privacy › Your things** says where your words, sound and models are, how much room each
@@ -3305,6 +3319,7 @@ talkies templates       # write-up templates: list, show, add, edit, duplicate, 
 talkies todos           # what is still to do, each with its id; done ID --note LINK | add TEXT --meeting ID --due DAY
 talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
+talkies receipt ID      # what left this computer about one meeting, as Markdown (--include-private)
 talkies clip ID FOLDER  # keep a passage's sound and words (--start S --end S; see docs/meeting-clips.md)
 talkies visual          # a picture and what to do about it on one page (see docs/visual-context.md)
 talkies collection      # write-ups you choose on one page: preview, create, refresh (see docs/collections.md)
