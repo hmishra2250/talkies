@@ -45,6 +45,8 @@ public final class CaptureService extends Service {
     private static final int NOTIFICATION = 101;
     private static final int ALERT = 102;
     private static final int SAMPLE_RATE = 16000;
+    // Four seconds. Android overwrites unread audio when a storage flush outlasts the buffer.
+    private static final int BUFFER_BYTES = 128000;
     private static final long MIN_START_BYTES = 64L * 1024 * 1024;
     private static final long MIN_FREE_BYTES = 16L * 1024 * 1024;
     private static final long MAX_RECORDING_MS = 6L * 60 * 60 * 1000;
@@ -64,6 +66,7 @@ public final class CaptureService extends Service {
     private volatile boolean interrupted;
     private volatile String stopReason;
     private volatile long lastFramesAt;
+    private volatile boolean storing;
     private volatile long startedAt;
     private AudioManager audioManager;
     private PowerManager.WakeLock wakeLock;
@@ -191,6 +194,7 @@ public final class CaptureService extends Service {
             wakeLock.setReferenceCounted(false);
             wakeLock.acquire(MAX_RECORDING_MS + 60000);
             lastFramesAt = SystemClock.elapsedRealtime();
+            storing = false;
             writer = new Thread(this::writeAudio, "Talkies microphone");
             writer.start();
             monitoring = true;
@@ -209,6 +213,7 @@ public final class CaptureService extends Service {
         boolean saved = false;
         long totalSamples = 0;
         boolean becameReady = false;
+        boolean missed = false;
         File completedFile = null;
         try {
             int minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
@@ -216,7 +221,7 @@ public final class CaptureService extends Service {
             if (minimum <= 0) throw new IllegalStateException("Unsupported microphone format");
             localRecorder = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(minimum, 6400));
+                    Math.max(minimum * 2, BUFFER_BYTES));
             recorder = localRecorder;
             if (localRecorder.getState() != AudioRecord.STATE_INITIALIZED) {
                 throw new IllegalStateException("Microphone was not initialized");
@@ -236,6 +241,7 @@ public final class CaptureService extends Service {
             }
             short[] samples = new short[800];
             byte[] bytes = new byte[samples.length * 2];
+            AudioGap gap = new AudioGap();
             long quietSince = 0;
             long lastSync = SystemClock.elapsedRealtime();
             while (!stopRequested) {
@@ -243,11 +249,18 @@ public final class CaptureService extends Service {
                     failure = "Android silenced the microphone. Check microphone access or other recording apps.";
                     break;
                 }
+                long asked = SystemClock.elapsedRealtime();
                 int count = localRecorder.read(samples, 0, samples.length,
                         AudioRecord.READ_NON_BLOCKING);
                 if (count < 0) {
                     if (!stopRequested) failure = "The microphone stopped responding.";
                     break;
+                }
+                if (!missed && count < samples.length
+                        && gap.emptied(asked, SystemClock.elapsedRealtime(), totalSamples + count)) {
+                    missed = true;
+                    message = "Some audio was missed. Recording continues. Check this recording afterwards.";
+                    main.post(() -> updateNotification("Some audio was missed"));
                 }
                 if (count == 0) {
                     Thread.sleep(20);
@@ -261,6 +274,7 @@ public final class CaptureService extends Service {
                     bytes[index * 2 + 1] = (byte) (sample >> 8);
                     sum += (double) sample * sample;
                 }
+                storing = true;
                 output.write(bytes, 0, count * 2);
                 totalSamples += count;
                 elapsedMs = totalSamples * 1000 / SAMPLE_RATE;
@@ -293,6 +307,8 @@ public final class CaptureService extends Service {
                         break;
                     }
                 }
+                lastFramesAt = SystemClock.elapsedRealtime();
+                storing = false;
                 if (elapsedMs >= MAX_RECORDING_MS) {
                     failure = "Recording reached the six-hour limit.";
                     break;
@@ -327,7 +343,7 @@ public final class CaptureService extends Service {
             if (pending != null && pending.exists()) {
                 try {
                     File completed = new Library(getNoBackupFilesDir()).finish(pending,
-                            interrupted || failure != null || destroyed);
+                            interrupted || failure != null || destroyed || missed);
                     saved = completed.length() > 44;
                     if (saved) completedFile = completed;
                 } catch (IOException exception) {
@@ -340,6 +356,9 @@ public final class CaptureService extends Service {
             }
             String reason = failure != null ? failure : stopReason;
             if (reason != null && saved) reason += " The audio captured so far is saved.";
+            if (reason == null && saved && missed) {
+                reason = "Some audio was missed while recording. Listen to this recording before relying on it.";
+            }
             if (reason == null && !saved && !stopRequested) {
                 reason = "No audio was captured. Check the microphone and try again.";
             }
@@ -352,7 +371,7 @@ public final class CaptureService extends Service {
                     : !becameReady ? "Recording did not start"
                     : endedByItself ? "Recording stopped early" : "Recording needs attention";
             final boolean signalSaved = becameReady && saved;
-            final File autoDraft = saved && stopRequested && !interrupted && !destroyed && failure == null
+            final File autoDraft = saved && stopRequested && !interrupted && !destroyed && !missed && failure == null
                     && stopReason == null ? completedFile : null;
             if (autoDraft != null) RecordingFeedback.saved(this);
             main.post(() -> {
@@ -380,7 +399,7 @@ public final class CaptureService extends Service {
                     requestStop("Microphone access was removed.");
                 } else if (microphoneUnavailable()) {
                     requestStop("Recording stopped because the microphone was muted or a call began.");
-                } else if (SystemClock.elapsedRealtime() - lastFramesAt > 3000) {
+                } else if (stalled()) {
                     requestStop("The microphone stopped delivering audio.");
                 } else {
                     AudioRecord active = recorder;
@@ -405,6 +424,12 @@ public final class CaptureService extends Service {
             if (!stopRequested) main.postDelayed(this, 500);
         }
     };
+
+    /** A slow storage flush is not a silent microphone. Its audio waits in the buffer. */
+    private boolean stalled() {
+        long allowed = storing ? 15000 : 3000; // Read before lastFramesAt, which is written first.
+        return SystemClock.elapsedRealtime() - lastFramesAt > allowed;
+    }
 
     private boolean microphoneSilenced(AudioRecord active) {
         if (audioManager != null && audioManager.isMicrophoneMute()) return true;

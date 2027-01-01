@@ -133,6 +133,23 @@ public final class WearCaptureTest {
         record();
         assertNull("The next recording clears the old warning", alert());
     }
+    @Test public void missingAudioIsMarkedAndKeepsRecording() throws Exception {
+        record();
+        await("A second of audio", () -> CaptureService.elapsedMs > 1200);
+        // The clock moves faster than the audio arrives, as when Android overwrites unread audio.
+        for (int step = 0; step < 14; step++) {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            LockSupport.parkNanos(60_000_000L);
+        }
+        await("Loss reported", () -> CaptureService.message != null);
+        assertTrue(CaptureService.message, CaptureService.message.startsWith("Some audio was missed"));
+        assertTrue(CaptureService.recording);
+        CaptureService.stop(app);
+        finished();
+        assertTrue(clips().get(0).interrupted);
+        assertTrue(CaptureService.message.startsWith("Some audio was missed"));
+        assertNull(alert());
+    }
     @Test public void cancellingPreparationLeavesNoWarning() throws Exception {
         CaptureService.start(app);
         Intent start = shadowOf(app).getNextStartedService();

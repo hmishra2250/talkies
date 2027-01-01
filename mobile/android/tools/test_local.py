@@ -24,9 +24,11 @@ def main() -> None:
     output.mkdir(parents=True, exist_ok=True)
     sources = [
         PROJECT / "shared/src/main/java/com/talkies/mobile/Library.java",
+        PROJECT / "shared/src/main/java/com/talkies/mobile/AudioGap.java",
         PROJECT / "app/src/main/java/com/talkies/mobile/Draft.java",
         PROJECT / "app/src/main/java/com/talkies/mobile/NativeDraft.java",
         PROJECT / "tests/LibraryTest.java",
+        PROJECT / "tests/com/talkies/mobile/AudioGapTest.java",
         PROJECT / "tests/com/talkies/mobile/AutomaticDraftLibraryTest.java",
         PROJECT / "tests/com/talkies/mobile/DraftTest.java",
         PROJECT / "tests/com/talkies/mobile/NativeDraftTest.java",
@@ -46,7 +48,13 @@ def main() -> None:
         ],
         check=True,
     )
-    for name in ("LibraryTest", "DraftTest", "NativeDraftTest", "AutomaticDraftLibraryTest"):
+    for name in (
+        "LibraryTest",
+        "AudioGapTest",
+        "DraftTest",
+        "NativeDraftTest",
+        "AutomaticDraftLibraryTest",
+    ):
         subprocess.run(
             [
                 str(java_home / "bin/java"),
