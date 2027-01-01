@@ -825,9 +825,19 @@ _EMAIL_LEFT = re.compile(rf"(?<![\w@./-])(?P<local>{_EMAIL_LOCAL})$", re.I)
 _EMAIL_RIGHT = re.compile(rf"(?P<domain>{_EMAIL_DOMAIN})(?![\w@-])", re.I)
 _EMAIL_LEAD = re.compile(
     r"\b(?:(?:email|e-mail|mail|contact|copy|cc|bcc)(?: to)?"
-    r"|(?:send|email|e-mail|mail|copy) [^.?!\n@]{0,60}\bto"
-    r"|(?:(?:email|e-mail) )?address(?: is)?|inbox(?: is)?)[ :]+$",
+    r"|(?:send|email|e-mail|mail|copy|forward) [^.?!\n@]{0,60}\bto"
+    r"|(?:email|e-mail|mail|write|write to|reach|contact) (?:me|us|him|her|them) at"
+    r"|(?:(?:email|e-mail) )?address(?: is)?|(?:email|e-mail) is|inbox(?: is)?)[ :]+$",
     re.I,
+)
+# "Send this to people at acme dot com": no mailbox, nor is "my email is hosted at ...".
+_NO_MAILBOX = _one_of(
+    "people folks everyone everybody someone somebody anyone anybody nobody friends colleagues"
+    " customers users clients"
+)
+_EMAIL_STATE = _one_of(
+    "hosted based stored managed handled registered served kept set sitting living running down up"
+    " live still now"
 )
 _EMAIL_TLDS = _DOMAINS | _one_of("edu gov mil int uk us ca au in de fr info biz me tech")
 _EMAIL_CONNECTOR = re.compile(r" (dot|underscore|dash|hyphen|plus) ", re.I)
@@ -864,6 +874,10 @@ def _emails(text: str) -> str:
                 before[: lead.start()]
             ):
                 continue  # "the mail arrived at ..." is not an address to write
+            if local.casefold() in _NO_MAILBOX or (
+                cue.endswith(" is") and local.casefold() in _EMAIL_STATE
+            ):
+                continue
         if re.fullmatch(r"[A-Za-z0-9]+", local) and (
             not before or local.casefold() in _SMALL | _BEFORE_PATH | _COMMAND_LINES | _VERBS
         ):

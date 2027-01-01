@@ -82,6 +82,15 @@ def test_spoken_command_flags_keep_case_and_argument_separator(text, expected):
             "Email ops-eu@test-mail.example.net",
         ),
         ("jane dot doe at example dot org", "jane.doe@example.org"),
+        ("My email is jane at example dot com", "My email is jane@example.com"),
+        ("The email is jane dot doe at example dot com", "The email is jane.doe@example.com"),
+        ("Email me at john dot smith at example dot com", "Email me at john.smith@example.com"),
+        ("Email me at jane at example dot com", "Email me at jane@example.com"),
+        (
+            "Reach me at bob underscore jones at example dot com",
+            "Reach me at bob_jones@example.com",
+        ),
+        ("Forward it to jane at example dot com", "Forward it to jane@example.com"),
         (
             "Email jane at example dot org comma then stop period",
             "Email jane@example.org, then stop.",
@@ -106,6 +115,12 @@ def test_explicit_spoken_email_addresses_have_bounded_components(text, expected)
         "Email literal jane at example dot org",
         "The phrase at example dot com is odd",
         "They stay at the hotel",
+        "Send this to people at example dot com who asked",
+        "Send a note to everyone at example dot com",
+        "Email someone at example dot com",
+        "My email is hosted at example dot com",
+        "My email is down at example dot com",
+        "You can reach me at example dot com",
     ],
 )
 def test_ambiguous_at_phrases_are_not_invented_email_addresses(text):
