@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from . import brief, corrections, exports, macos_pasteboard, outbound, proof
+from . import brief, corrections, exports, macos_pasteboard, meeting_time, outbound, proof
 from .config import save_setting
 from .live import speaker_label
 from .platform import IS_MACOS
@@ -150,16 +150,19 @@ def paper(
     me: str = "",
     lines: list[dict[str, Any]] | None = None,
     half_days: bool = False,
+    zone: str = "",
 ) -> Paper:
     """What is given of ``row`` of History. ``lines``: its timed lines as they are shown;
-    ``half_days``: "3:02 PM", as the user's own clock has it."""
+    ``half_days``: "3:02 PM", as the user's own clock has it; ``zone``: the time zone chosen for
+    meetings, else this computer's. A meeting's is named with its time."""
 
     metadata = json.loads(str(row.get("metadata_json") or "{}"))
     title = meeting_title(row)
-    when = datetime.fromisoformat(str(row["created_at"])).astimezone()
+    began = meeting_time.started(row, metadata, zone) if row.get("mode") == "meeting" else None
+    when = began or datetime.fromisoformat(str(row["created_at"])).astimezone()
     day = f"{when.day} {when:%B}"
     chosen = [part for part in PARTS if part in set(parts)]
-    made = Paper(title, f"{title}, {day}", _facts(when, metadata, me, half_days))
+    made = Paper(title, f"{title}, {day}", _facts(when, metadata, me, half_days, bool(began)))
     if "notes" in chosen:
         made.blocks += _write_up(row, str(metadata.get("summary") or ""), me)
     mine = str(metadata.get("notes") or "").strip()
@@ -173,9 +176,9 @@ def paper(
     return made
 
 
-def _facts(when: datetime, metadata: dict[str, Any], me: str, half_days: bool) -> str:
-    """ "Wednesday 23 December 2026, 15:00 · Sam, Priya Raman and Leo Brandt": who spoke, not who
-    was only invited."""
+def _facts(when: datetime, metadata: dict[str, Any], me: str, half_days: bool, named: bool) -> str:
+    """ "Wednesday 23 December 2026, 15:00 CET · Sam, Priya Raman and Leo Brandt": who spoke, not
+    who was only invited."""
 
     voices = metadata.get("voices")
     names = [
@@ -187,7 +190,7 @@ def _facts(when: datetime, metadata: dict[str, Any], me: str, half_days: bool) -
     names = list(dict.fromkeys([me, *names] if me and names and spoke else names))
     who = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
     clock = f"{when.hour % 12 or 12}:{when:%M %p}" if half_days else f"{when:%H:%M}"
-    stamp = f"{when:%A} {when.day} {when:%B %Y}, {clock}"
+    stamp = f"{when:%A} {when.day} {when:%B %Y}, {clock}{f' {when.tzname()}' if named else ''}"
     return f"{stamp} · {who}" if who else stamp
 
 
@@ -661,7 +664,8 @@ def _made(service: Any, request: dict[str, Any], row: dict[str, Any], me: str) -
     lines = service._shown_segments(row, metadata) if "transcript" in (parts or ()) else []
     chosen = [str(one) for one in parts] if isinstance(parts, list) else ["notes"]
     half_days = request.get("half_days") is True
-    made = paper(row, parts=chosen, me=me, lines=lines, half_days=half_days)
+    zone = service.config.behavior.meeting_timezone
+    made = paper(row, parts=chosen, me=me, lines=lines, half_days=half_days, zone=zone)
     return replace(made, top=_top(request.get("top"))).said_as(_own_words(request.get("words")))
 
 

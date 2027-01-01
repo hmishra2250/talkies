@@ -52,6 +52,7 @@ from . import (
     chapters,
     fixed_lines,
     meeting_recall,
+    meeting_time,
     notefile,
     outbound,
     outcomes,
@@ -1134,7 +1135,7 @@ class Server:
             elif latest:
                 text += (
                     f" The most recent meeting is #{latest['id']} from "
-                    f"{_local_time(latest['created_at'])}; get_transcript reads it."
+                    f"{latest['local_time']}; get_transcript reads it."
                 )
             return text, {
                 "active": False,
@@ -2230,6 +2231,17 @@ def _local_time(value: Any, *, with_date: bool = True) -> str:
     return stamp.strftime("%a %d %b %Y, %H:%M" if with_date else "%H:%M")
 
 
+def _row_time(row: dict[str, Any]) -> str:
+    """When a meeting began, in the time zone chosen for them, which it names; when anything else
+    was saved. ``created_at`` stays the moment a meeting was saved, after it ended."""
+
+    if row.get("mode") == "meeting":
+        metadata = _metadata(row.get("metadata_json"))
+        if began := meeting_time.started(row, metadata, meeting_time.chosen_zone()):
+            return meeting_time.told(began)
+    return _local_time(row.get("created_at"))
+
+
 def _duration(seconds: Any) -> str:
     total = round(_float(seconds))
     hours, rest = divmod(total, 3600)
@@ -2482,7 +2494,7 @@ def _meeting_line(row: dict[str, Any]) -> str:
     """A meeting in a line, by its title. The title can be another person's words (a calendar
     invitation's), so this only goes between the markers."""
 
-    parts = [f"#{row['id']}", _local_time(row.get("created_at")), meeting_title(row)]
+    parts = [f"#{row['id']}", _row_time(row), meeting_title(row)]
     if row.get("duration_seconds") is not None:
         parts.append(_duration(row["duration_seconds"]))
     return " · ".join(parts)
@@ -2540,7 +2552,7 @@ def _outcomes_dict(row: dict[str, Any], found: outcomes.Outcomes) -> dict[str, A
         "id": int(row["id"]),
         "title": meeting_title(row),
         "created_at": row.get("created_at"),  # and so _items_read names the meeting
-        "local_time": _local_time(row.get("created_at")),
+        "local_time": _row_time(row),
         "source": found.source,
         **({"unconfirmed": True} if _unconfirmed(found).startswith(" (unconf") else {}),
         **({"write_up_stale": True} if found.stale else {}),
@@ -2595,7 +2607,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "id": int(row["id"]),
         "mode": row.get("mode"),
         "created_at": row.get("created_at"),
-        "local_time": _local_time(row.get("created_at")),
+        "local_time": _row_time(row),
         "duration_seconds": row.get("duration_seconds"),
         "words": len(text.split()),
         "status": row.get("status"),

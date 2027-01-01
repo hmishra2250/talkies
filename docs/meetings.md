@@ -690,6 +690,11 @@ Choose **America/New York** to follow daylight saving. Imported files without a 
 recording date use their saved date. For older recordings, Talkies uses the start in its
 original Markdown note when available and the saved time otherwise.
 
+Until you choose a zone, the days meetings are listed under (Today, Yesterday) are this computer's
+own. What leaves the title behind, such as Share, Slack, Notion, a clip and what an assistant reads
+through MCP, gives the start in the zone you chose, or else this computer's, and names it. A webhook
+has it as `started_at`, beside `created_at`, when the meeting was saved.
+
 The time is separate from the editable name. Changing the time zone refreshes the app and
 new exports. Existing Markdown files keep their date until Talkies next updates the note.
 

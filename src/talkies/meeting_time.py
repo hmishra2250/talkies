@@ -6,11 +6,12 @@ import os
 import re
 import stat
 from datetime import datetime, timedelta, timezone, tzinfo
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .config import data_dir
+from .config import config_dir, data_dir, load_config
 
 _EST = timezone(timedelta(hours=-5), "EST")
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -83,6 +84,48 @@ def _local(value: object, zone: str) -> datetime | None:
         return None
 
 
+def started(row: dict[str, Any], metadata: dict[str, Any], zone: str = "") -> datetime | None:
+    """A meeting's start as its day is counted and as it is told outside its title: in the chosen
+    time zone, or else this computer's own. (The title's stamp is EST until one is chosen.)"""
+
+    return _own_clock(meeting_start(row, metadata), zone)
+
+
+def chosen_zone() -> str:
+    """The time zone chosen for meetings, for what runs beside the service: the MCP server, the
+    terminal. Read again once the settings file has changed."""
+
+    try:
+        changed = (config_dir() / "config.toml").stat()
+    except OSError:
+        return ""
+    return _zone_in(str(config_dir()), changed.st_mtime_ns, changed.st_size)
+
+
+@lru_cache(maxsize=1)
+def _zone_in(_folder: str, _changed: int, _size: int) -> str:
+    try:
+        return load_config().behavior.meeting_timezone
+    except Exception:  # unreadable settings choose none
+        return ""
+
+
+def _own_clock(value: object, zone: str) -> datetime | None:
+    if zone:
+        return _local(value, zone)
+    when = _time(value)
+    try:
+        return when.astimezone() if when else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def told(when: datetime) -> str:
+    """A meeting's start as others read it, who can't know whose clock it is unless it says."""
+
+    return f"{when:%a %d %b %Y, %H:%M} {when.tzname()}"
+
+
 def _stamp(when: datetime) -> str:
     hour = when.hour % 12 or 12
     period = "AM" if when.hour < 12 else "PM"
@@ -104,10 +147,14 @@ def dated_title(subject: str, created_at: object, zone: str = "") -> str:
 
 def for_window(start: object, zone: str) -> dict[str, str]:
     when = _local(start, zone)
-    if not when:
+    own = _own_clock(start, zone)
+    if not when or not own:
         return {}
+    # Without a chosen zone the days are this computer's: a call from this morning is never
+    # under Yesterday because it was still yesterday in EST.
+    now = datetime.now(own.tzinfo) if zone else datetime.now()
     return {
         "meeting_stamp": _stamp(when),
-        "meeting_day": when.date().isoformat(),
-        "meeting_today": datetime.now(when.tzinfo).date().isoformat(),
+        "meeting_day": own.date().isoformat(),
+        "meeting_today": now.date().isoformat(),
     }

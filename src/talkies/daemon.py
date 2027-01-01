@@ -204,7 +204,7 @@ from .llm.cli import find_cli
 from .llm.gguf import file_provider
 from .look_over import LookOver, used
 from .media import Speakers, can_play
-from .meeting_time import meeting_start, valid_zone
+from .meeting_time import meeting_start, started, valid_zone
 from .meetings import (
     ASK_FIRST,
     NAMED,
@@ -7387,12 +7387,21 @@ class TalkiesService:
         # assistant have them, whatever was added to it since.
         return pauses.marked(segments, metadata.get("pauses"))
 
+    def _meeting_started(self, row: dict[str, Any], metadata: dict[str, Any]) -> datetime | None:
+        return started(row, metadata, self.config.behavior.meeting_timezone)
+
+    def _row_began(self, row: dict[str, Any], metadata: dict[str, Any]) -> datetime:
+        """When it began, for a model told its date: a row's own time is when it was saved."""
+
+        began = started(row, metadata) if row["mode"] == "meeting" else None
+        return began or datetime.fromisoformat(str(row["created_at"])).astimezone()
+
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         segments = self._shown_segments(row, metadata)
         context = build_context(
             segments,
-            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            started_at=self._row_began(row, metadata),
             mode=str(row["mode"]),
             live=False,
             plain_text=str(row["text"]),
@@ -7409,7 +7418,7 @@ class TalkiesService:
         segments = self._shown_segments(row, metadata)
         return part_prompts(
             segments,
-            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            started_at=self._row_began(row, metadata),
             plain_text=str(row["text"]),
             max_chars=max_chars,
             voices=metadata.get("voices"),
@@ -8270,6 +8279,7 @@ class TalkiesService:
             transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
             crm=crm.clean_ids(metadata.get("crm") or {}) if meeting else {},
             sync_key=str(metadata.get("crm_sync_key") or "") if meeting else "",
+            started_at=self._meeting_started(row, metadata) if meeting else None,
         )
         if paper is None:
             return item

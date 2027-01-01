@@ -108,7 +108,7 @@ def test_the_write_up_alone_goes_in_without_markdowns_signs() -> None:
 def test_the_time_is_written_as_the_users_clock_has_it() -> None:
     assert "M · Sam" not in share.paper(meeting(), me="Sam").facts
     assert re.search(
-        r" \d{1,2}:\d\d [AP]M · Sam", share.paper(meeting(), me="Sam", half_days=True).facts
+        r" \d{1,2}:\d\d [AP]M \S+ · Sam", share.paper(meeting(), me="Sam", half_days=True).facts
     )
 
 
