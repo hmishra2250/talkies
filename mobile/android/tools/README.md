@@ -22,11 +22,11 @@ run downloads approximately 235 MB of tools into your user cache. It never runs
 Python 3.11.8 or newer and curl are required.
 
 ```sh
-python3 mobile/android/tools/build_debug.py --bootstrap
+python3 mobile/android/tools/build_debug.py --bootstrap --new-key
 ```
 
 Use `--tools-dir /path/to/tools` to change the cache location. Later builds can
-omit `--bootstrap`. `JAVA_HOME` can select a different JDK 17 installation.
+omit both options. `JAVA_HOME` can select a different JDK 17 installation.
 
 The tool versions, download URLs and SHA-256 checksums are recorded in
 `tools-lock.json`. The Android 35 compilation jar is pinned to a public mirror
@@ -44,10 +44,20 @@ Pass `--wear` to build only the [watch app](../wear/README.md). Its output is
 `wear/build/outputs/apk/debug/talkies-wear-debug.apk`. No recognition assets are used.
 
 By default the script writes `app/build/outputs/apk/debug/talkies-debug.apk` and its checksum.
-It creates a development signing key in the tools directory and checks APK v2 and
-v3 signatures after signing. Keep that key to install future development builds
-over the current app without changing its signing identity. The known debug key
-password provides no production signing security.
+It checks APK v2 and v3 signatures after signing. The known debug key password
+provides no production signing security.
+
+### Keep the signing key
+
+`--new-key` creates `talkies-debug.p12` in the tools directory, which is a cache by
+default. Copy it somewhere safe before putting a build on any phone or watch. Android
+only updates an app signed by the same key. With another key the only way forward is to
+uninstall, and that deletes every recording in the app. Backups are off, so nothing
+restores them. If the key is missing the script stops instead of quietly making another.
+
+Gradle signs with its own debug key, normally `~/.android/debug.keystore`, and CI makes a
+new one for every run. A Gradle build therefore cannot replace a standalone build, or the
+reverse. Choose one way for each device. Export the recordings you need before changing.
 
 ```sh
 adb install -r mobile/android/app/build/outputs/apk/debug/talkies-debug.apk
@@ -55,7 +65,7 @@ python3 mobile/android/tools/test_build_debug.py
 python3 mobile/android/tools/test_local.py
 ```
 
-The four host packaging tests cover watch isolation, resource and native-library alignment, content
+The five host packaging tests cover watch isolation, a missing signing key, resource and native-library alignment, content
 preservation and rejection of modified tools. The builder checks the offsets in local
 ZIP headers again after signing. These checks do not exercise Android audio,
 permissions, WebView execution, UI rendering or device lifecycle behavior.

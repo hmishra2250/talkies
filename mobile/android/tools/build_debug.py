@@ -105,6 +105,11 @@ def main() -> None:
         action="store_true",
         help="Download checksum-pinned macOS Apple Silicon tools",
     )
+    parser.add_argument(
+        "--new-key",
+        action="store_true",
+        help="Create a signing key. Needed once, before the first build",
+    )
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument(
         "--web-only", action="store_true", help="Build a portable APK without native libraries"
@@ -126,6 +131,13 @@ def main() -> None:
             (tools / "aapt2").write_bytes(archive.read("aapt2"))
             (tools / "aapt2").chmod(0o755)
         verify(tools / "aapt2", hashlib.sha256(archive.read("aapt2")).hexdigest())
+    key = tools / "talkies-debug.p12"
+    if not key.exists() and not args.new_key:
+        raise SystemExit(
+            f"No signing key at {key}. If Talkies from an earlier build is installed anywhere, "
+            "restore that key. Android refuses an update signed by another key, and uninstalling "
+            "deletes every recording in the app. For a first build, run again with --new-key."
+        )
     java_home = Path(os.environ.get("JAVA_HOME", tools / "jdk/Contents/Home"))
     java, javac, keytool = [java_home / "bin" / name for name in ("java", "javac", "keytool")]
     if not javac.is_file():
@@ -209,7 +221,6 @@ def main() -> None:
         (build / "no-native" if args.web_only or args.wear else main_dir / "jniLibs"),
         build / "unsigned.apk",
     )
-    key = tools / "talkies-debug.p12"
     if not key.exists():
         run(
             keytool,

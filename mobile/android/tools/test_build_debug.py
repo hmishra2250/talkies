@@ -108,6 +108,23 @@ class PackagingTests(unittest.TestCase):
             self.assertIn(shared, compilation)
             self.assertNotIn(root / "app/src/main/java/Test.java", compilation)
 
+    def test_a_missing_signing_key_stops_the_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            tools = Path(temporary)
+            for name in ("android-35.jar", "r8.jar", "apksig.jar"):
+                (tools / name).touch()
+            with zipfile.ZipFile(tools / "aapt2.jar", "w") as archive:
+                archive.writestr("aapt2", b"tool")
+            with (
+                mock.patch.object(build_debug, "verify"),
+                mock.patch.object(build_debug, "run") as run,
+                mock.patch("sys.argv", ["build_debug", "--wear", "--tools-dir", str(tools)]),
+                self.assertRaisesRegex(SystemExit, "deletes every recording.*--new-key"),
+            ):
+                build_debug.main()
+            run.assert_not_called()
+            self.assertFalse((tools / "talkies-debug.p12").exists())
+
     def test_native_libraries_and_resources_are_aligned_without_data_loss(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

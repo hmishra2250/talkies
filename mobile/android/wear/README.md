@@ -12,8 +12,8 @@ relying on it. Calls, muted microphones, device changes, low storage or stalled 
 session and keep captured audio for review. The limit is two hours.
 
 **Recordings** opens the saved library. Tap a recording to play or export its WAV. Export
-uses the watch's installed Files provider. Watches without one keep the WAV and explain that
-export is unavailable. For the debug build, an authorized ADB connection can copy it.
+uses the watch's installed Files provider. Recordings cannot leave a watch without one,
+so Talkies says this before the first recording. The WAV stays on the watch and plays there. For the debug build, an authorized ADB connection can copy it.
 
 ```sh
 adb shell run-as com.talkies.wear ls no_backup/recordings
@@ -34,6 +34,9 @@ Build from the repository root with Gradle or the existing standalone tools.
 gradle -p mobile/android :wear:assembleDebug
 python3 mobile/android/tools/build_debug.py --wear --tools-dir /path/to/prepared/tools
 ```
+
+The two methods sign with different keys. [Keep the signing key](../tools/README.md#keep-the-signing-key)
+and use one method per watch, because changing it means deleting the recordings there.
 
 The standalone output is `wear/build/outputs/apk/debug/talkies-wear-debug.apk`. The app targets
 SDK 35 with minimum API 26. The manifest requires watch hardware and declares a standalone
