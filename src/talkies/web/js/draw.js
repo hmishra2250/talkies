@@ -36,6 +36,9 @@ function sameControl(root, el) {
   const kebab = (key) => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
   const named = Object.entries(el.dataset || {}).map(([key, value]) => `[data-${kebab(key)}=${quoted(value)}]`);
   if (el.name) named.push(`[name=${quoted(el.name)}]`);
+  // A form's button needs no name of its own: greyed while the form is sent, it would otherwise
+  // leave the cursor in a field, and the answer would wait for that field to be left.
+  if (!named.length && el.type === "submit" && el.closest?.("form[data-form]")) named.push('[type="submit"]');
   if (!named.length) return null;
   const own = el.dataset.focus ? `[data-focus=${quoted(el.dataset.focus)}]` : named.join("");
   const form = el.closest?.("form[data-form]"); // the same field may be in several forms

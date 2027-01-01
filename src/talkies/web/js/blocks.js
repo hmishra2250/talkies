@@ -36,7 +36,7 @@ function datedName(item) {
 }
 
 function meetingTime(item) {
-  return item.meeting_stamp ? `<span class="mt-stamp"> · ${esc(item.meeting_stamp)}</span>` : "";
+  return item.meeting_stamp ? ` <span class="mt-stamp"><span class="mt-dot">· </span>${esc(item.meeting_stamp)}</span>` : "";
 }
 
 function appName(item) {

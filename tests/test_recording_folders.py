@@ -345,3 +345,20 @@ return { rows, found };
     assert "Came in: So I think" in rows and "x.m4a: No speech was heard in this file" in rows
     assert "There is no folder at /Volumes/Card. Talkies looks again every minute" in rows
     assert "recording_folders" in result["found"]
+
+
+@needs_node
+def test_a_sent_forms_button_is_found_again_without_a_name_of_its_own(tmp_path: Path) -> None:
+    """Else the cursor went to the folder's field when "Look in it" was pressed, and the page
+    said "Looking…" until that field was left."""
+    asked = run_page(
+        tmp_path,
+        READY
+        + """
+const button = (type) => ({ dataset: {}, name: "", type,
+  closest: () => ({ dataset: { form: "inbox-folder" } }) });
+const root = { querySelector: (selector) => selector };
+return [sameControl(root, button("submit")), sameControl(root, button("button"))];
+""",
+    )
+    assert asked == ['[data-form="inbox-folder"] [type="submit"]', None]

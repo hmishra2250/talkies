@@ -238,7 +238,7 @@ def run(
         request = {"command": "todo_list", **who}
     answer = ask(request)
     if not answer.get("ok"):
-        print(f"talkies: {answer.get('error') or 'That didn’t work'}", file=sys.stderr)
+        print(answer.get("error") or "That didn’t work", file=sys.stderr)
         return 1
     if what == "done":
         # An agent is told no more than it said: its words would be a reading, to be recorded.

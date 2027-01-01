@@ -632,6 +632,7 @@ def test_every_command_of_the_page_has_a_function() -> None:
     # The panel's and the look-over card's go to the service itself; "proofs" takes a list, which
     # its route reads; "add_words" is for assistants (talkies mcp), not the page.
     panel = {"panel", "panel_view", "panel_find", "panel_paste", "panel_join", "look_paste"}
+    panel |= {"dictate_to_agents"}  # Settings' choice, which the service takes as it does a mode
     others = {"proofs", "add_words", *agent_todos.COMMANDS}  # a terminal's and an assistant's
     assert asked - panel == set(window_home.COMMANDS) - panel - others
 
