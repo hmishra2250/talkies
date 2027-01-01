@@ -29,7 +29,8 @@ from .share import Block, Paper, Part
 from .store import TranscriptStore, is_private, meeting_title
 from .text import for_terminal
 
-# Why words of a call left, and what an assistant did with it. web/js/ledger.js has the same for
+# Why words of a call left, and what an assistant did with it: said so that it holds for a line that
+# was stopped too. web/js/ledger.js has the same for
 # the user; here they are read by somebody else.
 WHY = {
     "compare_cloud": "To transcribe it with a cloud service",
@@ -41,11 +42,11 @@ WHY = {
     "rewrite": "To rewrite text from it",
     "shape": "To write it another way",
     "shadow": "To clean up its text a second time",
-    "send_to": "Sent to a service that was set up for it",
-    "share": "Put in a new message in the mail program",
-    "hand_over": "Put into another app",
-    "collection": "Written on a page to be shared",
-    "shared_words": "Written in a shared file of words",
+    "send_to": "To a service that was set up for it",
+    "share": "Into a new message in the mail program",
+    "hand_over": "Into another app",
+    "collection": "For a page to be shared",
+    "shared_words": "For a shared file of words",
 }
 READ_BY = {
     "live_meeting": "Followed it as it was recorded",

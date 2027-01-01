@@ -77,8 +77,8 @@ def test_every_line_about_the_call_is_there_and_no_other_meeting_is_named(talkie
     text = text_of(row)
     assert "Anthropic, through Claude Code. To write up notes. 1,812 words" in text
     assert "90 words, of this and other recordings" in text
-    assert "Slack. Sent to a service that was set up for it. 40 words" in text
-    assert "A page to be shared. Written on a page to be shared. 7 words. Couldn’t be" in text
+    assert "Slack. To a service that was set up for it. 40 words" in text
+    assert "A page to be shared. For a page to be shared. 7 words. Couldn’t be" in text
     assert "Codex. Read its transcript. 12 words" in text
     assert "zephyr" not in text.casefold()
     assert "names given to destinations and shared pages are left out" in text

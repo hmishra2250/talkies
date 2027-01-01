@@ -3108,7 +3108,7 @@ ul.pins { list-style: none; margin: 0; padding: 4px; display: grid; grid-templat
 .rc ul { padding-left: 20px; }
 @media print {
   body:has(#receipt[open]) > :not(#receipt) { display: none !important; }
-  #receipt[open] { position: static; display: block; width: auto; max-width: none; max-height: none; overflow: visible; border: 0; box-shadow: none; background: #fff; color: #000; }
+  #receipt[open] { position: static; display: block; margin: 0; width: auto; max-width: none; max-height: none; overflow: visible; border: 0; box-shadow: none; background: #fff; color: #000; }
   #receipt .sh-top, #receipt .sh-foot, #receipt .sh-paper::before { display: none; }
   #receipt .sh-desk { overflow: visible; }
 }
