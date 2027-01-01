@@ -57,6 +57,25 @@ public final class CaptureService extends Service {
     private static long requestSerial;
     private static final String REQUEST_SERIAL = "recording_request_serial";
 
+    private static final String SESSION = "recording_session_open";
+    /** The process died during the last recording, so controls may still offer Stop. */
+    static volatile boolean sessionLost;
+
+    /** Call once per process, before any control can be pressed. */
+    static void checkLastSession(Context context) {
+        android.content.SharedPreferences controls = context.getSharedPreferences(
+                RecordingFeedback.PREFERENCES, MODE_PRIVATE);
+        if (!controls.getBoolean(SESSION, false)) return;
+        controls.edit().remove(SESSION).apply();
+        sessionLost = true;
+        message = "Android closed Talkies during the last recording. Check the audio that was saved.";
+        refreshControls(context);
+    }
+
+    private void sessionOpen(boolean open) {
+        getSharedPreferences(RecordingFeedback.PREFERENCES, MODE_PRIVATE).edit().putBoolean(SESSION, open).apply();
+    }
+
     /** Read-only preview source. Captions never acquire or change the microphone. */
     static File captionSource() { return recording ? pendingAudio : null; }
 
@@ -385,6 +404,7 @@ public final class CaptureService extends Service {
         if (stopRequested || destroyed || writer == null) return;
         recording = true;
         busy = false;
+        sessionOpen(true);
         RecordingFeedback.haptic(this, false);
         updateNotification("Recording on this phone");
         refreshControls(this);
@@ -487,6 +507,7 @@ public final class CaptureService extends Service {
         recording = false;
         level = 0;
         message = result;
+        sessionOpen(false);
         if (alert != null) warn(alert, result);
         else if (wasReady) RecordingFeedback.haptic(this, true);
         stopForeground(STOP_FOREGROUND_REMOVE);

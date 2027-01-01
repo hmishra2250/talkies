@@ -59,8 +59,14 @@ public final class RecordingTile extends TileService {
         if (CaptureService.busy) return;
         Runnable start = () -> {
             if (CaptureService.recording || CaptureService.busy) return;
-            Intent open = new Intent(this, ShortcutActivity.class)
-                    .setAction(ShortcutActivity.ACTION_START).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // The tile may still have read "Stop and save" for a recording Android closed.
+            // Show what was saved. Starting another one is not what that press asked for.
+            boolean lost = CaptureService.sessionLost;
+            CaptureService.sessionLost = false;
+            Intent open = lost ? new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    : new Intent(this, ShortcutActivity.class)
+                            .setAction(ShortcutActivity.ACTION_START).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
                 if (Build.VERSION.SDK_INT >= 34) {
                     PendingIntent action = PendingIntent.getActivity(this, 2, open,

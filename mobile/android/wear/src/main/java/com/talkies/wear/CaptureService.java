@@ -60,6 +60,8 @@ public final class CaptureService extends Service {
     private static volatile CaptureService instance;
     private static volatile boolean stopRequested;
     private static volatile File pendingAudio;
+    private static long requestSerial;
+    private static final String REQUEST_SERIAL = "recording_request_serial";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile AudioRecord recorder;
@@ -74,6 +76,7 @@ public final class CaptureService extends Service {
     private int routedDevice = -1;
     private boolean monitoring;
     private volatile boolean destroyed;
+    private boolean finished;
 
     /** Call from a visible activity after microphone permission is granted. */
     public static void start(Context context) {
@@ -92,9 +95,10 @@ public final class CaptureService extends Service {
             message = null;
             pendingAudio = null;
             stopRequested = false;
+            long serial = ++requestSerial;
             try {
                 if (context.startForegroundService(new Intent(context, CaptureService.class)
-                        .setAction(ACTION_START)) == null) {
+                        .setAction(ACTION_START).putExtra(REQUEST_SERIAL, serial)) == null) {
                     throw new IllegalStateException("Recording service was not found");
                 }
             } catch (RuntimeException exception) {
@@ -135,7 +139,11 @@ public final class CaptureService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            requestStop(null);
+            synchronized (GATE) {
+                // A delayed Stop belongs to the recording whose notification showed it.
+                if (intent.getLongExtra(REQUEST_SERIAL, -1) == requestSerial) requestStop(null);
+                else if (!busy && writer == null) stopSelf(startId);
+            }
             return START_NOT_STICKY;
         }
         if (intent == null || !ACTION_START.equals(intent.getAction())) {
@@ -143,6 +151,14 @@ public final class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         if (writer != null) return START_NOT_STICKY;
+        synchronized (GATE) {
+            // A queued start from a completed request cannot reopen the microphone.
+            if (!busy || intent.getLongExtra(REQUEST_SERIAL, -1) != requestSerial) {
+                if (!busy) stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+        }
+        finished = false;
         busy = true;
         interrupted = false;
         stopReason = null;
@@ -422,6 +438,7 @@ public final class CaptureService extends Service {
     }
 
     private void requestStop(String reason) {
+        if (finished) return;
         if (reason != null) {
             interrupted = true;
             if (stopReason == null) stopReason = reason;
@@ -446,6 +463,8 @@ public final class CaptureService extends Service {
     private void finishState(String result, boolean wasReady) { finishState(result, wasReady, null); }
 
     private void finishState(String result, boolean wasReady, String alert) {
+        if (finished) return;
+        finished = true;
         pendingAudio = null;
         monitoring = false;
         main.removeCallbacks(monitor);
@@ -494,7 +513,8 @@ public final class CaptureService extends Service {
         PendingIntent show = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1,
-                new Intent(this, CaptureService.class).setAction(ACTION_STOP),
+                new Intent(this, CaptureService.class).setAction(ACTION_STOP)
+                        .putExtra(REQUEST_SERIAL, requestSerial),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.mic)

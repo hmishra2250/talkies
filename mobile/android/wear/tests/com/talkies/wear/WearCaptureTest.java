@@ -150,6 +150,28 @@ public final class WearCaptureTest {
         assertTrue(CaptureService.message.startsWith("Some audio was missed"));
         assertNull(alert());
     }
+    @Test public void oldStopCannotEndANewRecordingOrHideWhyOneEnded() throws Exception {
+        record();
+        android.app.PendingIntent stop = shadowOf(notifications).getNotification(101).actions[0].actionIntent;
+        Intent old = new Intent(shadowOf(stop).getSavedIntent());
+        app.getSystemService(AudioManager.class).setMode(AudioManager.MODE_IN_CALL);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        finished();
+        String reason = CaptureService.message;
+        assertTrue(reason.contains("a call began"));
+        service.withIntent(old).startCommand(0, 2);
+        assertEquals("A second Stop keeps the reason", reason, CaptureService.message);
+
+        app.getSystemService(AudioManager.class).setMode(AudioManager.MODE_NORMAL);
+        record();
+        service.withIntent(old).startCommand(0, 3);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("A delayed Stop leaves the next recording running", CaptureService.recording);
+        Intent current = new Intent(shadowOf(shadowOf(notifications).getNotification(101).actions[0].actionIntent).getSavedIntent());
+        service.withIntent(current).startCommand(0, 4);
+        finished();
+        assertNull(CaptureService.message);
+    }
     @Test public void cancellingPreparationLeavesNoWarning() throws Exception {
         CaptureService.start(app);
         Intent start = shadowOf(app).getNextStartedService();

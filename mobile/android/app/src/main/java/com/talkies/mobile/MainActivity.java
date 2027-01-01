@@ -308,6 +308,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         visible = true;
+        CaptureService.sessionLost = false;
         RecordWidget.refresh(this);
         AutoDrafts.resume(this, () -> {
             if (visible) { showDraftStatus(); loadLibrary(); }

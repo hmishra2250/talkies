@@ -7,6 +7,7 @@ import java.io.IOException;
 public final class TalkiesApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        CaptureService.checkLastSession(this);
         try {
             new Library(getNoBackupFilesDir()).recover();
         } catch (IOException failure) {

@@ -148,6 +148,34 @@ public final class CaptureServiceTest {
         assertTrue(CaptureService.message.startsWith("Some audio was missed"));
         assertNull(alert());
     }
+    // Robolectric does not open the PendingIntent a tile uses on newer versions.
+    @Config(sdk=26)
+    @Test public void tileLeftOnStopByADeadProcessOpensTheRecorder() throws Exception {
+        record();
+        // A dead process leaves only what was stored. Keep that and forget the rest.
+        android.content.SharedPreferences stored = app.getSharedPreferences("recording_controls", 0);
+        java.util.Map<String, ?> atDeath = new java.util.HashMap<>(stored.getAll());
+        CaptureService.stop(app);
+        finished();
+        CaptureService.checkLastSession(app);
+        assertFalse("A normal stop is not a lost session", CaptureService.sessionLost);
+        for (java.util.Map.Entry<String, ?> entry : atDeath.entrySet())
+            if (entry.getValue() instanceof Boolean) stored.edit().putBoolean(entry.getKey(), (Boolean) entry.getValue()).commit();
+
+        CaptureService.checkLastSession(app);
+        assertTrue(CaptureService.message.contains("during the last recording"));
+        RecordingTile tile = Robolectric.buildService(RecordingTile.class).create().get();
+        while (shadowOf(app).getNextStartedActivity() != null) { }
+        tile.onClick();
+        assertEquals(MainActivity.class.getName(), opened().getComponent().getClassName());
+        tile.onClick();
+        assertEquals(ShortcutActivity.ACTION_START, opened().getAction());
+    }
+    private Intent opened() {
+        Intent next = shadowOf(app).getNextStartedActivity();
+        assertNotNull("The tile opens a screen", next);
+        return next;
+    }
     @Test public void cancellingPreparationLeavesNoWarning() throws Exception {
         CaptureService.start(app);
         Intent start = shadowOf(app).getNextStartedService();
