@@ -176,7 +176,10 @@ _QUALIFICATIONS = {
         "condition": (
             r"\b(?:if|unless|pending|provided|until|subject to|depends? on|only after|as long as)\b"
         ),
-        "tentative": r"\b(?:might|may|could|possibly|perhaps|maybe|estimat\w*|assum\w*|not sure)\b",
+        # "may" in lower case only: "May" is the month.
+        "tentative": (
+            r"\b(?:might|(?-i:may)|could|possibly|perhaps|maybe|estimat\w*|assum\w*|not sure)\b"
+        ),
         "approximate": r"\b(?:about|roughly|approximately|around|circa)\b",
         "lower": r"\b(?:at least|no fewer than|minimum(?: of)?)\b",
         "upper": r"\b(?:at most|no more than|maximum(?: of)?)\b",
