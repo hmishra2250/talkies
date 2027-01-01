@@ -184,6 +184,9 @@ _MEMBERS = _one_of(
     " save load read write open close send query body params headers status retries model"
 )
 _FOLDERS = _one_of("src lib dist node_modules usr etc var tmp opt pkg cmd __tests__ __pycache__")
+# What a path after "dash dash" begins with, and the git commands that have one there.
+_PATHS_BEGIN = _one_of("src lib app apps tests test docs packages components pages")
+_GIT_TAKES_PATHS = _one_of("checkout restore diff log add rm reset show blame")
 _USUAL_FOLDERS = _FOLDERS | _one_of(
     "app apps tests test docs bin build public components pages api utils hooks scripts packages"
     " assets styles types config home vendor examples migrations controllers models views routes"
@@ -450,7 +453,8 @@ def _flags(text: str) -> str:
             continue
         run = _run(text, match.end(), 9)
         words = [word.group().casefold() for word in run]
-        if _path_after(words) and _COMMAND_LINES.intersection(_clause_words(text, match.start())):
+        before = _clause_words(text, match.start())
+        if _COMMAND_LINES.intersection(before) and _path_after(words, before):
             # "git checkout dash dash src slash index dot ts": the "--" that ends the flags, and
             # then the path, which _joined writes.
             out.append(text[position : match.start()] + "-- ")
@@ -534,7 +538,7 @@ def _flags(text: str) -> str:
     return "".join(out) + text[position:]
 
 
-def _path_after(words: list[str]) -> bool:
+def _path_after(words: list[str], before: list[str]) -> bool:
     """Whether the words after "dash dash" are a file or a folder and not a flag."""
 
     first, sign, name, after = (*words, "", "", "", "")[:4]
@@ -542,9 +546,16 @@ def _path_after(words: list[str]) -> bool:
         return sign == "slash" or sign in _DOT_FILES
     if first in _TRIGGERS or first in _SMALL:
         return False
-    if sign == "dot" and name in _EXTENSIONS - _DOT_FILES:
-        return True  # "config dot json", but "output dot slash dist" is a flag and its value
-    return sign in ("dot", "slash") and after != "" and first not in _ONE_WORD_FLAGS
+    if sign == "dot":
+        # "config dot json", "auth dot service dot ts"; but "outdir dot slash dist" and "env file
+        # dot env" are a flag and its value.
+        if name in _TRIGGERS or name in _DOT_FILES:
+            return False
+        return name in _EXTENSIONS or after == "dot"
+    if sign != "slash" or not name or name in _TRIGGERS or first in _ONE_WORD_FLAGS:
+        return False
+    # "prefix slash usr slash local" is a flag and its value, but for git and a usual folder.
+    return first in _PATHS_BEGIN or ("git" in before and not _GIT_TAKES_PATHS.isdisjoint(before))
 
 
 def _flag_length(words: list[str]) -> int:
@@ -659,7 +670,9 @@ def _joined(text: str) -> str:
             continue
         first = index
         if index and tight(index - 1) and pieces[index - 1].start >= position:
-            first = index - 1
+            # "--prefix slash usr slash local": the path is the flag's value, not its name.
+            value = piece.joint == "/" and pieces[index - 1].text.startswith("--")
+            first = index if value else index - 1
         last = index
         # Words and connectors by turns: "src slash index dot ts"; a word after a word ends it.
         while tight(last) and (pieces[last + 1].joint or pieces[last].joint):
@@ -840,6 +853,8 @@ def _slash_joins(
 
     if not previous:
         if at == 0 and length == 2:
+            if before.startswith("--") and following in _FOLDERS:
+                return True  # "--output slash tmp"
             # One slash and one word: a coding agent's own command ("slash compact").
             return following in _AGENT_COMMANDS and before in _BEFORE_AGENT_COMMAND
         return slashes > 1 and following not in _SMALL

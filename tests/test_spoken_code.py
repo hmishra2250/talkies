@@ -117,6 +117,21 @@ CODE = {
     "npm run test dash dash user dot spec dot ts": "npm run test -- user.spec.ts",
     "npm test dash dash config jest dot config dot js": "npm test --config jest.config.js",
     "npm run build dash dash output dot slash dist": "npm run build --output ./dist",
+    # A flag that no list has, and the path that is its value.
+    "npm run build dash dash outdir dot slash dist": "npm run build --outdir ./dist",
+    "pytest dash dash rootdir dot slash tests": "pytest --rootdir ./tests",
+    "npx jest dash dash rootdir dot slash packages": "npx jest --rootdir ./packages",
+    "node dash dash require dot slash setup dot js": "node --require ./setup.js",
+    "curl dash dash cacert dot slash ca dot pem https colon slash slash example dot com": (
+        "curl --cacert ./ca.pem https://example.com"
+    ),
+    "claude dash dash settings dot slash settings dot json": "claude --settings ./settings.json",
+    "make install dash dash prefix slash usr slash local": "make install --prefix /usr/local",
+    "docker run dash dash volume slash tmp slash data": "docker run --volume /tmp/data",
+    "npm run build dash dash outdir slash tmp": "npm run build --outdir /tmp",
+    "git diff dash dash billing slash invoice dot py": "git diff -- billing/invoice.py",
+    "npm test dash dash auth dot service dot ts": "npm test -- auth.service.ts",
+    "npx eslint dash dash src slash app": "npx eslint -- src/app",
     "Open https colon slash slash api dot acme dot com": "Open https://api.acme.com",
     "Open https colon slash slash docs dot acme dot dev slash guide": "Open https://docs.acme.dev/guide",
     "curl https colon slash slash api dot acme dot io slash v1": "curl https://api.acme.io/v1",
