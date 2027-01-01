@@ -439,6 +439,7 @@ _COUNTING_FLAG = re.compile(
 )
 _DASH = re.compile(r"\bdash (?P<letters>[A-Za-z]{1,3})(?=$|[ .,;:!?\n])", re.IGNORECASE)
 _LETTER_GROUPS = _one_of("la al rf fr xe xzf czf zxf it lah aux nr ri rn pr av avz sl fl")
+_BEFORE_COMMAND = _one_of("sudo run pipe then and") | {"", "|"}
 # After "dash I" and "dash a" these go on with a sentence.
 _SENTENCE_GOES_ON = _one_of(
     "need think want have am agree would will can could should like love use mean know was hope"
@@ -525,7 +526,8 @@ def _flags(text: str) -> str:
             return match.group()
         commands = _COMMAND_LINES
         if letters in ("a", "i"):
-            commands = _COMMAND_LINES - _WORDY_COMMANDS
+            if not _flag_alone(text, match.end(), before):
+                commands = _COMMAND_LINES - _WORDY_COMMANDS
             following = _WORD.match(text, match.end() + 1)
             goes_on = following.group().casefold().replace("’", "'") if following else ""
             if match["letters"] in ("I", "a") and goes_on in _SENTENCE_GOES_ON:
@@ -543,6 +545,27 @@ def _flags(text: str) -> str:
         out.append(text[position : match.end()] + number[0])
         position = number[1]
     return "".join(out) + text[position:]
+
+
+def _flag_alone(text: str, end: int, before: list[str]) -> bool:
+    """Whether "dash a" after "go", "cat" and the like can only be a flag: one of them begins the
+    command, and nothing follows, or another flag, a file or a path."""
+
+    begun = {
+        word
+        for previous, word in zip(["", *before], before, strict=False)
+        if previous in _BEFORE_COMMAND
+    }
+    if begun.isdisjoint(_WORDY_COMMANDS - {"claude", "codex"}):
+        return False
+    words = [word.group().casefold() for word in _run(text, end + 1, 3)]
+    if not words or text[end : end + 1] != " ":
+        return not text[end:].strip(" .")
+    first, sign, name = (*words, "", "")[:3]
+    if first in ("dash", "dot", "slash", "tilde"):
+        return True
+    written = re.match(r" [\w./~-]*[./~]\w", text[end:])  # "notes.txt", "./cmd"
+    return bool(written) or (sign == "dot" and name in _EXTENSIONS) or sign == "slash"
 
 
 def _path_after(words: list[str], before: list[str]) -> bool:
