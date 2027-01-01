@@ -2059,7 +2059,8 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   permission, tell you if both inputs work or confirm that the transcript was saved.
 - **Before recording.** When starting from the Talkies window, review the audio source,
   retention and voice memory. Adapt the participant notice to say who will see the notes
-  and how you will use them. **Copy participant notice** copies it to your clipboard.
+  and how you will use them. It says that Talkies transcribes on your computer, and
+  who writes the notes. **Copy participant notice** copies it to your clipboard.
   Share it with everyone yourself and wait for permission before confirming. Cancel to
   leave recording off. Your confirmation starts the recording. Talkies does not collect replies
   from attendees. The tray, quick recording prompt, command line and automatic rules can
@@ -3269,6 +3270,7 @@ talkies start           # start dictation
 talkies stop            # stop, transcribe, and paste/save
 talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
+talkies undo-paste      # undo the dictation just pasted (within 10 seconds, in the same app)
 talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
 talkies captions        # follow the meeting in two languages (--to French; see docs/captions.md)

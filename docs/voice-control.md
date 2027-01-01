@@ -1,7 +1,7 @@
 # Control Talkies from Talon or desktop shortcuts
 
 The optional [Talon files](../integrations/talon) connect an existing Talon installation to
-Talkies controls. You can start or finish dictation, pause or resume a recording, cancel it,
+Talkies controls. You can start or finish dictation, pause or resume a recording, cancel it, undo a paste,
 pick Exact or Everyday for the next dictation, and move between cue headings by voice.
 
 [Talon's requirements](https://talonvoice.com/docs/reference/official.html) are macOS, Windows or
@@ -55,6 +55,9 @@ Talkies keyboard listener. Use the executable's absolute path in the command fie
 | `/home/yourname/.local/bin/talkies pause` | Pause a recording |
 | `/home/yourname/.local/bin/talkies resume` | Resume it |
 | `/home/yourname/.local/bin/talkies mode Exact` | Pick Exact for the next dictation |
+| `/home/yourname/.local/bin/talkies undo-paste` | Undo the dictation just pasted, within 10 seconds and in the same app, as Undo on the pill does |
+
+`talkies undo` is another command: it pastes the last dictation you cancelled.
 
 A desktop shortcut usually provides a press event only, so bind `toggle` for start/finish.
 Changing this binding does not extend audio capture, paste or permissions support. The supported

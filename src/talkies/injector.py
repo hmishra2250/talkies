@@ -1770,6 +1770,7 @@ class TextInjector:
             if not macos.send_undo():
                 raise UndoByHand("⌘Z")
             return
+        self.wait_for_keys()  # of the shortcut that asked for it (talkies undo-paste)
         if wayland.is_wayland():
             target = wayland.active_target()
             if _wayland_terminal(target):
