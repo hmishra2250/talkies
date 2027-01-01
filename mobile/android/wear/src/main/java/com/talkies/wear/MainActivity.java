@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
         Button help = button("Help");
         help.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle("Record on your watch")
                 .setMessage("Ask people before recording. Tap Record, check the timer, then tap Stop and save. "
-                        + "One vibration confirms audio capture. Two confirm it stopped. "
+                        + "One vibration confirms audio capture. Two confirm it stopped. Three long ones mean it ended early. "
                         + "Audio stays on this watch. Check the audio after any interruption. "
                         + "The limit is two hours. Uninstalling Talkies deletes its library.")
                 .setPositiveButton("Got it", null).show()); add(help, 6);

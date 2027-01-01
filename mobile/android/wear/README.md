@@ -5,7 +5,8 @@ network connection. Recordings use mono 16 kHz PCM16 WAV in the watch's private 
 
 Open Talkies, grant microphone access, then tap **Record**. The button changes to **Stop and
 save** after audio starts arriving. One vibration confirms capture and two confirm a saved
-stop. The timer measures captured samples. The recording service provides a Stop notification
+stop. Three long vibrations and a **Recording stopped early** notification mean it ended by
+itself. The timer measures captured samples. The recording service provides a Stop notification
 and can keep running after leaving the app. Test screen-off capture on your watch before
 relying on it. Calls, muted microphones, device changes, low storage or stalled audio stop the
 session and keep captured audio for review. The limit is two hours.

@@ -45,6 +45,23 @@ final class RecordingFeedback {
         }
     }
 
+    /**
+     * A recording the user still relies on has ended. Use the alarm channel because phones are
+     * silenced in meetings, which is exactly when this matters. The vibration switch still applies.
+     */
+    static void stoppedEarly(Context context) {
+        try {
+            if (!context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(HAPTICS, true)) return;
+            Vibrator vibrator = context.getSystemService(Vibrator.class);
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+            vibrator.vibrate(VibrationEffect.createWaveform(new long[] {0, 600, 250, 600, 250, 600}, -1),
+                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+        } catch (RuntimeException ignored) {
+            // Feedback failure must not change capture or recovery.
+        }
+    }
+
     static boolean allowed(Context context, boolean sound) {
         AudioManager audio = context.getSystemService(AudioManager.class);
         NotificationManager notifications = context.getSystemService(NotificationManager.class);

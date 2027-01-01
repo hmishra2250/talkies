@@ -405,7 +405,7 @@ public final class MainActivity extends Activity {
             access.setVisibility(offer ? View.VISIBLE : View.GONE);
             if (offer) {
                 access.addView(text("Stop from the lock screen", 16, ink, true));
-                access.addView(text("Allow notifications for a recording timer and Stop control. Recording also works without them.", 14, secondary, false),
+                access.addView(text("Allow notifications for a recording timer, a Stop control and a warning if a recording ends early. Recording also works without them.", 14, secondary, false),
                         spaced(-1, -2, 0, 6, 0, 8));
                 Button enable = quietButton("Allow notifications");
                 enable.setOnClickListener(v -> {

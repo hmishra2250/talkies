@@ -41,7 +41,9 @@ public final class CaptureService extends Service {
     public static volatile int revision;
 
     private static final String CHANNEL = "talkies_recording";
+    private static final String ALERT_CHANNEL = "talkies_recording_alerts";
     private static final int NOTIFICATION = 101;
+    private static final int ALERT = 102;
     private static final int SAMPLE_RATE = 16000;
     private static final long MIN_START_BYTES = 64L * 1024 * 1024;
     private static final long MIN_FREE_BYTES = 16L * 1024 * 1024;
@@ -121,7 +123,14 @@ public final class CaptureService extends Service {
         channel.setDescription("Shows when the microphone is recording and lets you stop.");
         channel.setSound(null, null);
         channel.enableVibration(false);
-        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(channel);
+        NotificationChannel alerts = new NotificationChannel(ALERT_CHANNEL, "Recording problems",
+                NotificationManager.IMPORTANCE_HIGH);
+        alerts.setDescription("Warns you when a recording ends before you stop it.");
+        // RecordingFeedback vibrates itself, which also reaches people who declined notifications.
+        alerts.enableVibration(false);
+        notifications.createNotificationChannel(alerts);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -150,6 +159,7 @@ public final class CaptureService extends Service {
         stopReason = null;
         startedAt = 0;
         routedDevice = -1;
+        getSystemService(NotificationManager.class).cancel(ALERT);
         try {
             Notification notification = notification("Preparing microphone");
             if (Build.VERSION.SDK_INT >= 30) {
@@ -298,6 +308,7 @@ public final class CaptureService extends Service {
             Thread.currentThread().interrupt();
             failure = "Recording was interrupted.";
         } finally {
+            final boolean endedByItself = failure != null || stopReason != null;
             pendingAudio = null;
             if (localRecorder != null) {
                 try { localRecorder.stop(); } catch (RuntimeException ignored) { }
@@ -336,12 +347,16 @@ public final class CaptureService extends Service {
                 reason = "Recording cancelled before any audio was captured.";
             }
             final String result = reason;
+            // Silence here would look exactly like a normal save to somebody with the phone in a pocket.
+            final String alert = failure == null && stopReason == null ? null
+                    : !becameReady ? "Recording did not start"
+                    : endedByItself ? "Recording stopped early" : "Recording needs attention";
             final boolean signalSaved = becameReady && saved;
             final File autoDraft = saved && stopRequested && !interrupted && !destroyed && failure == null
                     && stopReason == null ? completedFile : null;
             if (autoDraft != null) RecordingFeedback.saved(this);
             main.post(() -> {
-                finishState(result, signalSaved);
+                finishState(result, signalSaved, alert);
                 if (autoDraft != null && !destroyed && !interrupted) AutoDrafts.enqueue(this, autoDraft);
             });
         }
@@ -431,7 +446,9 @@ public final class CaptureService extends Service {
         }
     }
 
-    private void finishState(String result, boolean wasReady) {
+    private void finishState(String result, boolean wasReady) { finishState(result, wasReady, null); }
+
+    private void finishState(String result, boolean wasReady, String alert) {
         if (finished) return;
         finished = true;
         pendingAudio = null;
@@ -445,7 +462,8 @@ public final class CaptureService extends Service {
         recording = false;
         level = 0;
         message = result;
-        if (wasReady) RecordingFeedback.haptic(this, true);
+        if (alert != null) warn(alert, result);
+        else if (wasReady) RecordingFeedback.haptic(this, true);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
         synchronized (GATE) {
@@ -453,6 +471,27 @@ public final class CaptureService extends Service {
             busy = false;
         }
         refreshControls(this);
+    }
+
+    /** The ongoing notification disappears with the session, so a lost ending needs its own. */
+    private void warn(String title, String reason) {
+        RecordingFeedback.stoppedEarly(this);
+        try {
+            Intent open = new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            getSystemService(NotificationManager.class).notify(ALERT, new Notification.Builder(this, ALERT_CHANNEL)
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setContentTitle(title)
+                    .setContentText(reason)
+                    .setStyle(new Notification.BigTextStyle().bigText(reason))
+                    .setContentIntent(PendingIntent.getActivity(this, 0, open,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+                    .setCategory(Notification.CATEGORY_ERROR)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true).build());
+        } catch (RuntimeException ignored) {
+            // A warning that cannot be shown must not affect the saved audio.
+        }
     }
 
     private Notification notification(String text) {
