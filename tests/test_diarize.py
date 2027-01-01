@@ -268,15 +268,38 @@ def test_taking_the_best_name_does_not_promote_another_voices_runner_up(monkeypa
 @pytest.mark.parametrize("reverse", [False, True])
 def test_competing_voices_need_confirmation_when_neither_clearly_fits_better(reverse) -> None:
     known = {"alice": {"name": "Alice", "embedding": [1.0, 0.0]}}
-    voices = {
+    voices = {  # like her, and not like each other
         "them-1": {"name": None, "seconds": 90, "embedding": [0.9, (1 - 0.9**2) ** 0.5]},
-        "them-2": {"name": None, "seconds": 90, "embedding": [0.89, (1 - 0.89**2) ** 0.5]},
+        "them-2": {"name": None, "seconds": 90, "embedding": [0.89, -((1 - 0.89**2) ** 0.5)]},
     }
     if reverse:
         voices = dict(reversed(voices.items()))
     found = diarize.recognise(voices, known)
     assert all(value["name"] is None and "named_by" not in value for value in found.values())
     assert sum(bool(value.get("suggestion")) for value in found.values()) == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_one_person_heard_as_two_voices_is_named_once_and_offered_for_the_other(reverse) -> None:
+    from talkies import name_cues
+
+    known = {"alice": {"name": "Alice", "embedding": [1.0, 0.0]}}
+    voices = {
+        "them-1": {"name": None, "seconds": 1500, "embedding": [0.9, (1 - 0.9**2) ** 0.5]},
+        "them-2": {"name": None, "seconds": 90, "embedding": [0.87, (1 - 0.87**2) ** 0.5]},
+    }
+    if reverse:
+        voices = dict(reversed(voices.items()))
+    found = diarize.recognise(voices, known)
+    assert found["them-1"]["name"] == "Alice" and found["them-1"]["named_by"] == "voice"
+    assert found["them-2"]["name"] is None
+    assert found["them-2"]["suggestion"] == {"name": "Alice", "match": 0.87, "joins": "them-1"}
+    assert name_cues.suggest([], found, known=known)["them-2"]["offer"]["name"] == "Alice"
+    found["them-1"]["name"] = "Ana"  # not her, says the user: the other may still be
+    assert name_cues.suggest([], found, known=known)["them-2"]["offer"]["name"] == "Alice"
+    del found["them-2"]["suggestion"]["joins"]
+    found["them-1"]["name"] = "Alice"
+    assert "offer" not in name_cues.suggest([], found, known=known).get("them-2", {})
 
 
 def test_a_manual_name_does_not_make_the_next_identity_more_likely() -> None:

@@ -328,7 +328,9 @@ A person's voice is the average of their samples, each weighted by talk time cap
 After the next meeting is told apart, each unnamed voice heard for a minute or more is compared
 with everyone known. A score of at least 0.7 can name it (`named_by: "voice"`, shown as
 "Recognised by voice"). The score must also lead the next identity and any other voice
-competing for the same person by at least 0.05. This margin is provisional. A closer contest
+competing for the same person by at least 0.05, unless the two voices match each other at 0.85
+or more: then it is one person heard as two, the better match is named and the other is offered
+the same name (accepting it joins them). This margin is provisional. A closer contest
 or a weaker score of at least 0.55 can offer a name for confirmation. Tied identities stay
 unnamed. Each person goes to one voice at most, best match first. Taking a name never promotes
 another voice's second choice. Recognised voices become samples too. Renaming or clearing a voice replaces its sample,

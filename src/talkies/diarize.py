@@ -1059,7 +1059,9 @@ def recognise(
     """Voices named after the people they sound like; a weaker match only as a suggestion.
 
     Each person goes to one voice in a meeting at most, the best match first. An automatic
-    name must lead the next identity and any competing voice by ``RECOGNISE_MARGIN``.
+    name must lead the next identity and any competing voice by ``RECOGNISE_MARGIN``. A voice
+    as good as the same (``MERGE_SIMILARITY``) doesn't compete: it is one person heard as two,
+    so the better is named and the other offered the name, which joins them once accepted.
     Voices the user named keep their names, and a voice heard for under a minute is left alone.
     """
 
@@ -1092,19 +1094,28 @@ def recognise(
             continue
         taken.add(person_key)
         name = known[person_key]["name"]
-        rival = max(
-            (
-                other[0][0]
-                for other_key, other in ranked.items()
-                if other_key != key and any(s == other[0][0] and p == person_key for s, p in other)
-            ),
-            default=0.0,
-        )
+        rivals = {
+            other_key: other[0][0]
+            for other_key, other in ranked.items()
+            if other_key != key and any(s == other[0][0] and p == person_key for s, p in other)
+        }
+        alike = [
+            other_key
+            for other_key, match in rivals.items()
+            if match >= RECOGNISE_SIMILARITY
+            and not (len(ranked[other_key]) > 1 and ranked[other_key][1][0] == match)
+            and similarity(out[key].get("embedding"), out[other_key].get("embedding"))
+            >= MERGE_SIMILARITY
+        ]
+        rival = max((rivals[one] for one in rivals if one not in alike), default=0.0)
         runner_up = scores[1][0] if len(scores) > 1 else 0.0
         if score >= max(
             RECOGNISE_SIMILARITY, runner_up + RECOGNISE_MARGIN, rival + RECOGNISE_MARGIN
         ):
             out[key].update(name=name, named_by="voice", match=round(score, 2))
+            for one in alike:
+                match = round(rivals[one], 2)
+                out[one]["suggestion"] = {"name": name, "match": match, "joins": key}
         else:
             out[key]["suggestion"] = {"name": name, "match": round(score, 2)}
     return out
