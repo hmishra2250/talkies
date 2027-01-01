@@ -126,6 +126,8 @@ The mail arrived at noon.
 # The key, in passing.
 Please do not press enter.
 It closes when I press enter.
+Add a test for press enter.
+Submit on press enter.
 """
 SENTENCES = [line for line in SAID.strip().splitlines() if not line.startswith("#")]
 

@@ -202,6 +202,12 @@ def test_a_mark_that_begins_a_name_keeps_the_space_before_it(said: str) -> None:
         "It should say press enter.",
         "Submit the form after you hit return.",
         "The button is called press enter",
+        "Add a test for press enter.",
+        "Add a keyboard handler for press enter.",
+        "Close on press escape and submit on press enter.",
+        "Fix the bug with press enter.",
+        "Handle press enter.",
+        "Test press enter.",
     ],
 )
 def test_press_enter_that_is_talked_about_never_sends(said: str) -> None:
@@ -211,6 +217,9 @@ def test_press_enter_that_is_talked_about_never_sends(said: str) -> None:
 def test_press_enter_still_sends() -> None:
     assert take_submit_command("Run the tests press enter") == ("Run the tests", True)
     assert take_submit_command("Run the tests and press enter.") == ("Run the tests", True)
+    assert take_submit_command("Run the test press enter") == ("Run the test", True)
+    assert take_submit_command("Turn it on, press enter") == ("Turn it on", True)
+    assert take_submit_command("Turn it on and press enter") == ("Turn it on", True)
     # Said after a pause it is the command, whatever came before.
     assert take_submit_command("That is what I say. Press enter.") == ("That is what I say.", True)
 

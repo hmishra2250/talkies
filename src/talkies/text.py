@@ -933,6 +933,13 @@ _ABOUT_RETURN = re.compile(
 )
 
 
+# "Add a test for press enter", "submit on press enter": about the key too. After "and press" or
+# "then press" these may be anything ("turn it on and press enter").
+_ABOUT_RETURN_HERE = re.compile(
+    r"\b(?:for|on|with|handles?|binds?)$|(?:^|[.!?] )test$", re.IGNORECASE
+)
+
+
 def take_submit_command(text: str) -> tuple[str, bool]:
     """The text without a closing "press enter", and whether it was there."""
 
@@ -941,8 +948,10 @@ def take_submit_command(text: str) -> tuple[str, bool]:
         return text, False
     kept = text[: match.start()]
     said_straight_on = not re.match(r"[\s,.;:!?…]*", match.group(0)).group(0).strip()
-    if said_straight_on and _ABOUT_RETURN.search(kept):
-        return text, False
+    if said_straight_on:
+        bare = not re.match(r"\s*(?:and|then)\b", match.group(0), re.IGNORECASE)
+        if _ABOUT_RETURN.search(kept) or (bare and _ABOUT_RETURN_HERE.search(kept)):
+            return text, False
     # Keep the sentence's own full stop: "Thanks. Press enter." -> "Thanks."
     trailing = match.group(0)
     lead = re.match(r"[\s,;:]*([.!?…])?", trailing)
@@ -1280,7 +1289,15 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
             if target is None and size > 1:
                 continue
             group = tokens[index : index + size]
-            heard = text[group[0].start() : group[-1].end()]
+            start, end = group[0].start(), group[-1].end()
+            if target is not None:
+                # Signs around it may be there already: "/code-review", ".gitignore".
+                lead, tail = _signs_around(target)
+                if lead and text.endswith(lead, position, start):
+                    start -= len(lead)
+                if tail and text.startswith(tail, end):
+                    end += len(tail)
+            heard = text[start:end]
             # Case alone is left as heard when it's all lowercase: in a terminal "kubectl" or
             # "typescript" may be a command, and capitalising it would break the command.
             if target is not None and heard.casefold() == target.casefold() and heard.islower():
@@ -1289,20 +1306,27 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
                 target is not None
                 and (size > 1 or "-" in heard)
                 and _plain_name(target)
-                and _heard_in_lowercase(text, group[0].start(), heard)
+                and _heard_in_lowercase(text, start, heard)
             ):
                 target = None
             if target is None and size == 1:
                 target = _near_name(text, group[0], names)
             if target is not None and heard != target:
-                out.append(text[position : group[0].start()] + target)
-                position = group[-1].end()
+                out.append(text[position:start] + target)
+                position = end
                 index += size
                 replaced = True
                 break
         if not replaced:
             index += 1
     return "".join(out) + text[position:]
+
+
+def _signs_around(word: str) -> tuple[str, str]:
+    """What a word is written with before and after its letters: "/code-review" -> ("/", "")."""
+
+    parts = list(_VOCABULARY_TOKEN.finditer(word))
+    return (word[: parts[0].start()], word[parts[-1].end() :]) if parts else ("", "")
 
 
 # A name of the dictionary: as written, without case, and its letters as bits.

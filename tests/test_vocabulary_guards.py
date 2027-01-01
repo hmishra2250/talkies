@@ -150,3 +150,26 @@ def test_an_explicit_dictionary_alias_can_choose_between_similar_names() -> None
         )
         == "I asked Priya about it."
     )
+
+
+@pytest.mark.parametrize(
+    ("heard", "written"),
+    [
+        ("Run /code-review now", "Run /code-review now"),
+        ("Run /Code-Review now", "Run /code-review now"),
+        ("Run code review now", "Run /code-review now"),
+        ("Edit .gitignore", "Edit .gitignore"),
+        ("Look in my-docs/", "Look in my-docs/"),
+    ],
+)
+def test_signs_that_are_there_already_are_not_written_twice(heard: str, written: str) -> None:
+    assert apply_vocabulary(heard, ["/code-review", ".gitignore", "my-docs/"]) == written
+
+
+@pytest.mark.parametrize("code", [False, True])
+def test_a_replacement_that_begins_with_a_slash_is_written_once(code: bool) -> None:
+    command = {"slash code review": "/code-review"}
+    words = ["/code-review"]
+    said = "run slash code review"
+    written = normalize_text(said, replacements=command, vocabulary=words, code=code)
+    assert written == "run /code-review"
