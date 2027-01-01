@@ -38,6 +38,13 @@ import java.util.concurrent.RejectedExecutionException;
 /** Local, cancellable TinyASR drafts of saved PCM audio. The original always remains intact. */
 public final class Draft {
     public interface Listener { void onResult(String text, String error); }
+    /** What a finished request without text says about trying the same recording again. */
+    enum Retry { LATER, ENGINE_FAILED, POINTLESS }
+
+    /** The recording itself cannot be drafted here, whatever the engine or storage does. */
+    private static final class UnsuitableAudio extends IOException {
+        UnsuitableAudio(String message) { super(message); }
+    }
 
     private static final String ORIGIN = "https://talkies.invalid";
     private static final String PAGE = ORIGIN + "/asr/index.html";
@@ -65,9 +72,13 @@ public final class Draft {
     private final StringBuilder text = new StringBuilder();
     private Runnable timeout;
     private boolean pageStarted;
+    private volatile Retry retry = Retry.LATER;
     private String language = "en";
 
     public Draft(Activity activity) { this.activity = activity; }
+
+    /** Read from the result callback, before another start. */
+    Retry retry() { return retry; }
 
     /** Called from the visible detail screen, after the user chooses to create a draft. */
     public void start(File wav, Listener completion) { start(wav, "en", completion); }
@@ -89,6 +100,7 @@ public final class Draft {
         offset = 44;
         text.setLength(0);
         pageStarted = false;
+        retry = Retry.LATER;
         final int token = generation;
         io = Executors.newSingleThreadExecutor();
         io.execute(() -> {
@@ -97,6 +109,7 @@ public final class Draft {
             try {
                 snapshot = validate(wav);
             } catch (IOException | RuntimeException error) {
+                if (error instanceof UnsuitableAudio && token == generation) retry = Retry.POINTLESS;
                 problem = error.getMessage() == null
                         ? "This recording could not be read. Your original is saved." : error.getMessage();
             }
@@ -133,9 +146,9 @@ public final class Draft {
         long length = wav.length();
         long modified = wav.lastModified();
         if (length <= 44 || (length - 44) % 2 != 0)
-            throw new IOException("This recording does not contain complete audio. Keep it for desktop recovery.");
+            throw new UnsuitableAudio("This recording does not contain complete audio. Keep it for desktop recovery.");
         if (length - 44 > MAX_SECONDS * 32000L)
-            throw new IOException("Local drafts support recordings up to 60 minutes. Export this recording to Talkies Desktop for transcription.");
+            throw new UnsuitableAudio("Local drafts support recordings up to 60 minutes. Export this recording to Talkies Desktop for transcription.");
         try (RandomAccessFile input = new RandomAccessFile(wav, "r")) {
             byte[] header = new byte[44];
             input.readFully(header);
@@ -146,7 +159,7 @@ public final class Draft {
                     || little(header, 32, 2) != 2 || little(header, 34, 2) != 16
                     || !ascii(header, 36, "data") || little(header, 40, 4) != length - 44
                     || little(header, 4, 4) != length - 8)
-                throw new IOException("Local drafts need Talkies' 16 kHz mono WAV format. Export this file to the desktop to transcribe it.");
+                throw new UnsuitableAudio("Local drafts need Talkies' 16 kHz mono WAV format. Export this file to the desktop to transcribe it.");
         }
         return new long[] {length, modified};
     }
@@ -183,6 +196,7 @@ public final class Draft {
                     File vad = NativeDraft.install(modelDirectory, "silero_vad.onnx", NativeDraft.VAD_SHA,
                             () -> assets.open("asr/silero_vad.onnx"), cancelled);
                     cancelled.check();
+                    retry = Retry.ENGINE_FAILED;
                     session = NativeDraft.open(model.getAbsolutePath(), vad.getAbsolutePath(), selectedLanguage);
                     if (session == 0) throw new IOException("The local speech model could not start.");
                     StringBuilder recognized = new StringBuilder();
@@ -213,6 +227,7 @@ public final class Draft {
                         cancelled.check();
                     }
                     String result = recognized.toString().trim();
+                    if (result.isEmpty()) retry = Retry.POINTLESS;
                     main.post(() -> finish(token, result.isEmpty() ? null : result,
                             result.isEmpty() ? "No speech was recognized. Choose the recording's language and try again. Your audio and previous draft are saved." : null));
                 } catch (IOException | JSONException | RuntimeException | LinkageError error) {

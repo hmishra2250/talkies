@@ -23,6 +23,7 @@ final class AutoDrafts {
         return thread;
     });
     private static AutoDrafts instance;
+    private static final int MAX_TRIES = 2;
     private final Context app;
     private final SharedPreferences preferences;
     private final Library library;
@@ -32,6 +33,7 @@ final class AutoDrafts {
     private volatile long generation;
     private Draft draft;
     private String activeId;
+    private boolean tried;
     private String message;
 
     private AutoDrafts(Context context) {
@@ -65,7 +67,7 @@ final class AutoDrafts {
             queue.preferences.edit().putBoolean("enabled", enabled).putString("language", language).apply();
             queue.attempted.clear();
             queue.message = null;
-            if (!enabled) queue.preferences.edit().remove("pending").apply();
+            if (!enabled) for (String id : queue.pending()) queue.remove(id);
             queue.notifyChanged();
             queue.pump();
         });
@@ -174,13 +176,27 @@ final class AutoDrafts {
                     complete(token, null);
                     return;
                 }
+                // Stored before the engine starts, so a recording that crashes Talkies also counts.
+                if (!countTry(id)) {
+                    remove(id);
+                    complete(token, "Automatic draft could not finish. Open the recording to try again.");
+                    return;
+                }
                 try {
-                    draft = new Draft(owner);
+                    final Draft started = draft = new Draft(owner);
                     // Availability is fixed when NativeDraft loads. The WebView path is never used.
                     draft.start(selected.file, language(app), (text, error) -> {
                         if (!current(token)) return;
                         draft = null;
                         if (error != null || text == null || text.trim().isEmpty()) {
+                            Draft.Retry retry = started.retry();
+                            if (retry == Draft.Retry.POINTLESS) {
+                                remove(id);
+                                complete(token, error);
+                                return;
+                            }
+                            if (retry == Draft.Retry.LATER) undoTry();
+                            else if (tries(id) >= MAX_TRIES) remove(id);
                             complete(token, "Automatic draft could not finish. Open the recording to try again.");
                             return;
                         }
@@ -196,6 +212,7 @@ final class AutoDrafts {
                             MAIN.post(() -> {
                                 if (!current(token)) return;
                                 if (saveProblem != null) {
+                                    undoTry();
                                     complete(token, saveProblem);
                                     return;
                                 }
@@ -224,11 +241,26 @@ final class AutoDrafts {
     private void remove(String id) {
         Set<String> pending = pending();
         pending.remove(id);
-        preferences.edit().putStringSet("pending", pending).apply();
+        preferences.edit().putStringSet("pending", pending).remove(triesKey(id)).apply();
+    }
+    private static String triesKey(String id) { return "tries_" + id; }
+    private int tries(String id) { return preferences.getInt(triesKey(id), 0); }
+    private boolean countTry(String id) {
+        int tries = tries(id);
+        if (tries >= MAX_TRIES) return false;
+        tried = preferences.edit().putInt(triesKey(id), tries + 1).commit();
+        return true;
+    }
+    /** Leaving the screen, a new recording or full storage says nothing about this recording. */
+    private void undoTry() {
+        if (tried && activeId != null)
+            preferences.edit().putInt(triesKey(activeId), Math.max(0, tries(activeId) - 1)).apply();
+        tried = false;
     }
     private void complete(long token, String result) {
         if (token != generation) return;
         activeId = null;
+        tried = false;
         message = result;
         notifyChanged();
         pump();
@@ -236,6 +268,7 @@ final class AutoDrafts {
     private void suspend() {
         generation++;
         if (activeId != null) attempted.remove(activeId);
+        undoTry();
         Draft previous = draft;
         draft = null;
         activeId = null;

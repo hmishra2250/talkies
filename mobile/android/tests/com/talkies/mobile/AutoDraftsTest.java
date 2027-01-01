@@ -194,6 +194,47 @@ public final class AutoDraftsTest {
         assertFalse(clip.file.exists());
         assertFalse(new File(clip.file+".properties").exists());
     }
+    private Library.Clip silent(long samples) throws Exception {
+        File pending = library.begin();
+        try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(pending,"rw")) { out.setLength(44+samples*2); }
+        File finished = library.finish(pending,false);
+        return library.automaticDraftCandidate(finished.getName().substring(0,finished.getName().length()-4));
+    }
+    @Test public void silentAndOverlongRecordingsLeaveTheQueue() throws Exception {
+        Library.Clip silent = silent(32000), overlong = silent(3601L*16000);
+        AutoDrafts.configure(activity,true,"en");
+        AutoDrafts.enqueue(activity,silent.file);
+        AutoDrafts.enqueue(activity,overlong.file);
+        AutoDrafts.resume(activity,()->{});
+        await("Hopeless recordings are not kept for every visit",()->pending().isEmpty());
+        assertTrue(silent.file.exists()&&overlong.file.exists());
+        AutoDrafts.pause(activity);
+        AutoDrafts.resume(activity,()->{});
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(nativeRequestStarted());
+    }
+    @Test public void interruptedTriesAreNotCountedAndTwoFailuresEndTheQueue() throws Exception {
+        Library.Clip clip = clip();
+        String tries = "tries_"+clip.id;
+        AutoDrafts.configure(activity,true,"en");
+        AutoDrafts.enqueue(activity,clip.file);
+        for (int visit=0; visit<3; visit++) {
+            AutoDrafts.resume(activity,()->{});
+            await("Native work started",AutoDraftsTest::nativeRequestStarted);
+            assertEquals("Stored before the engine runs",1,preferences.getInt(tries,0));
+            AutoDrafts.pause(activity);
+            assertEquals("Leaving the screen gives the try back",0,preferences.getInt(tries,0));
+        }
+        assertTrue(pending().contains(clip.id));
+        // As left behind when the engine ended the process twice.
+        preferences.edit().putInt(tries,2).commit();
+        AutoDrafts.resume(activity,()->{});
+        await("Dropped without a third start",()->pending().isEmpty());
+        assertFalse(nativeRequestStarted());
+        assertFalse(preferences.contains(tries));
+        assertEquals("",transcript(clip));
+        assertTrue(AutoDrafts.status(activity).contains("Open the recording"));
+    }
     @Test public void storageReadFailureKeepsQueueAndWaitsForExplicitRetry() throws Exception {
         Library.Clip clip = clip();
         AutoDrafts.configure(activity,true,"en");
