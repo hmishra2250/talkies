@@ -105,7 +105,7 @@ class RecordingInbox:
         self.result: dict[str, Any] = {"ok": True, "running": False, "items": []}
         # The latest scans, by whose "scan" each command finds its own, whoever asked next.
         self.scans: deque[dict[str, Any]] = deque(maxlen=8)
-        # Each file of the folder as it was last looked at, its content and what came of it.
+        # Each file of the folders as it was last looked at, its content and what came of it.
         self.seen: dict[Path, _Seen] = {}
 
     def command(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -167,9 +167,10 @@ class RecordingInbox:
     def _work(
         self, folder: Path, settle: float, apply: bool, again: bool, phone_only: bool = False
     ) -> None:
-        self.seen = {path: seen for path, seen in self.seen.items() if path.parent == folder}
         if again:  # somebody asked, rather than the watch: what failed is tried once more
-            self.seen = {path: replace(seen, outcome=None) for path, seen in self.seen.items()}
+            for path, seen in self.seen.items():
+                if path.parent == folder:
+                    self.seen[path] = replace(seen, outcome=None)
         try:
             count = 0
             with os.scandir(folder) as entries:

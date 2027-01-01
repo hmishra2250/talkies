@@ -546,3 +546,14 @@ def test_a_preview_of_a_large_folder_does_not_say_that_any_were_taken(inbox, mon
     recording_inbox.run(cli.build_parser().parse_args(["inbox", "scan", str(folder)]), t.handle)
     err = capsys.readouterr().err
     assert "first 1 new recordings are listed" in err and "--apply" in err and "taken" not in err
+
+
+def test_a_check_of_another_folder_does_not_make_a_watch_try_again(inbox, monkeypatch):
+    t, folder = inbox
+    (folder / "silent.wav").write_bytes(b"bad audio")
+    other = folder.parent / "other"
+    other.mkdir()
+    added, add = [], t.files.add
+    monkeypatch.setattr(t.files, "add", lambda *a, **k: added.append(a[0]) or add(*a, **k))
+    assert watch(t, folder, passes=3, between=lambda _turn: scan(t, other)) == 1
+    assert added == ["silent.wav"]
