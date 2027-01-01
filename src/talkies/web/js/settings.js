@@ -100,6 +100,7 @@ const PANE_GROUPS = {
     destinationGroup(),
     assistantGroup(c.sw("assistants")),
     terminalGroup(),
+    recordingFoldersGroup(),
     moveGroup(),
   ],
   privacy: (c) => [

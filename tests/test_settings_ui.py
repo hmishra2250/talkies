@@ -99,6 +99,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     tables |= {"transform_keys", "dictionaries"}  # Named dictionaries use the Modes editor.
     # On the Dictionary page, both through one route (tests/test_web_project_names.py).
     tables |= {"project_folders", "project_words_off"}
+    # Settings, Recordings from your phone (tests/test_recording_folders.py).
+    tables |= {"recording_folders"}
     # What couldn't be read of config.toml, which is no part of it (settings_file.py).
     assert set(Config.__annotations__) - set(sections) - {"troubles"} == tables
     script = dashboard.web_script()

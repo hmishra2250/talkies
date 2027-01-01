@@ -1,9 +1,50 @@
 # Bring recordings from a phone
 
 Choose a dedicated folder on your computer and use your existing file service, AirDrop or a USB
-transfer to copy recordings into it. Talkies reads that folder only when you ask. It transcribes
-on this computer, puts successful imports into History as private meetings, and leaves the
-original recordings where they are.
+transfer to copy recordings into it. Talkies reads that folder only when you ask, or once you have
+chosen it in Settings. It transcribes on this computer, puts successful imports into History as
+private meetings unless you say that the folder holds your own thoughts, and leaves the original
+recordings where they are.
+
+## Let them come in by themselves
+
+In Settings › Connections, **Bring in recordings from this folder** is off until you choose a
+folder. **Look in it** lists what is there and opens no file. Talkies then asks once what those
+recordings are:
+
+- **Conversations (keep private)** arrive as private meetings, as with the command below.
+- **My own thoughts (my assistants may read them)** arrive as voice notes that aren't private. An
+  assistant you have connected can read them like any other voice note, and what it reads goes to
+  the company that runs its model. Choose this only for a folder nobody else's voice ends up in.
+
+Talkies looks in the folder when it starts and about once a minute. It waits while you dictate or
+record, and while the speech model isn't there yet. A recording must have stopped changing for 30
+seconds. Settings shows what came in since Talkies started, what couldn't be brought in and why. A
+folder that isn't there, such as one on a disk you unplugged, is looked for again each minute. A
+recording that failed is tried again when it changes, when you press **Look now** and when Talkies
+starts again. So is one you cancelled in History: take its file out of the folder to be rid of it.
+
+Changing what a folder holds, or taking it out, changes nothing that has come in. Settings warns
+about Downloads, Desktop, Documents and a home folder, because every sound and video file that
+lands there would come in. It doesn't offer to take only Talkies' own phone recordings from such a
+folder; `--phone-only` below does. On a Mac, macOS may ask once whether Talkies may read the folder.
+
+The folders are in config.toml. Anything but `"mine"` is private:
+
+```toml
+[recording_folders]
+"~/Walks" = "mine"
+"~/Site-visits" = "private"
+```
+
+## What a recording is called
+
+The file's name is the title. A recording that has only the name a recorder gives by itself, such
+as "New Recording 4", "PTT-20260305-WA0003" or the long name Talkies on a phone exports, is called
+by its first words instead, taken from the transcript on this computer. Recorder names are known in
+English only, and Voice Memos' place names ("High Street 4") count as names. The date stays that of
+the recording. A title you type is never replaced. When you ask for a write-up of a meeting that
+isn't private, it may give a title made from first words a better one.
 
 ## Copy from a phone
 
@@ -44,8 +85,9 @@ clear the folder. It also ends with 1 when it is stopped before every recording 
 Talkies checks one folder at a time. A command given meanwhile says so, waits, and then checks its
 own folder.
 
-Imports are private by default and no summary or integration is sent automatically. Review an
-import in History, give it a title and change its privacy there when you choose to share it.
+Imports are private by default, except from a folder you marked as your own thoughts in Settings,
+and no summary or integration is sent automatically. Review an
+import in History, change its title if you like and change its privacy there when you choose to share it.
 Talkies prefers an embedded recording date with an explicit time zone, including M4A and
 QuickTime creation dates. Missing, invalid, future or pre-2000 dates fall back to the file's
 modification time. A phone export that removes its recording date and resets the file time

@@ -617,6 +617,10 @@ class Config:
     # What was said -> the project's name Talkies wrote for it, for the ones the user said not
     # to: these words are left as they are said.
     project_words_off: dict[str, str] = field(default_factory=dict)
+    # A folder recordings arrive in -> what they are: "mine" (the user's own thoughts: voice notes
+    # that assistants may read) or "private" (conversations). Each is looked through once a minute
+    # (recording_inbox.py); none until one is chosen.
+    recording_folders: dict[str, str] = field(default_factory=dict)
     # App name -> an instruction a local model applies to every dictation into that app before
     # it is pasted ("Slack" -> "Turn this into a short, friendly Slack message"). None by
     # default; see transforms.py.
@@ -989,6 +993,7 @@ _TABLES = (
     "styles",
     "project_folders",
     "project_words_off",
+    "recording_folders",
     "transforms",
     "named_transforms",
     "transform_keys",
@@ -1144,6 +1149,7 @@ def load_config(path: Path | None = None) -> Config:
         snippets={str(k): str(v) for k, v in snippets.items()},
         project_folders={str(k): str(v) for k, v in _section(raw, "project_folders").items()},
         project_words_off={str(k): str(v) for k, v in _section(raw, "project_words_off").items()},
+        recording_folders={str(k): str(v) for k, v in _section(raw, "recording_folders").items()},
         styles=styles,
         transforms=transforms,
         named_transforms=named,
@@ -1363,6 +1369,14 @@ def save_project_words_off(
     words: dict[str, str], path: Path | None = None, *, was: Was = None
 ) -> None:
     _save_table("project_words_off", words, path, was=was)
+
+
+def save_recording_folders(
+    folders: dict[str, str], path: Path | None = None, *, was: Was = None
+) -> None:
+    """The folders whose recordings are brought in by themselves."""
+
+    _save_table("recording_folders", folders, path, was=was)
 
 
 def save_styles(styles: dict[str, str], path: Path | None = None, *, was: Was = None) -> None:

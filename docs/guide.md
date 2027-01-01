@@ -1498,6 +1498,14 @@ Markdown (with the write-up and your notes), or SRT or WebVTT subtitles. The peo
 named when there is more than one. Subtitles need the times of the words, so they aren't offered
 once you have [written much of the text anew](#cancel-undo-and-corrections).
 
+**From your phone.** Settings › Connections, **Bring in recordings from this folder**, takes a
+folder that your phone's recordings are copied to. Talkies looks in it about once a minute, and asks
+once what it holds: conversations, which arrive as private meetings, or your own thoughts, which
+arrive as voice notes that the assistants you've connected can read. Getting the files from the
+phone into the folder is up to iCloud Drive, AirDrop, Syncthing or a cable. A recording with only a
+recorder's name ("New Recording 4") is called by its first words.
+[More about it](recording-inbox.md).
+
 ### In a terminal
 
 `talkies transcribe` turns audio or video files (WAV, MP3, M4A, MP4, MOV, MKV, WebM: anything

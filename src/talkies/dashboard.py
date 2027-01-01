@@ -1746,6 +1746,16 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 }
                 self._send_json(self.server.context.project_names(request))
                 return
+            if parsed.path == "/api/recording-folders":
+                # A folder to bring recordings in from: looked at, chosen, left or tried again.
+                payload = self._read_json()
+                if payload.get("action") not in {"look", "choose", "check"}:
+                    raise DashboardError(HTTPStatus.BAD_REQUEST, "Choose look, choose or check")
+                request = {key: payload.get(key) for key in ("action", "folder", "rule")}
+                self._send_json(
+                    self.server.context.service_call({**request, "command": "recording_inbox"})
+                )
+                return
             if parsed.path == "/api/misspelled":
                 # A name of the list answered: added with the forms ticked, or turned down.
                 payload = self._read_json()
@@ -2024,6 +2034,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/project-names":
             # The folders whose projects' names may be read, and the one to ask about.
             self._send_json(context.project_names({}))
+            return
+        if path == "/api/recording-folders":
+            # Settings: the folders recordings are brought in from, and what came of each.
+            self._send_json(
+                context.service_call({"command": "recording_inbox", "action": "folders"})
+            )
             return
         if path == "/api/misspelled":
             # The names History shows in several spellings; asking is what starts a look for them.

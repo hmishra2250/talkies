@@ -358,7 +358,7 @@ await H.advance(0);
 const words = links(nodes.page.innerHTML);
 const none = filesList();
 S.files = [{ id: "f1", name: "a.m4a", state: "waiting" }];
-const file = links(filesList());
+const file = filesList().includes('data-setting="recording_folders"');
 const live = links(liveCaptions());
 const target = { dataset: { action: "help-open", id: "more-inbox" } };
 onClick({ target: { closest: (sel) => (sel === "[data-action]" ? target : null) } });
@@ -368,9 +368,9 @@ return { words, none, file, live, page: S.page, open: S.help.open,
 """,
     )
     assert result["words"] == ["more-shared-words"]
-    assert result["none"] == "" and result["file"] == ["more-inbox"]
+    assert result["none"] == "" and result["file"] is True  # it is a setting now
     assert result["live"] == ["more-captions"]
-    assert {*result["words"], *result["file"], *result["live"]} <= set(result["known"])
+    assert {*result["words"], *result["live"]} <= set(result["known"])
     assert (result["page"], result["open"]) == ("help", "more-inbox")
 
 

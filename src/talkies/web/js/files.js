@@ -54,7 +54,7 @@ function fileRow(job) {
 }
 
 function filesList() {
-  return S.files.length ? `<div class="grp files" aria-label="Files being transcribed">${S.files.map(fileRow).join("")}</div><p class="note">Recordings on your phone? ${helpLink("more-inbox", "Bring in a whole folder of them")}</p>` : "";
+  return S.files.length ? `<div class="grp files" aria-label="Files being transcribed">${S.files.map(fileRow).join("")}</div><p class="note">Recordings on your phone? <button type="button" class="link" data-page-link="settings" data-setting="recording_folders">Bring them in by themselves</button></p>` : "";
 }
 
 // In the page only where its tools don't have it (toolSpec in frame.js).
@@ -194,7 +194,8 @@ function listenForFiles() {
 // The words of a file added, and when: its row's date is that, not when it was recorded.
 function fileNote(item) {
   const name = item.metadata?.file?.name;
-  return name ? `<p class="why">From the file ${esc(name)}. The date is when it was added.</p>` : "";
+  const dated = item.metadata?.inbox_sha256 || item.metadata?.file?.phone; // by when it was recorded
+  return name ? `<p class="why">From the file ${esc(name)}.${dated ? "" : " The date is when it was added."}</p>` : "";
 }
 
 function saveFormats(item) {

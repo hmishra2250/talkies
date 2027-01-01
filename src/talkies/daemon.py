@@ -11971,6 +11971,13 @@ class Daemon:
         if self.dashboard:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
         self.service.warm_model_in_background()  # ready for the first dictation after login
+        # After the window, which empties the folder that files added are copied to.
+        threading.Thread(
+            target=self.service.recording_inbox.watch,
+            args=(lambda: self.running,),
+            name="talkies-recordings",
+            daemon=True,
+        ).start()
         try:
             self._serve_requests()
         finally:
