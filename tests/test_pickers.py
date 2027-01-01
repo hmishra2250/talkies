@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from test_service import FakeRecorder, FakeTranscriber, service
 
 from talkies import audio, daemon, nano, parakeet, qwen, speech_model, transcriber
@@ -85,6 +86,7 @@ def test_languages_are_auto_english_hindi_then_parakeet_v3s(monkeypatch) -> None
     }
 
 
+@pytest.mark.usefixtures("empty_model_cache")
 def test_a_language_whose_model_is_missing_names_it_and_its_size(monkeypatch) -> None:
     _have(monkeypatch, V2)  # an install from before v3: English only
     choices = {
@@ -93,7 +95,7 @@ def test_a_language_whose_model_is_missing_names_it_and_its_size(monkeypatch) ->
     assert choices["en"]["ready"] is True
     assert choices["de"]["ready"] is False
     assert choices["de"]["needs"] == "Parakeet v3"
-    assert choices["de"]["size"] == speech_model.SIZES["mlx-community/parakeet-tdt-0.6b-v3"]
+    assert choices["de"]["size"] == speech_model.SIZES[speech_model.parakeet.HALF_SIZE]
 
 
 def test_whispers_other_languages_only_with_a_whisper_for_them_downloaded(monkeypatch) -> None:
@@ -122,6 +124,7 @@ def test_a_language_written_by_hand_stays_choosable(monkeypatch) -> None:
     assert {"value": "en-GB", "label": "English (en-GB)", "ready": True} in choices
 
 
+@pytest.mark.usefixtures("empty_model_cache")
 def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
     monkeypatch,
 ) -> None:
@@ -149,7 +152,7 @@ def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
         "label": "Parakeet v3",
         "description": "Dictation and meetings in 25 European languages",
         "downloaded": True,
-        "size": 2_508_532_829,
+        "size": 1_254_428_468,
         "speaks": True,
     }
     assert v2["downloaded"] is False and v2["size"] == 2_471_596_080

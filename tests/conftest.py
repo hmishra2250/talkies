@@ -256,6 +256,15 @@ def no_network(monkeypatch):
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
 
 
+@pytest.fixture
+def empty_model_cache(monkeypatch, tmp_path):
+    """No model in the Hugging Face cache, whatever this machine has."""
+
+    from huggingface_hub import constants
+
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+
+
 @pytest.fixture(autouse=True)
 def speech_model_downloaded(monkeypatch):
     """The speech model counts as downloaded, whatever this machine has; the first-run tests

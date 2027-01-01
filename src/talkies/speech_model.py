@@ -36,6 +36,7 @@ LOG = logging.getLogger(__name__)
 # itself asks the hub for the exact size.
 SIZES: dict[str, int] = {
     "mlx-community/parakeet-tdt-0.6b-v2": 2_471_596_080,
+    parakeet.HALF_SIZE: 1_254_428_468,
     "mlx-community/parakeet-tdt-0.6b-v3": 2_508_532_829,
     "istupakov/parakeet-tdt-0.6b-v2-onnx": 661_191_781,
     "istupakov/parakeet-tdt-0.6b-v3-onnx": 670_480_039,
@@ -119,7 +120,8 @@ def source(name: str) -> tuple[str, list[str] | None]:
     """The Hugging Face repository a model comes from, and which of its files are fetched."""
 
     if parakeet.is_parakeet(name):
-        return parakeet.repo(name), None if parakeet.use_mlx() else parakeet.ONNX_FILES
+        repo = parakeet.repo(name)
+        return repo, parakeet.files(repo)
     if qwen.is_qwen(name):
         return qwen.REPO, qwen.FILES
     if nano.is_nano(name):
@@ -127,6 +129,16 @@ def source(name: str) -> tuple[str, list[str] | None]:
     from faster_whisper.utils import _MODELS
 
     return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
+
+
+def _sources(name: str) -> list[tuple[str, list[str] | None]]:
+    """Where a download of the model may come from: the next one when one hasn't got it."""
+
+    first = source(name)
+    if not parakeet.is_parakeet(name):
+        return [first]
+    repos = parakeet.repos(name)
+    return [(repo, parakeet.files(repo)) for repo in repos[repos.index(first[0]) :]]
 
 
 def revision(repo: str) -> str | None:
@@ -200,19 +212,22 @@ def plan(name: str) -> tuple[int | None, str | None]:
     """The bytes still to download and the biggest file among them, asked of the hub (part of
     the download the user asked for). The approximate size and no file when the hub can't say."""
 
-    repo, files = source(name)
     module = runtime_of(name)
     runtime = module.runtime_bytes() if module and not module.runtime_installed() else 0
-    try:
-        from huggingface_hub import snapshot_download
+    pending = None
+    for repo, files in _sources(name):
+        try:
+            from huggingface_hub import snapshot_download
 
-        with outbound.download(f"the speech model {version_label(name)}"):
-            found = snapshot_download(
-                repo, revision=revision(repo), allow_patterns=files, dry_run=True
-            )
-        pending = [item for item in found if item.will_download]
-    except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
-        LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
+            with outbound.download(f"the speech model {version_label(name)}"):
+                found = snapshot_download(
+                    repo, revision=revision(repo), allow_patterns=files, dry_run=True
+                )
+            pending = [item for item in found if item.will_download]
+            break
+        except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
+            LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
+    if pending is None:
         return approximate_size(name), None
     if not pending:
         runtime_label = (
@@ -274,13 +289,14 @@ def fetch(
         raise RuntimeError(
             f"{name} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again"
         )
-    repo, _files = source(name)
+    sources = [repo for repo, _files in _sources(name)]
+    repo = sources[0]
     stop = threading.Event()
     watcher = None
     module = runtime_of(name) or qwen
     runtime = runtime_of(name) is not None and not module.runtime_installed()
     if progress is not None:
-        start = cache_bytes(repo)
+        start = sum(map(cache_bytes, sources))
         staging = module.runtime_dir().with_name(module.runtime_dir().name + ".partial")
         installed = [0]  # the runtime's bytes once it is in place
 
@@ -291,7 +307,8 @@ def fetch(
                         qwen.folder_bytes(module.runtime_dir()) * module.runtime_installed()
                     )
                 building = 0 if installed[0] or not runtime else qwen.folder_bytes(staging)
-                progress(max(0, cache_bytes(repo) - start) + installed[0] + building)
+                written = sum(map(cache_bytes, sources)) - start
+                progress(max(0, written) + installed[0] + building)
 
         watcher = threading.Thread(target=watch, name="talkies-download-progress", daemon=True)
         watcher.start()

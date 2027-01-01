@@ -16,6 +16,7 @@ into pieces where the speaker pauses, all of the audio kept (see chunks.py).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import platform
 import sys
@@ -52,6 +53,14 @@ MODELS: dict[str, tuple[str, str]] = {
     ),
 }
 DEFAULT = "parakeet-tdt-0.6b-v3"
+# The same v3 for MLX in half the bytes: its weights are kept as the bfloat16 that parakeet-mlx
+# makes of the big file each time it loads it. It is downloaded first. It is one person's copy, so
+# its weights are checked against this size and SHA-256, and the repository in MODELS stands behind
+# it; a copy of that one that is here already is used as it is.
+HALF_SIZE = "NielsPeter/parakeet-tdt-0.6b-v3-mlx-bf16"
+HALF_SIZE_FILES = ["config.json", "model.safetensors"]
+HALF_SIZE_BYTES = 1_254_184_375
+HALF_SIZE_SHA256 = "77f8ac63bc6df3cf31cff8c6a1ea045c8c964de5ccee257fd54152cd9eaa091b"
 # The default before v3 (English only). An install that has it and not v3 keeps dictating with
 # it until v3 is downloaded.
 PREVIOUS = "parakeet-tdt-0.6b-v2"
@@ -66,6 +75,7 @@ ONNX_FILES = ["config.json", "vocab.txt", "*.int8.onnx"]
 # Each repository pinned to the commit Talkies was tested with, as diarize.py pins its models:
 # a download fetches exactly that, whatever the repository's main branch holds since.
 REVISIONS: dict[str, str] = {
+    "NielsPeter/parakeet-tdt-0.6b-v3-mlx-bf16": "3bb541a66cce1e294603e14611568c2d0a9c9843",
     "mlx-community/parakeet-tdt-0.6b-v2": "8ae155301e23d820d82aa60d24817c900e69e487",
     "mlx-community/parakeet-tdt-0.6b-v3": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
     "istupakov/parakeet-tdt-0.6b-v2-onnx": "adf8a747f5575a5305f17542fba5c695b2adea18",
@@ -104,9 +114,40 @@ def runtime_installed() -> bool:
     return find_spec("parakeet_mlx" if use_mlx() else "onnx_asr") is not None
 
 
-def repo(model: str) -> str:
+def repos(model: str) -> tuple[str, ...]:
+    """The repositories that have the model for this computer, the one to download first."""
+
     mlx_repo, onnx_repo = MODELS[model]
-    return mlx_repo if use_mlx() else onnx_repo
+    if not use_mlx():
+        return (onnx_repo,)
+    return (HALF_SIZE, mlx_repo) if model == DEFAULT else (mlx_repo,)
+
+
+def repo(model: str) -> str:
+    """The repository of the copy that is here, or else of the one a download fetches first."""
+
+    choices = repos(model)
+    if len(choices) > 1:
+        try:
+            return repo_of(model, model_path(model, offline=True))
+        except Exception:  # noqa: BLE001 - not downloaded
+            LOG.debug("No copy of %s is here", model)
+    return choices[0]
+
+
+def repo_of(model: str, path: Path | None) -> str:
+    """The repository that ``path``, the model's folder, came from."""
+
+    choices = repos(model)
+    return next((name for name in choices if path and path.name in versions(name)), choices[-1])
+
+
+def files(name: str) -> list[str] | None:
+    """Which of a repository's files are fetched; None for all of them."""
+
+    if name == HALF_SIZE:
+        return HALF_SIZE_FILES
+    return None if use_mlx() else ONNX_FILES
 
 
 def versions(name: str) -> tuple[str, ...]:
@@ -119,17 +160,70 @@ def versions(name: str) -> tuple[str, ...]:
 def outdated(model: str, path: Path) -> bool:
     """Whether ``path``, the model's folder, holds an earlier version than the pinned one."""
 
-    return path.name in EARLIER.get(repo(model), ())
+    return any(path.name in EARLIER.get(name, ()) for name in repos(model))
 
 
 def model_path(model: str, *, offline: bool = True) -> Path:
     """The model's local folder, downloading it first unless ``offline``."""
 
+    *first, last = repos(model)
+    if not first:
+        return _from_repo(model, last, offline=offline)
+    # Two repositories have it: a copy from either does, and nothing is downloaded beside it.
+    for name in (*first, last):
+        try:
+            path = _from_repo(model, name, offline=True)
+        except Exception:  # noqa: BLE001 - not in the cache
+            continue
+        if _complete(name, path):
+            return path
+    if offline:
+        raise FileNotFoundError(f"{model} isn't downloaded")
+    for name in first:
+        if (path := _half_size(model, name)) is not None:
+            return path
+    return _from_repo(model, last, offline=False)
+
+
+def _complete(name: str, path: Path) -> bool:
+    """Whether the weights in ``path`` are all there. Their bytes were checked on arrival."""
+
+    try:
+        size = (path / "model.safetensors").stat().st_size
+    except OSError:
+        return False
+    if name != HALF_SIZE:
+        return size > 0
+    return size == HALF_SIZE_BYTES and path.name in versions(name)
+
+
+def _half_size(model: str, name: str) -> Path | None:
+    """The half-size copy, downloaded and checked; None when it can't be had or isn't what it
+    was, and the big one is fetched instead. No network at all is an error for both."""
+
+    from huggingface_hub.errors import HfHubHTTPError
+
+    try:
+        path = _from_repo(model, name, offline=False)
+    except HfHubHTTPError as exc:  # the repository, the commit or a file is gone, or refused
+        LOG.warning("%s can't be downloaded (%s)", name, type(exc).__name__)
+        return None
+    weights = path / "model.safetensors"
+    if _complete(name, path):
+        with weights.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() == HALF_SIZE_SHA256:
+                return path
+    LOG.warning("%s isn't the file it was: it is removed, and not used", name)
+    for file in (weights.resolve(), weights):  # the cache's file, and its name in the folder
+        file.unlink(missing_ok=True)
+    return None
+
+
+def _from_repo(model: str, name: str, *, offline: bool) -> Path:
     from huggingface_hub import snapshot_download
     from huggingface_hub.errors import RevisionNotFoundError
 
-    name = repo(model)
-    patterns = None if use_mlx() else ONNX_FILES
+    patterns = files(name)
     tested = versions(name)
     if offline:
         for revision in tested:
@@ -243,7 +337,7 @@ class ParakeetTranscriber:
             "runtime": "mlx" if mlx else "onnx",
             "device": "gpu" if mlx else "cpu",
             "precision": "bfloat16" if mlx else "int8",
-            "repository": repo(self.config.model),
+            "repository": repo_of(self.config.model, self._path),
             "revision": snapshot_revision(self._path),
             **({"experimental_log_offset": 2**-24} if self._small_offset else {}),
         }

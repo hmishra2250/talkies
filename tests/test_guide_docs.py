@@ -157,7 +157,7 @@ def test_settings_are_where_the_page_says(page: str) -> None:
 
 
 def test_the_room_the_models_take_on_a_mac() -> None:
-    models = ("mlx-community/parakeet-tdt-0.6b-v3", "Systran/faster-whisper-small.en")
+    models = ("NielsPeter/parakeet-tdt-0.6b-v3-mlx-bf16", "Systran/faster-whisper-small.en")
     size = sum(speech_model.SIZES[name] for name in models) + cli.VOICES_BYTES
     room = f"{size / 1e9:.1f} GB of disk for the"
     assert room in _prose(read("README.md")) and room in _prose(read("docs/guide.md"))
