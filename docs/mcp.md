@@ -206,9 +206,9 @@ listed, and a call to them is refused.
   which assistant added it, and removes it as any other.
 - `complete_action_item` ticks an item by its id alone, in the meeting's write-up and its Markdown
   note too. **To-dos** shows it for a week under **Ticked by an assistant**, with who did it, the
-  note it gave (a pull request's link, say) and **Undo**. A line that only sounded like a to-do, in a
+  note it gave (a pull request's link, say) and **Undo**, however old the meeting is. A line that only sounded like a to-do, in a
   meeting nobody wrote up, has no box to tick: it is kept as a to-do that is done, and isn't offered
-  again. A voice note's can't be ticked.
+  again. **Undo** takes that to-do out, and the line is offered as before. A voice note's can't be ticked.
 - `add_action_item` adds to **To-dos**, marked "added by Claude Code", say, where you can remove it.
   The same one again is not added twice. A connection limited to a folder has to name a meeting in it.
 - Clients read the tool list when a session starts. After you turn the setting on or off, start

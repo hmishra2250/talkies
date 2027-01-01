@@ -253,11 +253,17 @@ def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 def tick(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     """Done, or not after all; ``at``: when, for a tick put back, with who did it (``done_by``,
-    ``done_note``) when that was an assistant. As window_home's own does."""
+    ``done_note``) when that was an assistant. As window_home's own does.
+
+    One that is there only as an assistant ticked a line nobody had written up (agent_todos.add)
+    goes with its tick, as it was no to-do before. ``was`` is then what add() needs."""
 
     done = request.get("done", True) is not False
     row = _row(service, request)
     was = {"at": row["done_at"], "done_by": row["done_by"], "done_note": row["done_note"]}
+    if not done and row["done_by"] and not row["added_by"] and row["added_at"] == row["done_at"]:
+        was |= {"was": remove(service, request)["was"]}
+        return {"ok": True, "done": False, **{key: value for key, value in was.items() if value}}
     when = _when(request.get("at")) or datetime.now().astimezone()
     by, note = _by(request) if done else (None, None)
     stamp = when.isoformat(timespec="seconds") if done else None

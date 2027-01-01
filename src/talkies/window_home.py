@@ -427,6 +427,7 @@ def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     since = meeting_recall.period()
     own = own_todos.items(own_todos.rows(service.store), since=since, private=True)
     items = meeting_recall.todos(service.store.written_since(since), since=since, own=own)
+    items = agent_todos.with_ticked(service.store, items)
     return {"ok": True, "items": window_proof.grouped(items), "days": meeting_recall.RECENT_DAYS}
 
 

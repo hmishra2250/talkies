@@ -58,8 +58,13 @@ function todoItem(item, index, input, words = item.text) {
 async function tickTodo(item, done) {
   if (!item) return;
   try {
-    const { at, done_by, done_note, note_error: problem } = await putTick(item, done);
+    const { at, done_by, done_note, was, note_error: problem } = await putTick(item, done);
     const words = `“${firstWords(item.say || item.text, 48)}”`;
+    if (was) { // it was there for an assistant's tick alone (own_todos.tick)
+      didRemove(item, was, words);
+      await ownChanged(item.meeting_id);
+      return true;
+    }
     const [said, undone] = done ? [`Done: ${words}`, `Still to do: ${words}`] : [`Still to do: ${words}`, `Done: ${words}`];
     const by = done_by ? { done_by, ...(done_note ? { done_note } : {}) } : {}; // whose tick this was
     const put = (to, when) => () => putTick(item, to, when, to && when ? by : {}).then((response) => response.note_error || "");

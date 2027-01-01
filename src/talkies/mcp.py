@@ -2008,7 +2008,7 @@ class Server:
         response = self._daemon(
             {**request, "note": note, "agent": _agent_name(self._client), "via": "mcp"}
         )
-        already = bool(response.get("already")) and "done" not in request
+        already = bool(response.get("already"))
         text = (
             f"{todo} was done already, so nothing was changed."
             if already

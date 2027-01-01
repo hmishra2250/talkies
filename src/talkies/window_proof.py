@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import brief, due, meeting_recall, own_todos, proof
+from . import agent_todos, brief, due, meeting_recall, own_todos, proof
 from .store import has_recording
 
 MOST_MEETINGS = 12  # in one request: the page asks for the rest after it
@@ -164,6 +164,7 @@ def copy_todos(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     since = meeting_recall.period()
     own = own_todos.items(own_todos.rows(service.store), since=since)
     items = meeting_recall.todos(service.store.written_since(since), since=since, own=own)
+    items = agent_todos.with_ticked(service.store, items)
     shown = [item for item in grouped(items) if bool(item["done"]) == done]
     if not shown:
         raise ValueError("There is nothing in the list to copy")

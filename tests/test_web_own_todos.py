@@ -173,6 +173,39 @@ return { one, none: await press() };
     assert "1 to-do copied." in result["none"] and "private" not in result["none"]
 
 
+def test_undoing_a_tick_that_made_the_to_do_takes_it_out(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const now = new Date().toISOString();
+const line = { own: 3, text: "I'll call Bo.", say: "I'll call Bo.", whose: "you", group: "you",
+  done: true, done_by: "Claude Code", ticked: now, older: false, meeting_id: 4, title: "Kickoff",
+  created_at: now };
+const was = { own: 3, text: line.text, meeting_id: 4, done_at: now, added_at: now,
+  done_by: "Claude Code" };
+let there = true;
+H.routes["/api/todos"] = () => ({ ok: true, days: 30, items: there ? [{ ...line }] : [] });
+H.routes["/api/proofs"] = () => ({ ok: true, meetings: [] });
+H.routes["/api/home/action"] = () => { there = false; return { ok: true, done: false, was }; };
+H.routes["/api/todos/own"] = () => { there = true; return { ok: true, item: { ...line } }; };
+H.routes["/api/todos/own/remove"] = () => { there = false; return { ok: true, was }; };
+go("todos");
+await H.advance(0);
+await PROOF_ACTIONS["agent-undo"]({ dataset: { index: "0" } });
+const undone = region("todo-list").innerHTML;
+await Promise.all([takeBack("undo"), H.advance(0)]);
+const back = region("todo-list").innerHTML;
+await Promise.all([takeBack("redo"), H.advance(0)]);
+return { undone, back, again: region("todo-list").innerHTML,
+  put: H.sent("/api/todos/own").map((one) => one.body),
+  taken: H.sent("/api/todos/own/remove").map((one) => one.body) };
+""",
+    )
+    assert "call Bo" not in result["undone"] and "call Bo" not in result["again"]
+    assert "Ticked by Claude Code" in result["back"]
+    assert result["put"][0]["done_by"] == "Claude Code" and result["taken"] == [{"own": 3}]
+
+
 def test_what_an_assistant_ticked_says_so_and_is_undone(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

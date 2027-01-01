@@ -634,7 +634,9 @@ with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /a
   `talkies todos done 41-3fa9c2d1 --note LINK` ticks one and `talkies todos add "Call the venue"`
   adds one. An assistant connected through MCP can do the same once you let it make changes
   ([mcp.md](mcp.md#letting-an-assistant-make-changes)). When a coding agent runs these commands
-  itself, the same rules hold for it, as far as its environment says that it is one. What it ticked
+  itself, the same rules hold for it, as far as its environment says that it is one: the list it
+  reads is in the record of what left this computer, and refused while **Never send anything** is
+  on; ticking and adding need the switch for changes. What it ticked
   or added carries its name, in To-dos. `agent_todos.py`.
 - **Naming a voice** suggests the people Talkies knows: likely ones for that voice, those invited,
   those named in other meetings or known by voice, found by first or last name. A first name that is
