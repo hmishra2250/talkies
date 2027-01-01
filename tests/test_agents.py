@@ -582,3 +582,17 @@ def test_the_number_is_drawn_beside_the_icon_and_taken_away_again() -> None:
 
 def test_nothing_of_the_agents_is_in_a_plain_status(three) -> None:
     assert "webshop" not in json.dumps(three.handle({"command": "status"}))
+
+
+def test_where_talkies_cannot_switch_apps_it_says_so(three, pills, monkeypatch) -> None:
+    """On Wayland it looked for a window it could never bring forward, and "couldn't find" it."""
+
+    three.agents._terminals.trouble = dict.fromkeys((11, 12, 13), terminals.NO_WINDOW)
+    monkeypatch.setattr(apps, "available", lambda: False)
+    monkeypatch.setattr(agents.wayland, "is_wayland", lambda: True)
+    three.agents.go()
+    assert pills[-1]["message"] == "webshop is waiting" and "Wayland" in pills[-1]["detail"]
+    assert len(rows(three)) == 3 and three.injector.at == EDITOR
+    monkeypatch.setattr(apps, "available", lambda: True)
+    three.agents.go()
+    assert pills[-1]["message"] == "Couldn’t find webshop"

@@ -4,6 +4,10 @@ The optional [Talon files](../integrations/talon) connect an existing Talon inst
 Talkies controls. You can start or finish dictation, pause or resume a recording, cancel it,
 pick Exact or Everyday for the next dictation, and move between cue headings by voice.
 
+[Talon's requirements](https://talonvoice.com/docs/reference/official.html) are macOS, Windows or
+Linux with an X11 session. It doesn't support Wayland, which Ubuntu starts by default. There, log in
+with **Ubuntu on Xorg**, or use the [desktop shortcuts](#linux-desktop-shortcuts) below.
+
 Install Talkies and check that `talkies status` works in your desktop session. Install Talon
 separately, then copy `integrations/talon/talkies.py` and `talkies.talon` into a new `talkies`
 folder inside Talon's user directory. Find your Talkies executable with `command -v talkies`.
