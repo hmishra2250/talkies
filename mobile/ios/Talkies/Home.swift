@@ -135,7 +135,11 @@ struct Home: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 updateDrafts()
-                if phase == .active { reload() }
+                if phase == .active {
+                    reload()
+                    // The banner here now explains a stopped recording.
+                    if !capture.recording { RecordingActivity.shared.stop() }
+                }
                 else { captions.stop() }
             }
             .onChange(of: capture.level) { _, level in
@@ -500,7 +504,7 @@ struct Home: View {
             List {
                 Section("Record with confidence") {
                     Text("Tell everyone before you record. Talkies records your microphone, so use it for conversations around you and your own ideas.")
-                    Text("Wait for the recording timer before speaking. Stop and save when you finish. Calls or changes to your audio device can interrupt recording. Check the saved audio if an interruption appears.")
+                    Text("Wait for the recording timer before speaking. Stop and save when you finish. Answering a call or changing your microphone stops the recording and saves what you have. Look for “Recording stopped” on the Lock Screen, then open Talkies to start another.")
                     Text("Talkies keeps recordings in this app. They are removed if you delete the app. Export anything you need to keep.")
                 }
                 Section("Start from Shortcuts") {

@@ -13,6 +13,7 @@ run_test() {
 }
 run_test LibraryTests Talkies/Library.swift
 run_test RecordingIntentsTests Talkies/RecordingIntents.swift
+run_test RecordingStopTests Talkies/RecordingStop.swift
 run_test RecordingRemoteTests Talkies/RecordingRemote.swift
 run_test AutoDraftsTests Talkies/{Library,AutoDrafts,TinyASR,Nano}.swift
 run_test WatchInboxTests Talkies/{Library,WatchInbox}.swift

@@ -9,7 +9,7 @@ struct TalkiesLiveActivity: Widget {
         ActivityConfiguration(for: RecordingAttributes.self) { context in
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    Image(systemName: context.isStale ? "exclamationmark.circle" : "waveform")
+                    Image(systemName: needsCheck(context) ? "exclamationmark.circle" : "waveform")
                         .font(.title2)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Talkies").font(.headline)
@@ -27,6 +27,8 @@ struct TalkiesLiveActivity: Widget {
                 } else if context.isStale {
                     Text("Open Talkies to check whether audio is still recording.")
                         .font(.caption)
+                } else if let body = context.state.stoppedBody {
+                    Text(body).font(.caption)
                 }
             }
             .padding(16)
@@ -36,7 +38,7 @@ struct TalkiesLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("Talkies", systemImage: context.isStale ? "exclamationmark.circle" : "waveform")
+                    Label("Talkies", systemImage: needsCheck(context) ? "exclamationmark.circle" : "waveform")
                         .font(.headline)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -52,9 +54,9 @@ struct TalkiesLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: context.isStale ? "exclamationmark.circle" : "mic.fill")
-                    .foregroundStyle(context.isStale ? .yellow : .red)
-                    .accessibilityLabel(context.isStale ? "Check Talkies recording" : "Talkies is recording")
+                Image(systemName: needsCheck(context) ? "exclamationmark.circle" : "mic.fill")
+                    .foregroundStyle(needsCheck(context) ? .yellow : .red)
+                    .accessibilityLabel(needsCheck(context) ? status(context) : "Talkies is recording")
             } compactTrailing: {
                 if context.state.recording && !context.isStale {
                     timer(context).font(.caption2).frame(width: 58)
@@ -62,16 +64,20 @@ struct TalkiesLiveActivity: Widget {
                     Text("Check").font(.caption2)
                 }
             } minimal: {
-                Image(systemName: context.isStale ? "exclamationmark.circle" : "mic.fill")
-                    .foregroundStyle(context.isStale ? .yellow : .red)
-                    .accessibilityLabel(context.isStale ? "Check Talkies recording" : "Talkies is recording")
+                Image(systemName: needsCheck(context) ? "exclamationmark.circle" : "mic.fill")
+                    .foregroundStyle(needsCheck(context) ? .yellow : .red)
+                    .accessibilityLabel(needsCheck(context) ? status(context) : "Talkies is recording")
             }
         }
     }
 
     private func status(_ context: ActivityViewContext<RecordingAttributes>) -> String {
         if context.isStale { return "Check recording" }
-        return context.state.recording ? "Recording on this iPhone" : "Recording stopped"
+        return context.state.recording ? "Recording on this iPhone" : context.state.stoppedTitle ?? "Recording stopped"
+    }
+
+    private func needsCheck(_ context: ActivityViewContext<RecordingAttributes>) -> Bool {
+        context.isStale || !context.state.recording
     }
 
     private func timer(_ context: ActivityViewContext<RecordingAttributes>) -> some View {

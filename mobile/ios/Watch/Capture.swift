@@ -73,6 +73,8 @@ final class WatchCapture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         do {
             try checkSpace(minimum: 64 * 1_024 * 1_024)
             try session.setCategory(.record, mode: .default)
+            // Where the watch allows it, ringing alone does not interrupt the microphone.
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
             guard session.isInputAvailable else { throw Failure("No microphone is available.") }
             let url = try Library.begin()

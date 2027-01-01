@@ -39,7 +39,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var silenceStarted: TimeInterval?
     private var silenceWarning = false
     private var activeSession = false
-    private var inputSignature = ""
+    private var openedInputs: [String] = []
     private var pendingExplanation: String?
     private var pendingManualStop = false
     private let feedback = RecordingFeedback()
@@ -136,6 +136,8 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 return
             }
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            // A ringing call shown as a banner then interrupts only if it is answered.
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
             activeSession = true
             // Unsupported haptics must not prevent saving speech.
@@ -171,7 +173,7 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
             nextSpaceCheck = 0
             silenceStarted = nil
             silenceWarning = false
-            inputSignature = microphoneSignature()
+            openedInputs = currentInputs()
             recording = true
             busy = false
             feedback.haptic(.start)
@@ -203,16 +205,14 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         end(interrupted: pendingInterrupted, explanation: nil)
     }
 
-    private func microphoneSignature() -> String {
-        session.currentRoute.inputs.map(\.uid).joined(separator: ",")
-            + "/\(session.sampleRate)/\(session.inputNumberOfChannels)"
-    }
+    private func currentInputs() -> [String] { session.currentRoute.inputs.map(\.uid) }
 
     private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason) {
         guard recording else { return }
         // Activating our session can enqueue route notifications before the recorder starts.
-        // Ignore those when the actual input and format are still the ones we opened.
-        guard reason == .noSuitableRouteForCategory || microphoneSignature() != inputSignature else { return }
+        // Ignore those when the actual input is still the one we opened.
+        guard RecordingStopNotice.inputLost(noRoute: reason == .noSuitableRouteForCategory,
+                                            opened: openedInputs, now: currentInputs()) else { return }
         interrupt("Recording stopped because the microphone connection changed. Check your microphone before starting again.")
     }
 
@@ -223,6 +223,9 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     private func end(interrupted: Bool, explanation: String?) {
         let wasRecording = recording
+        // Releasing the microphone lets iOS suspend us before the save and its notice finish.
+        let activity = RecordingActivity.shared
+        if wasRecording { activity.holdBackgroundTime() }
         busy = true
         timer?.invalidate()
         timer = nil
@@ -234,7 +237,6 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         recorder = nil
         recording = false
-        RecordingActivity.shared.stop()
         level = 0
         silenceStarted = nil
         pendingInterrupted = pendingInterrupted || interrupted
@@ -254,6 +256,9 @@ final class Capture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         let saved = savePending()
         busy = false
+        // Only Stop ends a recording without an explanation.
+        activity.stop(notice: RecordingStopNotice(wasRecording: wasRecording, requested: explanation == nil,
+                                                  elapsed: elapsed, saved: saved))
         if wasRecording {
             let cue: RecordingFeedback.Cue = interrupted || !saved ? .error : .stop
             feedback.haptic(cue)

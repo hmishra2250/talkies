@@ -5,6 +5,9 @@ import Foundation
 struct RecordingAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var recording: Bool
+        /// Set only when a recording ended without Stop.
+        var stoppedTitle: String?
+        var stoppedBody: String?
     }
 
     let startedAt: Date
@@ -14,6 +17,8 @@ struct RecordingAttributes: ActivityAttributes {
 #if !TALKIES_CONTROLS_EXTENSION
 import Combine
 import OSLog
+import UIKit
+import UserNotifications
 
 /// ActivityKit is optional. A denied or dismissed activity never owns the microphone.
 @MainActor
@@ -23,6 +28,7 @@ final class RecordingActivity: ObservableObject {
 
     private var current: Activity<RecordingAttributes>?
     private var lastHeartbeat = Date.distantPast
+    private var background = UIBackgroundTaskIdentifier.invalid
 
     private init() {
         // A previous process may have ended without reaching its recorder cleanup.
@@ -35,6 +41,7 @@ final class RecordingActivity: ObservableObject {
         availabilityMessage = nil
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             availabilityMessage = "Live Activities are off. Open Talkies to check the timer or stop recording."
+            allowStopNotification()
             return
         }
         let now = Date()
@@ -53,7 +60,26 @@ final class RecordingActivity: ObservableObject {
                 .error("Could not display the recording activity (code \(code, privacy: .public))")
             availabilityMessage = "The Lock Screen timer was unavailable for the last recording. Use the timer and Stop button in Talkies."
             current = nil
+            allowStopNotification()
         }
+    }
+
+    /// Without a Live Activity, a notification is the only way to say that recording stopped.
+    private func allowStopNotification() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    func holdBackgroundTime() {
+        releaseBackgroundTime()
+        background = UIApplication.shared.beginBackgroundTask(withName: "Save recording") { [weak self] in
+            MainActor.assumeIsolated { self?.releaseBackgroundTime() }
+        }
+    }
+
+    private func releaseBackgroundTime() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 
     func heartbeat() {
@@ -65,12 +91,41 @@ final class RecordingActivity: ObservableObject {
         Task { await activity.update(content) }
     }
 
-    func stop() {
+    /// With a notice, alert the user and leave the stopped card on the Lock Screen.
+    func stop(notice: RecordingStopNotice? = nil) {
+        let shown = current.flatMap { $0.activityState == .active || $0.activityState == .stale ? $0 : nil }
         // Snapshot IDs before scheduling cleanup so a following start cannot be removed.
         let activities = Activity<RecordingAttributes>.activities
         current = nil
         lastHeartbeat = .distantPast
-        Self.end(activities)
+        guard let notice else {
+            Self.end(activities)
+            releaseBackgroundTime()
+            return
+        }
+        Self.end(activities.filter { $0.id != shown?.id })
+        Task {
+            await Self.announce(notice, on: shown)
+            releaseBackgroundTime()
+        }
+    }
+
+    private static func announce(_ notice: RecordingStopNotice, on activity: Activity<RecordingAttributes>?) async {
+        guard let activity else {
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.body = notice.body
+            content.sound = .default
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "recording-stopped", content: content, trigger: nil))
+            return
+        }
+        let content = ActivityContent(
+            state: RecordingAttributes.ContentState(recording: false, stoppedTitle: notice.title, stoppedBody: notice.body),
+            staleDate: nil)
+        await activity.update(content, alertConfiguration: AlertConfiguration(
+            title: "\(notice.title)", body: "\(notice.body)", sound: .default))
+        await activity.end(content, dismissalPolicy: .default)
     }
 
     private static func end(_ activities: [Activity<RecordingAttributes>]) {
