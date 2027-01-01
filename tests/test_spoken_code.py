@@ -103,6 +103,28 @@ CODE = {
     "Slash clear": "/clear",
     "Then run slash review": "Then run /review",
     "Slash review the last commit": "/review the last commit",
+    "The variable is snake case user id": "The variable is user_id",
+    "The job is camel case settlement retry job": "The job is settlementRetryJob",
+    "The class name is Pascal case user invite flow": "The class name is UserInviteFlow",
+    "The function is camel case get user by id": "The function is getUserById",
+    "Run deploy with dash dash preview dash only": "Run deploy with --preview-only",
+    "Pass dash dash invite dash only": "Pass --invite-only",
+    "Set all cap service underscore port": "Set SERVICE_PORT",
+    "git checkout dash dash src slash index dot ts": "git checkout -- src/index.ts",
+    "git checkout dash dash dash dash src slash index dot ts": "git checkout -- src/index.ts",
+    "git restore dash dash readme dot md": "git restore -- readme.md",
+    "rm dash dash file dot txt": "rm -- file.txt",
+    "npm run test dash dash user dot spec dot ts": "npm run test -- user.spec.ts",
+    "npm test dash dash config jest dot config dot js": "npm test --config jest.config.js",
+    "npm run build dash dash output dot slash dist": "npm run build --output ./dist",
+    "Open https colon slash slash api dot acme dot com": "Open https://api.acme.com",
+    "Open https colon slash slash docs dot acme dot dev slash guide": "Open https://docs.acme.dev/guide",
+    "curl https colon slash slash api dot acme dot io slash v1": "curl https://api.acme.io/v1",
+    "Open https colon slash slash my dash app dot acme dot app": "Open https://my-app.acme.app",
+    "https colon slash slash docs dot acme dot org is down": "https://docs.acme.org is down",
+    "The prefix is https colon slash slash and then the host.": (
+        "The prefix is https: slash slash and then the host."
+    ),
     # The escape.
     "Write literal dash dash in the title": "Write dash dash in the title",
 }
@@ -185,6 +207,15 @@ PROSE = (
     "Look at the time, it is three thirty.",
     "I dot my notes with stars.",
     "Origin stories and main characters bore me.",
+    "The output is snake case json.",
+    "The files are kebab case per the style guide.",
+    "The keys are camel case right now.",
+    "The api response is camel case json keys.",
+    "The convention is camel case everywhere.",
+    "The default is snake case across the board.",
+    "The name is camel case, like the rest.",
+    "The result is snake case too.",
+    "The sign said all cap letters.",
 )
 
 

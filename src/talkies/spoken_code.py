@@ -89,6 +89,7 @@ _BEFORE_STYLE = _one_of(
     "a an the this that these those our my your its their his her some any all in of every each no"
     " proper is are was"
 )
+_REMARKS = _one_of("across apart per unlike whereas even except right all whenever wherever")
 # "A flag called camel case is loading": a name is announced, so "is" may begin it.
 _ANNOUNCED = _one_of(
     "called named function method variable const let var def class prop property field column hook"
@@ -212,7 +213,7 @@ _SCHEMES = _one_of(
 )
 
 # "All caps" only applies to a bounded identifier, never to the rest of a sentence.
-_CAPS_NAME = re.compile(r"\ball caps (?P<name>[a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", re.IGNORECASE)
+_CAPS_NAME = re.compile(r"\ball caps? (?P<name>[a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", re.IGNORECASE)
 _TRIGGER = re.compile(
     r"\b(?:dot|slash|dash|hyphen|underscore|dunder|back ?tick|colon|equals|pipe|ampersand"
     r"|(?:open|close) (?:brace|curly|bracket|square|angle)|fat arrow|[a-z]+[ -]?case)\b",
@@ -325,7 +326,8 @@ def _name_length(
             if "".join(words[:count]) in names:
                 return count
     previous = before[-1] if before else ""
-    if previous in _BEFORE_STYLE:
+    told = previous == "is"  # "the variable is snake case user id", or a remark on the style
+    if previous in _BEFORE_STYLE and not told:
         return 0
     announced = previous in _ANNOUNCED
     count = 0
@@ -351,6 +353,8 @@ def _name_length(
         return 0  # "kebab case file names look better", "we use snake case database columns"
     if style == "constant" and not before and words[count : count + 1] in (["the"], ["a"]):
         return 0  # "constant case loads wear out the staff"
+    if told and (count < 2 or taken[0] in _REMARKS or not _ABOUT_STYLE.isdisjoint(taken)):
+        return 0  # "the output is snake case json", "the api response is camel case json keys"
     if count == 1 and (taken[0] in _TRAILING or taken[0] in ("me", "everything", "myself")):
         return 0
     return count
@@ -399,6 +403,12 @@ def _flags(text: str) -> str:
             continue
         run = _run(text, match.end(), 9)
         words = [word.group().casefold() for word in run]
+        if _path_after(words) and _COMMAND_LINES.intersection(_clause_words(text, match.start())):
+            # "git checkout dash dash src slash index dot ts": the "--" that ends the flags, and
+            # then the path, which _joined writes.
+            out.append(text[position : match.start()] + "-- ")
+            position = match.end()
+            continue
         count = _flag_length(words)
         # "period" normally ends a sentence. Require both a command and an explicit
         # value before treating it as the reporting interval in "python … --period 30".
@@ -434,7 +444,7 @@ def _flags(text: str) -> str:
         while (
             count + 1 < len(words)
             and words[count] in {"dash", "hyphen"}
-            and words[count + 1] not in _TRIGGERS | _FLAG_ENDS
+            and words[count + 1] not in _TRIGGERS | (_FLAG_ENDS - {"only"})
         ):
             parts.append(words[count + 1])
             count += 2
@@ -458,6 +468,19 @@ def _flags(text: str) -> str:
         return f"-{match['letters']}"
 
     return _DASH.sub(short, text)
+
+
+def _path_after(words: list[str]) -> bool:
+    """Whether the words after "dash dash" are a file or a folder and not a flag."""
+
+    first, sign, name, after = (*words, "", "", "", "")[:4]
+    if first == "dot":
+        return sign == "slash" or sign in _DOT_FILES
+    if first in _TRIGGERS or first in _SMALL:
+        return False
+    if sign == "dot" and name in _EXTENSIONS - _DOT_FILES:
+        return True  # "config dot json", but "output dot slash dist" is a flag and its value
+    return sign in ("dot", "slash") and after != "" and first not in _ONE_WORD_FLAGS
 
 
 def _flag_length(words: list[str]) -> int:
@@ -634,8 +657,11 @@ def _write(
     at = 0
     # An address: "http colon slash slash localhost".
     if keys[0] in _SCHEMES and keys[1:4] == ["colon", "slash", "slash"] and len(keys) > 4:
-        rest = _write(pieces[4:], keys[4:], joints[4:], "") if len(keys) > 5 else pieces[4].text
-        return f"{keys[0]}://{rest}" if rest else None
+        rest = "".join(
+            joint or _segment(pieces[at], at, keys, joints)
+            for at, joint in enumerate(joints[4:], start=4)
+        )
+        return f"{keys[0]}://{rest}"
     while at < len(keys):
         joint = joints[at]
         following = keys[at + 1] if at + 1 < len(keys) else ""
