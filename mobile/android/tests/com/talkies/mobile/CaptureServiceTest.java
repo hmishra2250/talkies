@@ -206,11 +206,9 @@ public final class CaptureServiceTest {
         assertArrayEquals(new long[] {0, 600, 250, 600, 250, 600}, vibration());
         assertTrue(clips().isEmpty());
     }
-    // Robolectric does not open the PendingIntent a tile uses on newer versions.
-    @Config(sdk=26)
-    @Test public void tileLeftOnStopByADeadProcessOpensTheRecorder() throws Exception {
+    /** Android closes the process during a recording. Only what was stored survives. */
+    private void dieWhileRecording() throws Exception {
         record();
-        // A dead process leaves only what was stored. Keep that and forget the rest.
         android.content.SharedPreferences stored = app.getSharedPreferences("recording_controls", 0);
         java.util.Map<String, ?> atDeath = new java.util.HashMap<>(stored.getAll());
         CaptureService.stop(app);
@@ -219,13 +217,38 @@ public final class CaptureServiceTest {
         assertFalse("A normal stop is not a lost session", CaptureService.sessionLost);
         for (java.util.Map.Entry<String, ?> entry : atDeath.entrySet())
             if (entry.getValue() instanceof Boolean) stored.edit().putBoolean(entry.getKey(), (Boolean) entry.getValue()).commit();
-
         CaptureService.checkLastSession(app);
         assertTrue(CaptureService.message.contains("during the last recording"));
-        RecordingTile tile = Robolectric.buildService(RecordingTile.class).create().get();
+    }
+    private RecordingTile tile() throws Exception {
+        android.content.res.AssetManager.class.getMethod("addAssetPath", String.class)
+                .invoke(app.getAssets(), System.getProperty("talkies.test.assets"));
         while (shadowOf(app).getNextStartedActivity() != null) { }
+        return Robolectric.buildService(RecordingTile.class).create().get();
+    }
+    // Robolectric does not open the PendingIntent a tile uses on newer versions.
+    @Config(sdk=26)
+    @Test public void tileLeftOnStopByADeadProcessOpensTheRecorder() throws Exception {
+        dieWhileRecording();
+        RecordingTile tile = tile();
+        tile.getQsTile().setContentDescription("Stop and save recording");
+        // Android redraws the tile and delivers the press straight after.
+        tile.onStartListening();
         tile.onClick();
         assertEquals(MainActivity.class.getName(), opened().getComponent().getClassName());
+        tile.onStartListening();
+        tile.onClick();
+        assertEquals(ShortcutActivity.ACTION_START, opened().getAction());
+    }
+    @Config(sdk=26)
+    @Test public void tileRedrawnAfterADeadProcessRecordsOnTheFirstPress() throws Exception {
+        dieWhileRecording();
+        RecordingTile tile = tile();
+        tile.getQsTile().setContentDescription("Stop and save recording");
+        tile.onStartListening();
+        assertEquals("Record with Talkies", tile.getQsTile().getContentDescription());
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5));
+        tile.onStartListening();
         tile.onClick();
         assertEquals(ShortcutActivity.ACTION_START, opened().getAction());
     }
