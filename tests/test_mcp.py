@@ -1,5 +1,6 @@
 import io
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -716,3 +717,64 @@ def test_a_transcript_gives_its_lines_when_asked(store: TranscriptStore) -> None
         call("search_transcripts", {"query": "pricing"}, store=store)["structuredContent"]["items"]
         == []
     )
+
+
+def test_meetings_of_a_day_and_the_last_dictation(tmp_path, monkeypatch) -> None:
+    """ "Tuesday's call" and "what I just dictated" could only be searched for by their words."""
+
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
+    time.tzset()
+    try:
+        history = TranscriptStore(tmp_path / "days.sqlite3")
+
+        def save(mode: str, text: str, when: str, **metadata: Any) -> int:
+            return history.save(
+                mode=mode,
+                text=text,
+                audio_path=None,
+                note_path=None,
+                metadata=metadata,
+                created_at=datetime.fromisoformat(when),
+            )
+
+        monday = save("meeting", "monday", "2026-12-28T10:00:00+05:30")
+        late = save(  # began on Tuesday, saved on Wednesday
+            "meeting",
+            "tuesday late",
+            "2026-12-30T00:40:00+05:30",
+            meeting_started_at="2026-12-29T23:30:00+05:30",
+        )
+        note = save("note", "tuesday note", "2026-12-29T09:00:00+05:30")
+        save("meeting", "tuesday secret", "2026-12-29T12:00:00+05:30", private=True)
+        save("dictation", "the older one", "2026-12-29T13:00:00+05:30")
+        save("dictation", "the last one", "2026-12-30T13:00:00+05:30")
+        save("dictation", "a secret one", "2026-12-30T14:00:00+05:30", private=True)
+        for number in range(mcp.PAGE + 5):
+            save("meeting", "later", f"2026-12-31T10:{number % 60:02d}:00+05:30")
+
+        def listed(**arguments: Any) -> list[int]:
+            result = call("list_meetings", arguments, store=history)["structuredContent"]
+            return [item["id"] for item in result["items"]]
+
+        assert listed(since="2026-12-29", until="2026-12-29") == [late, note]
+        assert listed(until="2026-12-28") == [monday]
+        # "No end" and "from the start", as an assistant may put them.
+        assert listed(since="2026-12-28", until="9999-12-31", mode="note") == [note]
+        assert listed(since="2026-12-28", until="9999-12-28", mode="note") == [note]
+        assert len(listed(since="0001-01-01", limit=mcp.PAGE + 1)) == mcp.PAGE + 1
+        assert listed(until="0001-01-01") == []
+        assert listed(since="2026-12-29", until="2026-12-30", mode="note") == [note]
+        last = call("list_meetings", {"mode": "dictation", "limit": 1}, store=history)
+        assert [item["preview"] for item in last["structuredContent"]["items"]] == ["the last one"]
+        assert "secret" not in json.dumps(call("list_meetings", {"limit": 100}, store=history))
+        nobody = call("list_meetings", {"since": "2027-02-01"}, store=history)
+        assert "No meetings or voice notes on those days." in nobody["content"][0]["text"]
+        wrong = (
+            {"since": "Tuesday"},
+            {"since": "2026-12-30", "until": "2026-12-29"},
+            {"mode": "x"},
+        )
+        assert all(call("list_meetings", one, store=history)["isError"] for one in wrong)
+    finally:
+        monkeypatch.undo()
+        time.tzset()

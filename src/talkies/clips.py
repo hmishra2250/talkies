@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import exports, fixed_lines, published
+from . import exports, fixed_lines, meeting_time, published
 from .live import format_segments
 from .notefile import as_words
 from .store import TranscriptStore, is_private, meeting_title
@@ -105,8 +105,10 @@ def export(
         ]
         subtitles = exports.export(row, "srt", lines=relative)
         title = " ".join(meeting_title(row).split())
+        began = meeting_time.started(row, metadata, meeting_time.chosen_zone())
+        when = meeting_time.told(began) if began else row["created_at"]
         markdown = (
-            f"# {as_words(title)}\n\nMeeting {item} · {row['created_at']}\n\n"
+            f"# {as_words(title)}\n\nMeeting {item} · {when}\n\n"
             f"Source recording {actual_start:g}–{actual_end:g} seconds. "
             "Times below refer to the original recording.\n\n"
             "Only complete timed lines inside the excerpt are included. "

@@ -112,18 +112,30 @@ def default_heading(metadata: dict[str, Any]) -> str:
     return "" if title else "Meeting transcript"
 
 
-_GENERIC_HEADING = re.compile(
-    r"(?:(?:meeting|call)(?: (?:notes|title|summary|transcript|minutes|recap))?|"
-    r"notes|title|summary|untitled|key points|decisions|action items|open questions)\s*[:.]?",
-    re.IGNORECASE,
-)
+# A heading of these words alone names no meeting: "Team Meeting", "Meeting Summary and Action
+# Items", "No meeting content provided", and what a model calls its notes in other languages.
+_GENERIC_TEXT = """
+    meeting call team notes title summary transcript minutes recap action items decisions key
+    points open questions next steps untitled unclear recording no content provided and of
+    the a for from audio discussion conversation overview
+    zusammenfassung besprechung besprechungsnotizen protokoll gesprächsnotizen notizen der
+    résumé réunion compte rendu de la du
+    resumen reunión notas acta
+    riepilogo riassunto riunione verbale della
+    resumo reunião ata da
+    samenvatting vergadering notulen van
+    podsumowanie spotkania spotkanie
+    会议 会议记录 会议纪要 会议摘要 会議 会議の要約 会議メモ 議事録 要約 회의 회의록 요약
+"""
+_GENERIC_WORDS = frozenset(_GENERIC_TEXT.split())
 
 
 def _plain_title(text: str) -> str:
-    title = text.strip()
+    title = re.sub(r"^(\*\*|__)(.+)\1$", r"\2", text.strip()).strip()
     if not title or len(title) > 120 or not any(c.isalnum() for c in title):
         return ""
-    if _GENERIC_HEADING.fullmatch(title) or re.search(
+    words = re.findall(r"\w+", title.casefold())
+    if all(word in _GENERIC_WORDS or word.isdigit() for word in words) or re.search(
         r"^[#>]|[<>\[\]*\x60\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]|https?://|www\.",
         title,
         re.IGNORECASE,
@@ -132,8 +144,11 @@ def _plain_title(text: str) -> str:
     return " ".join(title.split())
 
 
-def meeting_name(summary: str, provider: Provider) -> str:
-    """Prefer a specific heading. One short local retry can rescue a generic write-up."""
+def meeting_name(
+    summary: str, provider: Provider, *, before: Callable[[], None] = lambda: None
+) -> str:
+    """Prefer a specific heading. One short local retry can rescue a generic write-up; ``before``
+    is called ahead of it, and no name is given if that raises."""
 
     first, _, rest = summary.strip().partition("\n")
     if first.startswith("# "):
@@ -146,6 +161,7 @@ def meeting_name(summary: str, provider: Provider) -> str:
     # Keep the full write-up even if the title request fails. Never retry in the cloud.
     body = rest if first.startswith("# ") else summary
     try:
+        before()
         reply = provider.complete(
             "Name a meeting by its main subject. Return just one plain-text title of four to "
             "eight words, in the language of the notes. Include a specific topic. Omit generic "
@@ -211,6 +227,33 @@ def _tagged(model: str) -> str:
 
 def same_model(one: str, other: str) -> bool:
     return _tagged(one) == _tagged(other)
+
+
+# Models made for something else than writing notes, by their names: used only when there is no
+# other, and the user sees which one it is.
+_MADE_FOR_ELSE = re.compile(r"code|guard|vision|llava|rerank", re.IGNORECASE)
+# What may follow a model's name and size: how it was tuned, packed or named, not another model.
+_SAME_MODEL = (
+    r"(?:[-_.:@](?:it|instruct|qat|gguf|mlx|talkies|q\d\w*|k|[sml]|\d+bit|(?:bf|fp|f)\d+))*"
+)
+
+
+def recommended_model(model: str) -> bool:
+    """Whether this is a model Talkies itself offers for notes (notes_here.MODELS), as Ollama or
+    LM Studio names it: "gemma3:12b", "gemma3:4b-talkies", "google/gemma-3-12b"."""
+
+    from .notes_here import MODELS  # notes_here.py builds on this module
+
+    name = model.casefold().rsplit("/", 1)[-1]
+    if name.removesuffix(":latest") in {"gemma3", "llama3.2"}:  # Ollama's 4B and 3B
+        return True
+    for one in MODELS:
+        family, size = one.id.split(":")
+        letters = family.rstrip("0123456789.")
+        version = re.escape(family.removeprefix(letters))
+        if re.fullmatch(rf"{letters}-?{version}[-:]{size}{_SAME_MODEL}", name):
+            return True
+    return False
 
 
 LOOK_SECONDS = 0.6  # for each server that may not be running
@@ -323,6 +366,17 @@ def _fetch_json(request: Request, timeout: float) -> Any:
         connection.close()
 
 
+def _is_notes_file(url: str, model: str) -> bool:
+    return not url and Path(model).is_absolute() and Path(model).suffix.lower() == ".gguf"
+
+
+def server_model(url: str, model: str) -> str:
+    """The model to ask a server for, for what isn't a meeting's notes (an edit, a reply, a
+    caption). A file chosen for notes is run for them alone: then whichever the server has."""
+
+    return "" if _is_notes_file(url, model) else model
+
+
 def find_model(
     url: str = "",
     model: str = "",
@@ -339,7 +393,7 @@ def find_model(
     """
 
     # An on-demand notes file is opened by llm.gguf, never given to a server as a model ID.
-    if not url and Path(model).is_absolute() and Path(model).suffix.lower() == ".gguf":
+    if _is_notes_file(url, model):
         return None
 
     if url and not is_loopback(url):
@@ -365,6 +419,9 @@ def find_model(
         # Embedding models can't write, and cloud models don't run here; skip them when
         # choosing for the user.
         usable = [item for item in ids if "embed" not in item.lower() and not is_cloud_model(item)]
+        usable.sort(
+            key=lambda item: (not recommended_model(item), bool(_MADE_FOR_ELSE.search(item)))
+        )
         chosen = model or (usable[0] if usable else "")
         wait = LIST_SECONDS if timeout is None else timeout
         try:

@@ -1053,7 +1053,7 @@ function onChange(event) {
     const value = event.target.value;
     const name = S.destinations.find((d) => d.id === event.target.dataset.id)?.name || "It";
     changeDestination({ action: "auto", id: event.target.dataset.id, on: Boolean(value), parts: value ? value.split(",") : undefined }, () =>
-      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after each write-up` : `${name} gets meetings only when you press Send`,
+      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after a write-up you ask for` : `${name} gets meetings only when you press Send`,
     );
     return;
   }

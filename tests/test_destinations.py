@@ -561,6 +561,32 @@ def test_after_a_write_up_only_destinations_set_to_auto_send_get_it(
     assert len(server.requests) == 1
 
 
+@pytest.mark.parametrize("private", [False, True])
+def test_notes_written_automatically_reach_no_destination(
+    tmp_path: Path, monkeypatch, server: Recorder, private: bool
+) -> None:
+    """Whatever a destination is set to get, nothing leaves that nobody asked for."""
+
+    from talkies.writeup import LocalModel
+
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    hook = destinations.save({"kind": "webhook", "name": "CRM", "url": f"{server.url}/crm/1x"})
+    destinations.set_auto(hook.id, True, ["notes", "transcript"])
+    if private:
+        instance.handle({"command": "set_private", "private": True, "transcript_id": meeting})
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
+    monkeypatch.setattr("talkies.llm.local.chat", lambda *_a, **_k: "**Decisions**\n- ship it")
+    instance._auto_analyze_meeting(meeting)
+    for _ in range(200):
+        if not instance.analysis.status()["running"]:
+            break
+        time.sleep(0.02)
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["summary"] and not metadata.get("sends")
+    assert server.requests == []
+
+
 def test_no_secret_reaches_the_log(tmp_path: Path, monkeypatch, server: Recorder, caplog) -> None:
     instance, meeting = _saved_meeting(tmp_path, monkeypatch)
     caplog.set_level(logging.DEBUG)

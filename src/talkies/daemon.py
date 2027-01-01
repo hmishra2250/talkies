@@ -205,7 +205,7 @@ from .llm.cli import find_cli
 from .llm.gguf import file_provider
 from .look_over import LookOver, used
 from .media import Speakers, can_play
-from .meeting_time import meeting_start, valid_zone
+from .meeting_time import meeting_start, started, valid_zone
 from .meetings import (
     ASK_FIRST,
     NAMED,
@@ -320,6 +320,8 @@ from .writeup import (
     is_loopback,
     keep_ticks,
     meeting_name,
+    recommended_model,
+    server_model,
 )
 
 LOG = logging.getLogger(__name__)
@@ -4934,7 +4936,8 @@ class TalkiesService:
                 app,
                 saved,
                 url=behavior.notes_model_url,
-                model=profile.local_model or behavior.notes_model,
+                model=profile.local_model
+                or server_model(behavior.notes_model_url, behavior.notes_model),
                 timeout=timeout,
                 find=find_model,
                 ask=chat,
@@ -5090,7 +5093,8 @@ class TalkiesService:
         """The model on this computer that would edit text now, "" when none runs."""
 
         behavior = self.config.behavior
-        return model_here(find_model, behavior.notes_model_url, behavior.notes_model)
+        url = behavior.notes_model_url
+        return model_here(find_model, url, server_model(url, behavior.notes_model))
 
     def no_such_editor(self, model: str) -> str:
         """Why ``model`` can't edit text on this computer, for a mode that asks for it by name;
@@ -5135,7 +5139,8 @@ class TalkiesService:
 
             label = f"{label} with {cloud.name}"
         else:
-            local = find_model(behavior.notes_model_url, behavior.notes_model)
+            url = behavior.notes_model_url
+            local = find_model(url, server_model(url, behavior.notes_model))
             if local is None:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
@@ -6142,6 +6147,12 @@ class TalkiesService:
         note_error = self._sync_note(transcript_id) if note_path else ""
         if note_error:
             updated = self.store.get(transcript_id) or updated
+        if current["status"] == "failed" and mode == "meeting":
+            try:
+                # Saved for the first time, as after a restart during it. It waits for this retry.
+                self._auto_analyze_meeting(transcript_id)
+            except Exception:  # the transcript is saved either way
+                LOG.exception("Could not queue automatic meeting analysis")
         return {
             "ok": True,
             "transcript_id": transcript_id,
@@ -7414,12 +7425,21 @@ class TalkiesService:
         # assistant have them, whatever was added to it since.
         return pauses.marked(segments, metadata.get("pauses"))
 
+    def _meeting_started(self, row: dict[str, Any], metadata: dict[str, Any]) -> datetime | None:
+        return started(row, metadata, self.config.behavior.meeting_timezone)
+
+    def _row_began(self, row: dict[str, Any], metadata: dict[str, Any]) -> datetime:
+        """When it began, for a model told its date: a row's own time is when it was saved."""
+
+        began = started(row, metadata) if row["mode"] == "meeting" else None
+        return began or datetime.fromisoformat(str(row["created_at"])).astimezone()
+
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         segments = self._shown_segments(row, metadata)
         context = build_context(
             segments,
-            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            started_at=self._row_began(row, metadata),
             mode=str(row["mode"]),
             live=False,
             plain_text=str(row["text"]),
@@ -7436,7 +7456,7 @@ class TalkiesService:
         segments = self._shown_segments(row, metadata)
         return part_prompts(
             segments,
-            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            started_at=self._row_began(row, metadata),
             plain_text=str(row["text"]),
             max_chars=max_chars,
             voices=metadata.get("voices"),
@@ -7951,6 +7971,17 @@ class TalkiesService:
                 analysis.model is not None and analysis.model != background.describe()
             ):
                 raise ValueError(meeting_analysis.CHANGED)
+            if (
+                analysis.model is None
+                and not self.config.behavior.notes_model
+                and not recommended_model(background.name)
+            ):
+                # The first one a server lists may be for code or for spotting unsafe text. By
+                # hand its name is seen before the press; here nobody would see it.
+                raise meeting_analysis.Skip(
+                    f"Notes weren’t written by themselves with {background.name}. To use it, "
+                    f"name it under Model for meeting notes in {settings_page()}."
+                )
             analysis.check_settings(self)
         with self._writing_lock:
             # Read the transcript and reserve it together. Redaction cannot
@@ -7995,7 +8026,8 @@ class TalkiesService:
                 )
             if analysis:
                 analysis.check_settings(self)
-                notefile.check_for_summary(row.get("note_path"))
+                if not analysis.again:
+                    notefile.check_for_summary(row.get("note_path"))
             # A private meeting never leaves the computer, whoever is asked to write it up.
             if provider.cloud and is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
@@ -8011,6 +8043,7 @@ class TalkiesService:
             context = self._row_context(
                 row, preset=DEFAULT_PRESET, question=question, max_chars=provider.window_chars
             )
+            basis = notefile.summary_fingerprint(row)
         except Exception:
             self._writing_up.discard(meeting_id)
             raise
@@ -8042,7 +8075,31 @@ class TalkiesService:
             }
         )
 
+        reserved = True
+
+        def pause() -> None:
+            # Notes nobody is waiting for give way to a dictation or a recording, before every
+            # part. Meanwhile the meeting can be corrected, deleted or written up by hand.
+            nonlocal reserved
+            if not analysis or provider.cloud or self.analysis.clear(meeting_id):
+                return
+            with self._writing_lock:
+                self._writing_up.discard(meeting_id)
+                reserved = False
+            go_on = self.analysis.rest(analysis)
+            with self._writing_lock:
+                at_work = self._writing_up | self._deleting | self._retrying | self._separating
+                if meeting_id in at_work or not analysis.eligible(
+                    self.store.get(meeting_id), basis
+                ):
+                    raise meeting_analysis.Skip
+                self._writing_up.add(meeting_id)
+                reserved = True
+            if not go_on:
+                raise meeting_analysis.Skip
+
         def write(prompt: str) -> str:
+            pause()
             # Made private or discarded while it was being written up (in parts, it takes a
             # while, and a CLI takes a moment to start): stop before the next part is sent, or,
             # made private, the one being sent (_send_gate).
@@ -8094,7 +8151,8 @@ class TalkiesService:
                         summary = PARTIAL_WRITE_UP + summary
                 # Name only complete General write-ups, never a calendar event or a user title.
                 # A local provider may need a second, short request for a specific heading.
-                old_heading = default_heading(now)
+                generated = meeting_analysis.given_title(now) if analysis and analysis.again else ""
+                old_heading = default_heading({**now, "title": ""} if generated else now)
                 title = ""
                 if (
                     old_heading
@@ -8106,16 +8164,18 @@ class TalkiesService:
                 ):
                     if analysis:
                         analysis.check_settings(self)
-                    title = meeting_name(summary, provider)
+                    title = meeting_name(summary, provider, before=pause)
+                    if not reserved:
+                        raise meeting_analysis.Skip
                 # Read now: a tick can come between ``row`` and the lock above, not since.
                 replaced = self.store.get(meeting_id) or {}
                 earlier = earlier_text.metadata_of(replaced)
                 earlier |= notefile.summary_before_change(replaced, earlier)  # put back, it knows
                 summary = keep_ticks(summary, str(earlier.get("summary") or ""))
-                basis = notefile.summary_fingerprint(row)
                 if analysis:
                     analysis.check_settings(self)
-                    notefile.check_for_summary(row.get("note_path"))
+                    if not analysis.again:
+                        notefile.check_for_summary(row.get("note_path"))
                 rename = None
 
                 def changes(current: dict[str, Any]) -> dict[str, object]:
@@ -8132,6 +8192,8 @@ class TalkiesService:
                     # Check the current row inside the write transaction. A concurrent rename
                     # wins without preventing the rest of the notes from being saved.
                     meta = earlier_text.metadata_of(current)
+                    if generated and generated == meta.get("title"):
+                        meta["title"] = ""
                     if (
                         title
                         and current["mode"] == "meeting"
@@ -8142,7 +8204,9 @@ class TalkiesService:
                         and notefile.summary_fingerprint(current, meta) == basis
                     ):
                         result["title"] = title
-                        rename = (old_heading, title)
+                        rename = (generated or old_heading, title)
+                    if analysis and analysis.model is None:
+                        result |= meeting_analysis.mark(summary, title if rename else generated)
                     return result
 
                 updated = self.store.update_metadata(
@@ -8159,11 +8223,11 @@ class TalkiesService:
                     after = earlier_text.metadata_of(self.store.get(meeting_id) or {})
                     key = self.replaced.keep_notes(meeting_id, earlier, after)
                     self.rewritten[meeting_id] = key
-                if rename:
-                    self._file_meeting(meeting_id)
+                # Not filed by this title: a model's words must not put a meeting in a client's
+                # folder, which that client's assistant reads. The user's own rename does.
                 note_error = self._sync_note(
                     meeting_id,
-                    adding_only=analysis is not None,
+                    adding_only=analysis is not None and not analysis.again,
                     generated_title=rename,
                 )
                 if note_error:
@@ -8186,7 +8250,8 @@ class TalkiesService:
                 LOG.exception("Write-up failed")
                 say({"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)})
             finally:
-                self._writing_up.discard(meeting_id)
+                if reserved:
+                    self._writing_up.discard(meeting_id)
 
         if analysis:
             run()  # Already on the analysis worker. Finish one before reserving the next.
@@ -8262,6 +8327,7 @@ class TalkiesService:
             transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
             crm=crm.clean_ids(metadata.get("crm") or {}) if meeting else {},
             sync_key=str(metadata.get("crm_sync_key") or "") if meeting else "",
+            started_at=self._meeting_started(row, metadata) if meeting else None,
         )
         if paper is None:
             return item
@@ -8656,7 +8722,7 @@ class TalkiesService:
         segments = self._shown_segments(row, metadata)
         return meeting_chat.MeetingView(
             title=meeting_title(row),
-            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            started_at=self._row_began(row, metadata),
             live=False,
             segments=plain(segments),
             voices=metadata.get("voices"),
@@ -8705,6 +8771,11 @@ class TalkiesService:
 
         behavior = self.config.behavior
         if private:
+            try:
+                if file := file_provider(behavior.notes_model_url, behavior.notes_model):
+                    return file, ""
+            except ProviderError as exc:
+                return None, in_words(exc)
             local = find_model(behavior.notes_model_url, behavior.notes_model)
             if local:
                 return LocalProvider(local), ""

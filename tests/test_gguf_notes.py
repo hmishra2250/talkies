@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import pytest
+from test_service import service
 
-from talkies import shadow
+from talkies import replies, shadow
 from talkies.llm import gguf
 from talkies.llm.base import ProviderError
-from talkies.writeup import find_model
+from talkies.writeup import LocalModel, find_model
 
 
 def test_discovery_does_not_load_a_model_or_expose_its_path(tmp_path, monkeypatch):
@@ -165,3 +167,39 @@ def test_notes_server_uses_the_requested_context_and_slot_count(tmp_path):
     finally:
         server.close()
     assert process.stopped
+
+
+def test_a_notes_file_leaves_edits_and_replies_to_the_running_server(tmp_path, monkeypatch):
+    """A file chosen for notes made every edit say that no local model was running."""
+
+    instance = service(tmp_path, monkeypatch)
+    path = tmp_path / "notes.gguf"
+    path.write_bytes(b"GGUF")
+    instance.config.behavior.notes_model = str(path)
+    asked = []
+
+    def find(url="", model="", **_options):
+        asked.append(model)
+        return LocalModel("Ollama", "http://127.0.0.1:11434/v1", model or "llama3.2")
+
+    monkeypatch.setattr("talkies.daemon.find_model", find)
+    monkeypatch.setattr("talkies.daemon.chat", lambda *_a, **_k: "Shorter.")
+    reply, who = instance._edit_text("s", "p", label="Editing", started_at=datetime.now())
+    assert reply == "Shorter." and who["model"] == "llama3.2"
+    assert instance.local_editor() == "llama3.2"
+    monkeypatch.setattr("talkies.replies.writeup.find_model", find)
+    monkeypatch.setattr("talkies.replies.writeup.chat", lambda *_a, **_k: "Yes, Friday.")
+    replies.draft("Say yes", "Is Friday fine?", instance.config.behavior)
+    assert asked == ["", "", ""]
+
+
+def test_a_private_chat_is_answered_by_the_notes_file(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    path = tmp_path / "notes.gguf"
+    instance.config.behavior.notes_model = str(path)
+    provider, why = instance._chat_provider(private=True)
+    assert provider is None and "file is missing" in why
+    path.write_bytes(b"GGUF")
+    monkeypatch.setattr(shadow, "find_llama_server", lambda: "/bin/llama-server")
+    provider, why = instance._chat_provider(private=True)
+    assert isinstance(provider, gguf.FileProvider) and not provider.cloud and not why

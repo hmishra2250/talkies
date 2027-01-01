@@ -1,5 +1,7 @@
 """A meeting's title must reach the list, rather than staying inside its notes."""
 
+from types import SimpleNamespace
+
 import pytest
 from test_meeting_analysis import _meta, _start, _wait
 from test_note_integrity import _local_writer, _note, _plain_meeting, _wait_for_write_up
@@ -8,6 +10,7 @@ from test_service import service
 from talkies import notefile
 from talkies.meeting_time import dated_title, meeting_start
 from talkies.store import meeting_title
+from talkies.writeup import meeting_name
 
 NOTES = "## Summary\nThe team postponed the Atlas launch until Monday."
 TITLE = "Atlas launch schedule"
@@ -167,3 +170,39 @@ def test_cloud_and_unsafe_heading_never_trigger_a_title_request():
     assert meeting_name(WRITE_UP, provider) == TITLE
     assert not meeting_name("# Atlas launch schedule", provider)
     assert provider.calls == 0
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Meeting Notes",
+        "Team Meeting",
+        "Meeting Summary and Action Items",
+        "Meeting Transcript Summary",
+        "No meeting content provided",
+        "Unclear recording",
+        "**Summary**",
+        "Zusammenfassung",
+        "Compte rendu de la réunion",
+        "会议纪要",
+    ],
+)
+def test_a_heading_that_names_no_subject_is_not_a_title(heading):
+    summary = f"# {heading}\n\n{NOTES}"
+    asked = SimpleNamespace(cloud=False, complete=lambda *_a, **_k: TITLE)
+    assert meeting_name(summary, asked) == TITLE
+    assert meeting_name(summary, SimpleNamespace(cloud=True)) == ""
+
+
+@pytest.mark.parametrize(
+    ("heading", "title"),
+    [
+        ("**Budget review**", "Budget review"),
+        ("__Budget review__", "Budget review"),
+        ("Team pricing summary", "Team pricing summary"),
+        ("Q3 recap", "Q3 recap"),
+        ("**Budget** review", ""),
+    ],
+)
+def test_a_heading_with_a_subject_is_kept_without_its_bold_marks(heading, title):
+    assert meeting_name(f"# {heading}\n\n{NOTES}", SimpleNamespace(cloud=True)) == title

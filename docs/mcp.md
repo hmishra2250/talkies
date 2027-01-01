@@ -21,7 +21,7 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | Tool | What it returns |
 | --- | --- |
 | `live_meeting` `{minutes?, since?, notes?, speaker_names?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` lines labelled with who spoke, then the notes you have typed so far. It also returns a `cursor`: pass it back as `since` to get only what was said after it (see [What's new since](#whats-new-since)). `minutes` keeps only the last N minutes. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
-| `list_meetings` `{limit?, folder?}` | Recent meetings and voice notes, newest first: id, title (from your calendar), local time, duration, word count, folder and the opening words. `folder` is a folder's name, or `none` for those in no folder. The default limit is 10. |
+| `list_meetings` `{limit?, mode?, since?, until?, folder?}` | Recent meetings and voice notes, newest first: id, title (from your calendar), when it began, duration, word count, folder and the opening words. `folder` is a folder's name, or `none` for those in no folder. The default limit is 10. `since` and `until` are days (`2026-12-29`), both included. `mode: "dictation"` lists dictations instead, so `limit: 1` with it is what you last dictated. |
 | `get_transcript` `{id, around?, write_up?, notes?, speaker_names?, lines?}` | One meeting, voice note or dictation, with its metadata. A meeting reads by speaker, after its title, the names invited, its write-up and your own notes. With `around: "12:43"` it gives only what was said from a minute before that time to four minutes after (see [Reading on from a line](#reading-on-from-a-line)). With `lines: true` it reads as short lines, a sentence or two each with its time, and a structured result also has each one's start and end in seconds. |
 | `get_chapters` `{id, query?}` | Suggested chapters of a saved meeting, with start and end seconds, transcript excerpt titles and source-matched decisions and open actions. `query` filters titles and linked outcomes. Computed locally from the current transcript. No chapters are returned where corrected text has no reliable timing. A transcript-only outcome is unconfirmed. |
 | `get_decisions` `{about?, days?, id?, folder?, limit?}` | What was decided, across the meetings of the last `days` (7 by default) or in one meeting, each with its time and quote (see [Decisions and action items](#decisions-and-action-items)). `about` gives only those about a subject, from all your meetings unless `days` says otherwise. |
@@ -85,6 +85,10 @@ meeting has them only if its times were kept: one you wrote anew by hand, import
 before Talkies kept times gives its text and an empty list of lines, never a guessed time.
 
 ### Decisions and action items
+
+`about` also finds what goes by another name ("SSO" for single sign-on), and an answer that finds
+none names the meetings that have the words. In a voice note "I need to …", "Remember to …" and
+"To do: …" count as yours to do.
 
 `get_decisions` and `get_action_items` read each meeting's write-up, and look in the transcript
 for the line each item came from:

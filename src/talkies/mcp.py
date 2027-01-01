@@ -43,7 +43,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
@@ -52,6 +52,7 @@ from . import (
     chapters,
     fixed_lines,
     meeting_recall,
+    meeting_time,
     notefile,
     outbound,
     outcomes,
@@ -340,7 +341,9 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Recent meetings",
         "description": (
             "Recent meeting recordings and voice notes, newest first: id, time, duration, "
-            "word count, title and opening words. Use get_transcript with an id for the full text."
+            "word count, title and opening words. Use get_transcript with an id for the full text. "
+            "since and until give those of certain days; mode dictation with limit 1 is what the "
+            "user last dictated."
         ),
         "inputSchema": {
             "type": "object",
@@ -351,6 +354,19 @@ TOOLS: list[dict[str, Any]] = [
                     "maximum": 100,
                     "default": 10,
                     "description": "How many to list",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["dictation", "note", "meeting"],
+                    "description": "Only this kind of recording (else meetings and voice notes)",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Only from this day on, as 2026-12-29",
+                },
+                "until": {
+                    "type": "string",
+                    "description": "Only up to this day, and on it, as 2026-12-29",
                 },
                 "folder": {
                     "type": "string",
@@ -1135,7 +1151,7 @@ class Server:
             elif latest:
                 text += (
                     f" The most recent meeting is #{latest['id']} from "
-                    f"{_local_time(latest['created_at'])}; get_transcript reads it."
+                    f"{latest['local_time']}; get_transcript reads it."
                 )
             return text, {
                 "active": False,
@@ -1292,17 +1308,28 @@ class Server:
 
     def list_meetings(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         limit = _limit(arguments, default=10)
+        mode = arguments.get("mode")
+        if mode is not None and mode not in MODE_NAMES:
+            raise ToolError("mode must be one of dictation, note, meeting")
+        since, until = _day(arguments, "since"), _day(arguments, "until")
+        if since and until and until < since:
+            raise ToolError("until must not be before since")
+        what = f"{MODE_NAMES[mode]}s" if mode else "Meetings and voice notes"
+        none = (
+            f"No {what[0].lower()}{what[1:].replace(' and ', ' or ')} "
+            f"{'on those days' if since or until else 'yet'}."
+        )
         store = self._history()
         if store is None:
-            return "No meetings or voice notes yet.", {"items": []}
+            return none, {"items": []}
         folder = self._folder(store, arguments)
-        rows = store.search(
-            limit=limit, mode="meeting", include_private=False, folder=folder
-        ) + store.search(limit=limit, mode="note", include_private=False, folder=folder)
+        rows = []
+        for kind in (mode,) if mode else ("meeting", "note"):
+            rows += self._of_days(store, kind, folder, limit, since, until)
         # By when they were: one brought in from another app is newer in number than in time.
         rows = sorted(rows, key=lambda row: (_when(row), int(row["id"])), reverse=True)[:limit]
         if not rows:
-            return "No meetings or voice notes yet.", {"items": []}
+            return none, {"items": []}
         items = []
         lines = []
         for row in rows:
@@ -1312,7 +1339,7 @@ class Server:
             items.append(item)
             title = "" if item["title"] in MODE_NAMES.values() else f"{item['title']}: "
             lines.append(f"{_summary_line(item)}\n    {title}{item['preview'] or _empty_note(row)}")
-        count = "Meetings and voice notes, newest first:"
+        count = f"{what}, newest first:"
         return _wrapped(count, "\n".join(lines)), {"notice": STRUCTURED_NOTICE, "items": items}
 
     def get_transcript(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1339,6 +1366,7 @@ class Server:
             str(metadata.pop("notes", None) or "").strip(), metadata.get(typed.KEPT)
         )
         metadata.pop("summary_basis", None)
+        metadata.pop("summary_auto", None)
         metadata.pop("before", None)  # the text a new transcription replaced
         metadata.pop("note_times", None)  # for the window to play what was said then
         metadata.pop("shapes", None)  # other ways of saying what the note says
@@ -1570,6 +1598,7 @@ class Server:
         """Decisions or action items (``kind``) of one meeting, or of the last days'."""
 
         what = "decisions" if kind == outcomes.DECISIONS else "open action items"
+        name = "get_decisions" if kind == outcomes.DECISIONS else "get_action_items"
         limit = _limit(arguments, default=30)
         transcript_id = _integer(arguments, "id")
         about = arguments.get("about")
@@ -1604,7 +1633,10 @@ class Server:
             found = _with_own(_found(row, kind), row, own)
             if mine:
                 others = meeting_recall.people(outcomes.load_metadata(row))
-                found.items = [item for item in found.items if _is_yours(item, names, others)]
+                note = row["mode"] == "note"
+                found.items = [
+                    item for item in found.items if _is_yours(item, names, others, note=note)
+                ]
                 found.left_out = 0  # of anybody's
             if subject:
                 title = meeting_title(row)
@@ -1654,6 +1686,14 @@ class Server:
             else:
                 text += ": no meeting has these words." if about else ": no meetings."
             text += beyond
+            if about and without and transcript_id is None:
+                # Said without their titles: this is outside the markers.
+                named = ", ".join(f"#{number}" for number in without[:10])
+                text += (
+                    f" Looked at: {named}. It may be there in other words: {name} with one of "
+                    "these ids and no about gives all of that meeting's."
+                )
+                structured["none_in"] = without
             if about:
                 text += " search_transcripts finds where it was talked about."
             if any(not outcomes.load_metadata(row).get("summary") for row in rows):
@@ -2047,6 +2087,43 @@ class Server:
         return row
 
     @staticmethod
+    def _of_days(
+        store: TranscriptStore,
+        mode: str,
+        folder: int | str | None,
+        limit: int,
+        since: date | None,
+        until: date | None,
+    ) -> list[dict[str, Any]]:
+        """The newest ``limit`` of this kind, from ``since`` to ``until``, both days counted: a
+        meeting by the day it began, in the time zone its time is given in."""
+
+        may_read: dict[str, Any] = {"mode": mode, "include_private": False, "folder": folder}
+        if not since and not until:
+            return store.search(limit=limit, **may_read)
+        rows: list[dict[str, Any]] = []
+        # Saved after it began, and maybe in another zone: looked for a day or two around.
+        last: dict[str, Any] = {}
+        # A day to come leaves nothing out at this end, and may be too far off to add to.
+        if until and until < date.today():
+            end = datetime.combine(until + timedelta(days=3), datetime.min.time()).astimezone()
+            last = {"id": 0, "created_at": end.isoformat()}
+        while len(rows) < limit:
+            page = store.search(
+                limit=PAGE, before_id=last.get("id"), before_at=last.get("created_at"), **may_read
+            )
+            for row in page:
+                began = _began(row).date()
+                if (not since or began >= since) and (not until or began <= until):
+                    rows.append(row)
+            if len(page) < PAGE:
+                break
+            last = page[-1]
+            if since and _when(last).date() + timedelta(days=1) < since:
+                break
+        return rows[:limit]
+
+    @staticmethod
     def _recent(
         store: TranscriptStore, days: float, folder: int | str | None
     ) -> list[dict[str, Any]]:
@@ -2228,6 +2305,36 @@ def _local_time(value: Any, *, with_date: bool = True) -> str:
         return str(value)
     stamp = stamp.astimezone() if stamp.tzinfo else stamp
     return stamp.strftime("%a %d %b %Y, %H:%M" if with_date else "%H:%M")
+
+
+def _began(row: dict[str, Any]) -> datetime:
+    """When it is said to be from (_row_time)."""
+
+    if row.get("mode") != "meeting":
+        return _when(row)
+    metadata = _metadata(row.get("metadata_json"))
+    return meeting_time.started(row, metadata, meeting_time.chosen_zone()) or _when(row)
+
+
+def _day(arguments: dict[str, Any], name: str) -> date | None:
+    value = arguments.get(name)
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except (AttributeError, ValueError):
+        raise ToolError(f"{name} must be a day, as 2026-12-29") from None
+
+
+def _row_time(row: dict[str, Any]) -> str:
+    """When a meeting began, in the time zone chosen for them, which it names; when anything else
+    was saved. ``created_at`` stays the moment a meeting was saved, after it ended."""
+
+    if row.get("mode") == "meeting":
+        metadata = _metadata(row.get("metadata_json"))
+        if began := meeting_time.started(row, metadata, meeting_time.chosen_zone()):
+            return meeting_time.told(began)
+    return _local_time(row.get("created_at"))
 
 
 def _duration(seconds: Any) -> str:
@@ -2460,15 +2567,17 @@ def _with_own(
     return found
 
 
-def _is_yours(item: outcomes.Item, names: set[str], others: set[str]) -> bool:
+def _is_yours(
+    item: outcomes.Item, names: set[str], others: set[str], *, note: bool = False
+) -> bool:
     """Whether an action item is the user's: as Home tells (meeting_recall.py), or, without a
     write-up, something they took on themselves. What they added is, unless it names somebody.
-    "Mic" may be the user (live.SPEAKER_NAMES): given with that name on it, to be judged."""
+    "Mic" may be the user (live.SPEAKER_NAMES): given with that name on it, to be judged. In a
+    voice note (``note``) nobody else speaks, and its lines name no speaker."""
 
     if not item.text:
-        return item.heard == "taken on" and bool(
-            item.line and item.line.speaker in ("You", *proof.MAYBE_YOU)
-        )
+        own = note or bool(item.line and item.line.speaker in ("You", *proof.MAYBE_YOU))
+        return item.heard == "taken on" and own
     text = f"{item.owner}: {item.text}" if item.owner else item.text
     owner = meeting_recall.whose(text, names, others)
     return owner == meeting_recall.YOU or (item.added and owner != meeting_recall.OTHERS)
@@ -2484,7 +2593,7 @@ def _meeting_line(row: dict[str, Any]) -> str:
     """A meeting in a line, by its title. The title can be another person's words (a calendar
     invitation's), so this only goes between the markers."""
 
-    parts = [f"#{row['id']}", _local_time(row.get("created_at")), meeting_title(row)]
+    parts = [f"#{row['id']}", _row_time(row), meeting_title(row)]
     if row.get("duration_seconds") is not None:
         parts.append(_duration(row["duration_seconds"]))
     return " · ".join(parts)
@@ -2542,7 +2651,7 @@ def _outcomes_dict(row: dict[str, Any], found: outcomes.Outcomes) -> dict[str, A
         "id": int(row["id"]),
         "title": meeting_title(row),
         "created_at": row.get("created_at"),  # and so _items_read names the meeting
-        "local_time": _local_time(row.get("created_at")),
+        "local_time": _row_time(row),
         "source": found.source,
         **({"unconfirmed": True} if _unconfirmed(found).startswith(" (unconf") else {}),
         **({"write_up_stale": True} if found.stale else {}),
@@ -2597,7 +2706,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "id": int(row["id"]),
         "mode": row.get("mode"),
         "created_at": row.get("created_at"),
-        "local_time": _local_time(row.get("created_at")),
+        "local_time": _row_time(row),
         "duration_seconds": row.get("duration_seconds"),
         "words": len(text.split()),
         "status": row.get("status"),

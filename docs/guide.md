@@ -2449,8 +2449,9 @@ Dictations, voice notes and meetings can each be in one folder.
   those invited, its notes and your own. Each row in the window then shows the words around the
   match, and opening one brings you to it.
 - **Rules.** Give a folder a rule ("meetings whose title contains *Acme*"), and meetings whose
-  title contains it go into that folder when they are saved or renamed. Matching ignores case. A
-  meeting already in a folder isn't moved; if several rules match, the first folder by name wins.
+  title contains it go into that folder when they are saved or you rename them. Matching ignores
+  case. A title that notes gave a meeting by itself files nothing: that is left to you. A meeting
+  already in a folder isn't moved; if several rules match, the first folder by name wins.
 - **Terminal and MCP.**
 
   ```bash
@@ -2518,7 +2519,7 @@ up at first, and nothing is sent until you press **Send** or turn on auto-send f
 
 | Kind | What you paste | What Talkies sends |
 | --- | --- | --- |
-| Webhook (Zapier, Make, n8n, your own) | The hook's `https://` address (`http://` only on this computer) | One JSON `POST`: `source`, `type` (`meeting` or `voice_note`), `id`, `title`, `created_at`, `duration_seconds`, `folder`, and the parts you choose: `notes` and `my_notes`, `transcript` |
+| Webhook (Zapier, Make, n8n, your own) | The hook's `https://` address (`http://` only on this computer) | One JSON `POST`: `source`, `type` (`meeting` or `voice_note`), `id`, `title`, `created_at` (when it was saved), for a meeting `started_at`, `duration_seconds`, `folder`, and the parts you choose: `notes` and `my_notes`, `transcript` |
 | Slack | An incoming webhook address, `https://hooks.slack.com/services/…` | One message (`{"text": …}`): the title, date, length and folder, then the parts you choose, in Slack's formatting. Past about 40,000 characters it is cut and says so |
 | Notion | An internal integration's key, and the link to a page or database shared with that integration | A new page under it, titled after the meeting, with the parts you choose as headings, lists, to-dos and paragraphs. A long transcript is added in further requests, at most 100 blocks and well under 500 KB each |
 
@@ -2549,8 +2550,9 @@ wasn't ("Slack answered 404 Not Found: no_service", "Couldn't reach hooks.exampl
 status only, not the server's own words, which could repeat the address's secret.
 
 **Auto-send.** Each destination has a menu: "Only when you press Send" (the default), "The
-notes, after each write-up", or "Notes and transcript, after each write-up". A notification says
-whether it was sent.
+notes, after a write-up you ask for", or "Notes and transcript, after a write-up you ask for". A
+notification says whether it was sent. Notes that Talkies writes by itself after a meeting, or for
+past meetings, are not sent: press **Send** for those.
 
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.

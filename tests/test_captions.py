@@ -117,6 +117,25 @@ def test_session_switch_ends_before_other_meeting_reaches_the_model(monkeypatch,
     assert output[0]["source"] == "Bonjour" and output[0]["session"] == "session-one"
 
 
+@pytest.mark.parametrize(
+    ("more", "asked"),
+    [
+        ([], ("", "")),
+        (["--server", "http://127.0.0.1:1234/v1"], ("http://127.0.0.1:1234/v1", "")),
+        (["--model", "qwen3:8b"], ("", "qwen3:8b")),
+    ],
+)
+def test_a_file_chosen_for_notes_is_not_asked_of_a_server(monkeypatch, more, asked):
+    config = Config()
+    config.behavior.notes_model = "/models/notes.gguf"
+    local = writeup.LocalModel("Custom", "http://127.0.0.1:1234/v1", "gemma3:12b")
+    looked = []
+    monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: looked.append(a) or local)
+    monkeypatch.setattr(writeup, "chat", lambda *a, **kw: "Hello")
+    assert captions.run(args("--once", *more), ask=lambda r: snapshot(), config=config) == 0
+    assert looked == [asked]
+
+
 def test_model_error_does_not_write_or_change_the_recording(monkeypatch, capsys):
     local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
     monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: local)

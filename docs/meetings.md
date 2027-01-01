@@ -640,21 +640,33 @@ with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /a
 **Analyze new meetings automatically** is on by default under Settings → Meeting notes.
 After saving a recording or transcribing a meeting file, Talkies waits for speaker
 separation to finish and uses the local notes model. This switch never downloads a model,
-starts a cloud request or forwards a write-up to another app. If a model isn't available,
-the transcript stays saved. Turn the switch off to run write-ups only when you choose.
+starts a cloud request or forwards a write-up to another app. It uses the model you named under
+**Model for meeting notes**, or else one Talkies offers itself (Gemma 3 12B or 4B, Llama 3.2 3B)
+if it is there: never another that happens to be installed, such as one for code. If no such
+model is available, the transcript stays saved. Turn the switch off to run write-ups only when you
+choose.
+
+Private meetings get these notes too, as they are written on this computer; they stay private and
+keep their name. Between the parts of a long meeting Talkies waits while you dictate or record, and
+that meeting can be corrected or written up by hand meanwhile. A call that dropped and came back is
+written up once, when its parts are joined: notes you have corrected or ticked, or asked for
+yourself, are left as they are.
 
 **Meetings → Analyze past meetings** previews how many saved transcripts still need
 notes and which model will read them. Confirm to run one at a time, newest first. A cloud
 provider needs explicit confirmation, and the existing sending restrictions still apply.
-Private, discarded and empty meetings are excluded. Existing write-ups, hand corrections,
+Discarded and empty meetings are excluded, and private ones too unless the model runs on this
+computer. Existing write-ups, hand corrections,
 calendar titles and names you chose stay in place. Open a meeting to choose a template or
-replace its notes. **Stop remaining** lets the current meeting finish. After a restart
+replace its notes. **Stop remaining** lets the current meeting finish, unless it is waiting for a
+recording to end; a meeting saved after you press it is still written up. After a restart
 or an interruption, preview again to pick up outstanding meetings. No queue is saved.
 
 For a local model that releases memory between requests, install llama.cpp and put the
 absolute path of a trusted chat model ending in `.gguf` in **Model for meeting notes**.
 Leave **Model server** empty. Talkies runs `llama-server` on loopback only for the
-duration of each request. This is separate from the speech model.
+duration of each request. This is separate from the speech model. Edits, transforms and replies go on
+using the model of a running Ollama or LM Studio.
 
 
 `talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window
@@ -672,7 +684,8 @@ When General notes finish, Talkies names an untitled meeting from the first head
 This can also replace an imported recording's default filename in the list. The original
 file keeps its name. A local model gets one short retry on the notes if the heading is
 missing or generic. There is no extra cloud request. If a usable title is unavailable,
-the notes are still saved. Talkies skips automatic naming for private meetings, partial
+the notes are still saved. A name given this way never puts the meeting in a folder, whatever
+the folder's rule; renaming it yourself does. Talkies skips automatic naming for private meetings, partial
 notes and transcripts changed during analysis.
 
 Meeting titles include the date, start time and time zone, as in
@@ -681,6 +694,11 @@ to change the time zone for past and future meetings. The default is fixed EST (
 Choose **America/New York** to follow daylight saving. Imported files without a known
 recording date use their saved date. For older recordings, Talkies uses the start in its
 original Markdown note when available and the saved time otherwise.
+
+Until you choose a zone, the days meetings are listed under (Today, Yesterday) are this computer's
+own. What leaves the title behind, such as Share, Slack, Notion, a clip and what an assistant reads
+through MCP, gives the start in the zone you chose, or else this computer's, and names it. A webhook
+has it as `started_at`, beside `created_at`, when the meeting was saved.
 
 The time is separate from the editable name. Changing the time zone refreshes the app and
 new exports. Existing Markdown files keep their date until Talkies next updates the note.
@@ -696,7 +714,9 @@ made it out of date. Private and discarded meetings are excluded.
 
 - **On this computer**: an OpenAI-compatible server on the loopback interface (Ollama, LM
   Studio or llama-server, found by itself, or `behavior.notes_model_url`). Only loopback
-  addresses are accepted, and requests never use a proxy or follow a redirect. It runs in the
+  addresses are accepted, and requests never use a proxy or follow a redirect. With no model named in
+  Settings, one that Talkies offers comes first and one made for code or images last. A reply the
+  server cut short is not saved. It runs in the
   background; the write-up goes in the meeting's metadata and as `## Summary` at the top of its
   Markdown note. A local model reads at most 24,000 characters at a time, so a longer meeting
   is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up

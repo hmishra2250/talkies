@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import brief, fixed_lines, typed
+from . import brief, fixed_lines, meeting_analysis, typed
 from .diarize import combined, similarity
 from .live import wav_data_offset
 from .meetings import MEET_APP, MEET_ROOM, MeetingSignal
@@ -149,6 +149,15 @@ def join(
     metadata = merged(one, two, at=recorded, gap=gap(first, second, one, automatic=automatic))
     text = "\n".join(t for t in (str(first["text"]), str(second["text"])) if t.strip())
     metadata |= _write_ups(first, second, text)
+    metadata.pop(meeting_analysis.WRITTEN, None)
+    written = [part for part in (one, two) if part.get("summary")]
+    if written and all(meeting_analysis.untouched(part) for part in written):
+        # Nobody has changed them: a write-up of the whole call may take their place.
+        titles = [meeting_analysis.given_title(part) for part in written]
+        title = str(metadata.get("title") or "")
+        metadata |= meeting_analysis.mark(
+            str(metadata["summary"]), title if title in titles else ""
+        )
     if fixed_lines.KEPT in metadata:  # a word was fixed in one, in its lines as well
         metadata[fixed_lines.KEPT] = fingerprint(text)
     row = None

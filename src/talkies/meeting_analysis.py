@@ -38,12 +38,43 @@ def settings(service: TalkiesService) -> tuple[str, ...]:
     return b.notes_provider, b.notes_provider_model, b.notes_model_url, b.notes_model
 
 
+# In a meeting's metadata: what an automatic run wrote, a fingerprint of the notes and the title
+# it gave. While they are still that, a fresh run may replace them.
+WRITTEN = "summary_auto"
+
+
+def untouched(meta: dict[str, Any]) -> bool:
+    """Whether its notes are word for word what an automatic run wrote, so nobody's work is lost
+    with them: not notes asked for, corrected, ticked, or with a day set for a to-do."""
+
+    mark = meta.get(WRITTEN)
+    return (
+        bool(meta.get("summary"))
+        and isinstance(mark, dict)
+        and mark.get("text") == notefile.fingerprint(meta["summary"])
+        and not any(meta.get(key) for key in ("corrected", "reworded", "ticked", "due"))
+    )
+
+
+def given_title(meta: dict[str, Any]) -> str:
+    """The title an automatic run gave it, if it still has that one."""
+
+    mark = meta.get(WRITTEN)
+    title = str(mark.get("title") or "") if isinstance(mark, dict) else ""
+    return title if title == meta.get("title") else ""
+
+
+def mark(summary: str, title: str) -> dict[str, Any]:
+    return {WRITTEN: {"text": notefile.fingerprint(summary), "title": title}}
+
+
 @dataclass(frozen=True)
 class Job:
     number: int
     created: str
     choice: tuple[str, ...]
     model: dict[str, Any] | None = None  # no preview for automatic, local-only jobs
+    again: bool = False  # two parts of a call were joined: untouched notes on a part may go
 
     def check_settings(self, service: TalkiesService) -> None:
         if self.choice != settings(service):
@@ -60,8 +91,9 @@ class Job:
         return (
             row["created_at"] == self.created
             and bool(str(row.get("text") or "").strip())
-            and not meta.get("private")
-            and not meta.get("summary")
+            # A private meeting is for a model on this computer alone.
+            and (self.choice[0] == "local" or not meta.get("private"))
+            and (not meta.get("summary") or (self.again and untouched(meta)))
             and not meta.get("corrected")
             and (not basis or notefile.summary_fingerprint(row, meta) == basis)
         )
@@ -98,25 +130,67 @@ class Analysis:
         with self._lock:
             return asdict(self._progress)
 
-    def automatic(self, number: int) -> None:
+    def automatic(self, number: int, *, again: bool = False) -> None:
         choice = settings(self.service)
         if choice[0] != "local" or not self.service.config.behavior.auto_analyze_meetings:
             return
         row = self.service.store.get(number)
         if not row:
             return
-        job = Job(number, str(row["created_at"]), choice)
+        job = Job(number, str(row["created_at"]), choice, again=again)
         if not job.eligible(row):
             return
         with self._lock:
-            if not self._closed and not self._progress.stopping:
+            if not self._closed:  # Stop was for those that waited then, not for a new meeting
                 self._enqueue([job])
+
+    def joined(self, first: int, second: int) -> None:
+        """Two parts of a call are one meeting now, ``first``: written up once, as a whole."""
+
+        with self._lock:
+            waiting = len(self._pending)
+            self._pending = deque(
+                job
+                for job in self._pending
+                if job.model is not None or job.number not in (first, second)
+            )
+            self._progress.total -= waiting - len(self._pending)
+        self.automatic(first, again=True)
+
+    def _free(self) -> bool:
+        """Nobody is recording, and no voices are being told apart."""
+
+        return not self.service._separating and self.service._model_idle()
+
+    def _to_be_joined(self) -> set[int]:
+        from .daemon import DETECTING  # which builds on this module
+
+        if self.service.config.behavior.meeting_detection not in DETECTING:
+            return set()  # joining waits too, until calls are noticed again
+        return {number for pair in list(self.service.calls.joins) for number in pair}
+
+    def clear(self, number: int) -> bool:
+        """Whether the notes model may be given the next part of this meeting now."""
+
+        return self._free() and number not in self._to_be_joined()
+
+    def rest(self, job: Job) -> bool:
+        """Wait until the next part may be written. False: Stop was pressed, or Talkies is
+        closing. Raises when the settings have changed meanwhile."""
+
+        while not self.clear(job.number):
+            with self._lock:
+                if self._closed or self._progress.stopping:
+                    return False
+            job.check_settings(self.service)
+            time.sleep(0.2)
+        return True
 
     def command(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request.get("action")
         if action == "preview":
             choice = settings(self.service)
-            rows = self.service.store.meetings_without_notes()
+            rows = self.service.store.meetings_without_notes(include_private=choice[0] == "local")
             provider = self.service._notes_provider() if rows else None
             model = provider.describe() if provider else None
             token = secrets.token_urlsafe(24)
@@ -185,10 +259,15 @@ class Analysis:
                 if not self._pending:
                     self._progress.running = self._progress.stopping = False
                     return
-                # Leave work queued while recording or identifying speakers. Stop can clear it.
+                # Leave work queued while recording or identifying speakers, and the parts of a
+                # call until they are joined. Stop can clear it.
                 job = None
-                if not (service._separating or service._writing_up) and service._model_idle():
-                    job = self._pending.popleft()
+                if not service._writing_up and self._free():
+                    parts = self._to_be_joined()
+                    job = next((one for one in self._pending if one.number not in parts), None)
+                if job is not None:
+                    self._pending.remove(job)
+                    self._progress.stopping = False  # this one came after Stop
             if job is None:
                 time.sleep(0.2)
                 continue

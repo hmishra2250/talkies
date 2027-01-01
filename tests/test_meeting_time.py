@@ -1,13 +1,16 @@
 """The title follows the recording start. The History cursor and subject stay unchanged."""
 
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
+from test_service import service
 
-from talkies import meeting_time
+from talkies import ask, destinations, mcp, meeting_time, share
 from talkies.config import Config
 from talkies.dashboard import _DashboardContext
 from talkies.store import TranscriptStore
@@ -37,7 +40,102 @@ def test_a_missing_or_malformed_start_does_not_invent_a_time(when: object) -> No
     assert meeting_time.for_window(when, "") == {}
 
 
-def test_history_and_detail_share_the_start_and_preserve_the_cursor(tmp_path: Path) -> None:
+@pytest.fixture
+def clock_of(monkeypatch: pytest.MonkeyPatch):
+    def use(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield use
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("here", "zone", "day", "stamp"),
+    [
+        ("Asia/Kolkata", "", "2027-01-01", "Dec 31, 2026, 10:32 PM EST"),
+        ("Asia/Kolkata", "EST", "2026-12-31", "Dec 31, 2026, 10:32 PM EST"),
+        ("America/Los_Angeles", "", "2026-12-31", "Dec 31, 2026, 10:32 PM EST"),
+        ("America/Los_Angeles", "Asia/Kolkata", "2027-01-01", "Jan 1, 2027, 9:02 AM IST"),
+    ],
+)
+def test_a_days_meetings_are_this_computers_day_until_a_zone_is_chosen(
+    clock_of, here: str, zone: str, day: str, stamp: str
+) -> None:
+    clock_of(here)
+    shown = meeting_time.for_window("2027-01-01T09:02:00+05:30", zone)
+    assert (shown["meeting_day"], shown["meeting_stamp"]) == (day, stamp)
+    now = datetime.now(ZoneInfo({"": here, "EST": "Etc/GMT+5"}.get(zone, zone)))
+    assert shown["meeting_today"] == now.date().isoformat()
+
+
+def test_every_place_tells_when_the_call_began_and_whose_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock_of
+) -> None:
+    """A 90-minute call was given by the time it was saved in Slack, Notion, Share and MCP."""
+
+    clock_of("Asia/Kolkata")
+    s = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(meeting_time, "chosen_zone", lambda: s.config.behavior.meeting_timezone)
+    saved = "2026-12-30T17:00:00+05:30"
+    key = s.store.save(
+        mode="meeting",
+        text="hello",
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "title": "Review",
+            "summary": "- Ship it",
+            "meeting_started_at": "2026-12-30T10:00:00+00:00",
+        },
+        created_at=datetime.fromisoformat(saved),
+        duration_seconds=5400,
+    )
+    for zone, clock in (("", "15:30 IST"), ("UTC", "10:00 UTC")):
+        s.config.behavior.meeting_timezone = zone
+        row = s.store.get(key)
+        item = s._send_item(row)
+        assert (
+            f"Wed 30 Dec 2026, {clock}, 90 min" in destinations.slack_body(item, ["notes"])["text"]
+        )
+        notion = destinations.Destination(id="n", kind="notion", name="Notes", parent_id="p")
+        sent = destinations.notion_outgoing(notion, item, ["notes"]).requests[0].body
+        assert f"Wed 30 Dec 2026, {clock}" in json.dumps(sent)
+        body = destinations.webhook_body(item, ["notes"])
+        assert body["created_at"] == saved  # as receivers have known it
+        assert datetime.fromisoformat(body["started_at"]) == datetime.fromisoformat(
+            "2026-12-30T10:00:00+00:00"
+        )
+        assert share.paper(row, zone=zone).facts == f"Wednesday 30 December 2026, {clock}"
+        told = mcp._summary(row)
+        assert told["local_time"] == f"Wed 30 Dec 2026, {clock}" and told["created_at"] == saved
+        assert f"Wed 30 Dec 2026, {clock}" in mcp._meeting_line(row)
+        prompt = s._row_context(row, preset="catch_up", max_chars=5000).text
+        assert "started 15:30" in prompt
+        asked = ask.meeting_label(row)
+        assert asked == f"Review, Meeting on Wednesday 30 December 2026 at {clock[:5]}"
+        began = s._chat_view(row).started_at
+        assert began == datetime.fromisoformat("2026-12-30T10:00:00+00:00")
+
+
+def test_the_zone_is_read_again_once_the_settings_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert meeting_time.chosen_zone() == ""
+    settings = tmp_path / "talkies" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text('[behavior]\nmeeting_timezone = "UTC"\n')
+    assert meeting_time.chosen_zone() == "UTC"
+    settings.write_text('[behavior]\nmeeting_timezone = "Asia/Kolkata"\n')
+    assert meeting_time.chosen_zone() == "Asia/Kolkata"
+
+
+def test_history_and_detail_share_the_start_and_preserve_the_cursor(
+    tmp_path: Path, clock_of
+) -> None:
+    clock_of("Asia/Kolkata")
     store = TranscriptStore(tmp_path / "items.sqlite3")
     config = Config()
     page = _DashboardContext.from_target(SimpleNamespace(store=store, config=config))
@@ -54,7 +152,7 @@ def test_history_and_detail_share_the_start_and_preserve_the_cursor(tmp_path: Pa
     detail = page.get(key)
     assert page.history(limit=10)["items"][0]["meeting_stamp"] == detail["meeting_stamp"]
     assert detail["meeting_stamp"] == "Dec 31, 2025, 11:55 PM EST"
-    assert detail["meeting_day"] == "2025-12-31"
+    assert detail["meeting_day"] == "2026-01-01"  # by this computer's own clock, in Kolkata
     config.behavior.meeting_timezone = "Asia/Kolkata"
     assert page.get(key)["meeting_stamp"] == "Jan 1, 2026, 10:25 AM IST"
     assert page.history(limit=10)["items"][0]["meeting_day"] == "2026-01-01"
