@@ -50,6 +50,10 @@ public final class CaptureService extends Service {
     private static final long MIN_START_BYTES = 64L * 1024 * 1024;
     private static final long MIN_FREE_BYTES = 16L * 1024 * 1024;
     private static final long MAX_RECORDING_MS = 6L * 60 * 60 * 1000;
+    private static final String NEEDS_RECOVERY =
+            "The recording needs recovery. Your audio is kept on this phone; reopen Talkies to try again.";
+    static final String NOT_RECOVERED =
+            "Couldn’t recover every recording. Original files are kept. Check storage and reopen Talkies.";
     private static final Object GATE = new Object();
     private static volatile CaptureService instance;
     private static volatile boolean stopRequested;
@@ -134,6 +138,12 @@ public final class CaptureService extends Service {
             CaptureService service = instance;
             if (service != null) service.main.post(() -> service.requestStop(null));
         }
+    }
+
+    /** Every unfinished recording is now in the library, so stop asking for another try. */
+    static void recovered() {
+        String shown = message;
+        if (NEEDS_RECOVERY.equals(shown) || NOT_RECOVERED.equals(shown)) message = null;
     }
 
     @Override public void onCreate() {
@@ -367,7 +377,7 @@ public final class CaptureService extends Service {
                     if (saved) completedFile = completed;
                 } catch (IOException exception) {
                     if (pending.length() > 44) {
-                        failure = "The recording needs recovery. Your audio is kept on this phone; reopen Talkies to try again.";
+                        failure = NEEDS_RECOVERY;
                     } else if (failure == null && !stopRequested) {
                         failure = "No audio was captured. Check the microphone and try again.";
                     }

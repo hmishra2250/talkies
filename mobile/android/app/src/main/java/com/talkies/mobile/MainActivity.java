@@ -494,6 +494,11 @@ public final class MainActivity extends Activity {
         files.execute(() -> {
             List<Library.Clip> loaded = null;
             String problem = null;
+            // Android keeps this process for hours, so reopening Talkies has to try again here.
+            try { library.recover(); }
+            catch (IOException | RuntimeException error) {
+                problem = "Some audio still needs recovery. It is kept on this phone. Free some storage, then try again.";
+            }
             try { loaded = library.list(); }
             catch (IOException | RuntimeException error) {
                 problem = "Your recordings could not be read. Try again. Your audio has not been removed.";
@@ -507,11 +512,10 @@ public final class MainActivity extends Activity {
                     boolean wasEmpty = clips.isEmpty();
                     clips.clear(); clips.addAll(result);
                     if (wasEmpty != clips.isEmpty()) updateAccess();
-                    libraryProblem.setVisibility(View.GONE);
-                } else {
-                    libraryError.setText(error);
-                    libraryProblem.setVisibility(View.VISIBLE);
                 }
+                if (error == null) CaptureService.recovered();
+                else libraryError.setText(error);
+                libraryProblem.setVisibility(error == null ? View.GONE : View.VISIBLE);
                 renderClips();
                 if (reloadLibrary) { reloadLibrary = false; loadLibrary(); }
             });

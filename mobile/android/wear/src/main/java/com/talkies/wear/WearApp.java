@@ -10,7 +10,7 @@ public final class WearApp extends Application {
         super.onCreate();
         try { new Library(getNoBackupFilesDir()).recover(); }
         catch (IOException failure) {
-            CaptureService.message = "Some audio needs recovery. It is kept on this watch. Check storage and reopen Talkies.";
+            CaptureService.message = CaptureService.NOT_RECOVERED;
         }
     }
 }

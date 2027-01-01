@@ -56,6 +56,10 @@ public final class CaptureService extends Service {
     private static final long MIN_START_BYTES = 32L * 1024 * 1024;
     private static final long MIN_FREE_BYTES = 16L * 1024 * 1024;
     private static final long MAX_RECORDING_MS = 2L * 60 * 60 * 1000;
+    private static final String NEEDS_RECOVERY =
+            "The recording needs recovery. Your audio is kept on this watch; open Recordings to try again.";
+    static final String NOT_RECOVERED =
+            "Some audio needs recovery. It is kept on this watch. Free space and open Recordings.";
     private static final Object GATE = new Object();
     private static volatile CaptureService instance;
     private static volatile boolean stopRequested;
@@ -116,6 +120,12 @@ public final class CaptureService extends Service {
             CaptureService service = instance;
             if (service != null) service.main.post(() -> service.requestStop(null));
         }
+    }
+
+    /** Every unfinished recording is now in the library, so stop asking for another try. */
+    static void recovered() {
+        String shown = message;
+        if (NEEDS_RECOVERY.equals(shown) || NOT_RECOVERED.equals(shown)) message = null;
     }
 
     @Override public void onCreate() {
@@ -345,7 +355,7 @@ public final class CaptureService extends Service {
                     saved = completed.length() > 44;
                 } catch (IOException exception) {
                     if (pending.length() > 44) {
-                        failure = "The recording needs recovery. Your audio is kept on this watch; reopen Talkies to try again.";
+                        failure = NEEDS_RECOVERY;
                     } else if (failure == null && !stopRequested) {
                         failure = "No audio was captured. Check the microphone and try again.";
                     }

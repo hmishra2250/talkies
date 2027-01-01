@@ -158,12 +158,18 @@ public final class MainActivity extends Activity {
         Button back = button("Recorder"); back.setOnClickListener(view -> showHome()); add(back, 8);
         TextView loading = text("Loading…", 14, false); add(loading, 8);
         disk.execute(() -> {
+            Library library = new Library(getNoBackupFilesDir());
+            boolean complete = true;
+            // One unfinished file must not hide the saved ones, or the way to free space.
+            try { library.recover(); } catch (IOException error) { complete = false; }
+            final boolean recovered = complete;
             try {
-                Library library = new Library(getNoBackupFilesDir()); library.recover();
                 List<Library.Clip> clips = library.list();
                 main.post(() -> {
                     if (!alive || pageId != currentPage) return;
                     content.removeView(loading);
+                    if (recovered) CaptureService.recovered();
+                    else add(text("Some audio still needs recovery. Free space and reopen Recordings.", 14, false), 8);
                     if (clips.isEmpty()) add(text("Saved audio appears here.", 14, false), 10);
                     for (Library.Clip clip : clips) {
                         String date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
@@ -173,7 +179,7 @@ public final class MainActivity extends Activity {
                         item.setOnClickListener(view -> showClip(clip)); add(item, 8);
                     }
                 });
-            } catch (IOException error) { main.post(() -> loading.setText("Could not read all recordings. Audio is kept.")); }
+            } catch (IOException failure) { main.post(() -> loading.setText("Could not read all recordings. Audio is kept.")); }
         });
     }
     private void showClip(Library.Clip clip) {

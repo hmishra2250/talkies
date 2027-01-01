@@ -3,7 +3,7 @@ package com.talkies.mobile;
 import android.app.Application;
 import java.io.IOException;
 
-/** Recover interrupted recordings once per process, before a widget can start another. */
+/** Recover interrupted recordings before a widget can start another. The library tries again later. */
 public final class TalkiesApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
@@ -11,7 +11,7 @@ public final class TalkiesApp extends Application {
         try {
             new Library(getNoBackupFilesDir()).recover();
         } catch (IOException failure) {
-            CaptureService.message = "Couldn’t recover every recording. Original files are kept. Check storage and restart Talkies.";
+            CaptureService.message = CaptureService.NOT_RECOVERED;
         }
     }
 }

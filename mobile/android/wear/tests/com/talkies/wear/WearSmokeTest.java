@@ -81,6 +81,23 @@ public class WearSmokeTest {
    assertTrue(clip.file.exists());c.pause().stop();assertTrue(clip.file.exists());
   }
  }
+ @Test public void unfinishedFileLeavesSavedRecordingsReachable()throws Exception{
+  Library l=new Library(RuntimeEnvironment.getApplication().getNoBackupFilesDir());
+  for(int i=0;i<2;i++){File p=l.begin();try(RandomAccessFile out=new RandomAccessFile(p,"rw")){out.write(new byte[44+32000]);}l.finish(p,false);}
+  File saved=l.list().get(0).file,stuck=new File(saved.getParentFile().getParentFile(),"pending/"+saved.getName());
+  java.nio.file.Files.copy(saved.toPath(),stuck.toPath());
+  CaptureService.message=CaptureService.NOT_RECOVERED;
+  try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+   waitFor(c.get(),"Recordings").performClick();
+   waitFor(c.get(),"Some audio still needs recovery. Free space and reopen Recordings.");assertNotNull(CaptureService.message);
+   ViewGroup page=(ViewGroup)((ViewGroup)((ViewGroup)c.get().findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
+   assertEquals("Title, Recorder, warning and both clips",5,page.getChildCount());
+   page.getChildAt(3).performClick();waitFor(c.get(),"Delete");waitFor(c.get(),"Export WAV");
+   assertTrue(stuck.delete());waitFor(c.get(),"Recordings").performClick();
+   for(int i=0;i<100&&CaptureService.message!=null;i++){shadowOf(Looper.getMainLooper()).idle();Thread.sleep(10);}
+   assertNull(CaptureService.message);assertEquals(2,l.list().size());
+  }
+ }
  @Test public void timerHandlesLongAndNegativeValues(){assertEquals("00:00",MainActivity.duration(-1));assertEquals("01:05",MainActivity.duration(65000));assertEquals("2:00:01",MainActivity.duration(7201000));}
  @Test public void stopFitsSmallWatchAndLargeText()throws Exception{render(192,192,1f);render(192,192,1.5f);render(227,227,2f);}
  private static void render(int width,int height,float scale)throws Exception{
