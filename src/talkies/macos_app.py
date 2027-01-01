@@ -50,6 +50,7 @@ TOGGLE_PANEL_NOTIFICATION = "dev.talkies.app.togglePanel"
 LOOK_OVER_NOTIFICATION = "dev.talkies.app.lookOver"
 CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
+RESTART_GRACE_SECONDS = 2.0  # for the poll to start the service, once its restart is due
 STATUS_TIMEOUT_SECONDS = 1.5
 MENU_STATUS_SECONDS = 0.2  # what a menu about to open waits for a fresh status, at most
 LATE_SECONDS = 5.0  # without an answer this long, the service is busy with something, not late
@@ -673,10 +674,10 @@ class DaemonSupervisor:
         """Retire a stranded owner without racing the poller's next spawn or killing a child."""
 
         with self._lock:
-            if self.alive or one_service.held() is not False:
-                return False
-            if self._clock() < self.next_start:
-                return False  # it keeps crashing, and the next try is already due
+            if self.process is not None or one_service.held() is not False:
+                return False  # also one that has just ended, which the poll will start again
+            if self._clock() < self.next_start + RESTART_GRACE_SECONDS:
+                return False  # it keeps crashing, and the poll is about to try again
             self.stopping = True
             return True
 

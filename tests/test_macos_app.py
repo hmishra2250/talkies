@@ -1516,9 +1516,13 @@ def test_retiring_stranded_supervisor_never_kills_or_races_a_replacement(
     assert not supervisor.stop_restarting_if_absent()  # alive child may be starting
     assert not supervisor.stopping and not spawned[0].terminated
     spawned[0].code = 1
-    supervisor.next_start = clock.now + 8
-    assert not supervisor.stop_restarting_if_absent()  # the next try is already due
-    supervisor.next_start = clock.now
+    clock.now += 1
+    assert not supervisor.stop_restarting_if_absent()  # the poll hasn't seen that it ended
+    supervisor.tick(daemon_reachable=False)
+    for wait in (0.5, 0.5, 1.0):  # before the next try, as it is due, and a moment later
+        clock.now += wait
+        assert not supervisor.stop_restarting_if_absent()
+    clock.now += 1
     retired = supervisor.stop_restarting_if_absent()
     assert retired is (held is False)
     assert supervisor.stopping is retired
@@ -1528,10 +1532,13 @@ def test_retiring_stranded_supervisor_never_kills_or_races_a_replacement(
         assert len(spawned) == 1  # the poller cannot spawn after the final absence check
 
 
-@pytest.mark.parametrize("life", [1.0, 3.0])
-def test_a_service_that_keeps_crashing_is_still_retried(controller, monkeypatch, life) -> None:
+@pytest.mark.parametrize("poll_at", [0, 2, 4, 6, 8])  # twentieths of a second after the check
+@pytest.mark.parametrize("life", [0.3, 1.0, 3.0])
+def test_a_service_that_keeps_crashing_is_still_retried(
+    controller, monkeypatch, life, poll_at
+) -> None:
     """Its restarts come further and further apart: the menu stays, with the reason, until one
-    of them works."""
+    of them works. The poll that restarts it and the check of the window keep their own time."""
 
     now, starts, quits = [0.0], [], []
 
@@ -1542,9 +1549,10 @@ def test_a_service_that_keeps_crashing_is_still_retried(controller, monkeypatch,
             self.at = now[0]
             starts.append(self.at)
             self.healthy = len(starts) == 6
+            self.life = 60.3 if len(starts) == 1 else life
 
         def poll(self):
-            return None if self.healthy or now[0] - self.at < life else 1
+            return None if self.healthy or now[0] - self.at < self.life else 1
 
     supervisor = macos_app.DaemonSupervisor(["talkies"], popen=Service, clock=lambda: now[0])
     monkeypatch.setattr(controller.core, "supervisor", supervisor)
@@ -1566,16 +1574,17 @@ def test_a_service_that_keeps_crashing_is_still_retried(controller, monkeypatch,
         lambda: SimpleNamespace(terminate_=lambda _sender: quits.append(now[0])),
     )
     reasons = set()
-    while now[0] < 90:
-        controller.core.poll_once()
-        now[0] += 0.25
-        controller.checkWindowEngine()
-        if controller.engine_missing:
-            reasons.add(controller.menuState().why)
-        now[0] += 0.25
+    for twentieth in range(120 * 20):
+        now[0] = twentieth / 20
+        if twentieth % 11 == poll_at:  # it asks for the status, then waits half a second
+            controller.core.poll_once()
+        if twentieth % 10 == 0:
+            controller.checkWindowEngine()
+            if controller.engine_missing:
+                reasons.add(controller.menuState().why)
     assert quits == [] and not supervisor.stopping
     assert len(starts) == 6 and supervisor.alive and not controller.engine_missing
-    assert reasons == {"The history file is damaged"}
+    assert reasons - {""} == {"The history file is damaged"}  # none until the next poll
 
 
 def test_lost_engine_hides_live_panel_without_a_fallback_window(controller, monkeypatch):
