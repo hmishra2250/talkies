@@ -610,6 +610,7 @@ class FakeWayland:
         monkeypatch.setattr(wayland, "clipboard_restore", self.restore)
         monkeypatch.setattr(wayland, "unasked", lambda _seconds: self.nobody_asks)
         monkeypatch.setattr(wayland, "unnamed_terminal_runs", lambda: False)
+        monkeypatch.setattr(evdev_keys, "modifiers_up", lambda _seconds: True)
         monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
         return self
 
@@ -689,6 +690,45 @@ def test_an_undo_where_a_terminal_may_be_in_front_is_left_to_the_user(monkeypatc
     with pytest.raises(injector.UndoByHand, match=r"a terminal.*press Ctrl\+Z yourself"):
         injector.TextInjector().undo()
     assert fake.pressed == ["ctrl+z"]
+
+
+def test_an_undo_waits_for_the_keys_of_its_shortcut(monkeypatch) -> None:
+    """With Shift of Ctrl+Shift+U still down, Ctrl+Z was Redo."""
+
+    fake = FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+    waits: list[float] = []
+    monkeypatch.setattr(injector.time, "sleep", waits.append)
+    monkeypatch.setattr(evdev_keys, "modifiers_up", lambda _seconds: False)
+    with pytest.raises(injector.UndoByHand, match="still held"):
+        injector.TextInjector().undo("wayland:7:gedit")
+    assert fake.pressed == []
+    monkeypatch.setattr(evdev_keys, "modifiers_up", lambda _seconds: None)  # can't be read
+    injector.TextInjector().undo("wayland:7:gedit")
+    assert waits == [injector.UNSEEN_KEYS_SECONDS] and fake.pressed == ["ctrl+z"]
+    # And another app may have come to the front meanwhile.
+    fake.targets = ["wayland:8:gimp"]
+    with pytest.raises(injector.FocusChanged, match="not in front"):
+        injector.TextInjector().undo("wayland:7:gedit")
+    assert fake.pressed == ["ctrl+z"]
+
+
+def test_modifiers_are_up_once_no_keyboard_holds_one(monkeypatch, tmp_path) -> None:
+    one, two = tmp_path / "event1", tmp_path / "event2"
+    one.touch()
+    two.touch()
+    both = [str(one), str(two)]
+    held = iter([{42, 22}, set(), {22}, set()])  # Shift and U, then U alone
+    monkeypatch.setattr(evdev_keys, "keys_down", lambda _fd: next(held))
+    assert evdev_keys.modifiers_up(5, both) is True
+    assert next(held, None) is None
+    monkeypatch.setattr(evdev_keys, "keys_down", lambda _fd: {125})
+    assert evdev_keys.modifiers_up(0, both) is False
+    monkeypatch.setattr(evdev_keys, "keys_down", lambda _fd: None)
+    assert evdev_keys.modifiers_up(5, both) is None
+    assert evdev_keys.modifiers_up(5, []) is None
+    names = {evdev_keys.KERNEL_KEY_NAMES[code] for code in evdev_keys.MODIFIER_CODES}
+    sides = ("Control", "Shift", "Alt", "Super")
+    assert names == {f"{key}_{side}" for key in sides for side in "LR"}
 
 
 def test_terminals_without_accessibility_are_found_by_their_processes(tmp_path) -> None:

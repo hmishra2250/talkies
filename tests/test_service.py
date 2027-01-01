@@ -112,7 +112,7 @@ class FakeInjector:
 
     undos = 0
 
-    def undo(self) -> None:
+    def undo(self, into=None) -> None:
         self.undos += 1
 
 
@@ -689,13 +689,27 @@ def test_undo_paste_only_soon_after_and_in_the_same_app(tmp_path: Path, monkeypa
     assert instance.injector.undos == 1
 
 
+def test_undo_paste_leaves_a_named_app_alone_when_the_paste_went_to_an_unnamed_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance.injector, "capture_target", lambda: None)
+    for now_in_front, undos in [("wayland:7:gedit", 0), (None, 1)]:
+        instance.handle({"command": "start", "mode": "dictation"})
+        instance.handle({"command": "stop"})
+        monkeypatch.setattr(instance.injector, "capture_target", lambda app=now_in_front: app)
+        assert instance.handle({"command": "undo_paste"})["ok"] is bool(undos)
+        assert instance.injector.undos == undos
+        monkeypatch.setattr(instance.injector, "capture_target", lambda: None)
+
+
 def test_an_undo_that_pressed_nothing_says_so_on_the_pill(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     states = overlay_states(monkeypatch)
     instance.handle({"command": "start", "mode": "dictation"})
     instance.handle({"command": "stop"})
 
-    def undo() -> None:
+    def undo(_into) -> None:
         raise UndoByHand("⌘Z")
 
     monkeypatch.setattr(instance.injector, "undo", undo)

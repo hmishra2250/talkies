@@ -57,6 +57,13 @@ Talkies keyboard listener. Use the executable's absolute path in the command fie
 | `/home/yourname/.local/bin/talkies mode Exact` | Pick Exact for the next dictation |
 | `/home/yourname/.local/bin/talkies undo-paste` | Undo the dictation just pasted, within 10 seconds and in the same app, as Undo on the pill does |
 
+Let go of the keys of the `undo-paste` shortcut at once. In a Wayland session Talkies waits up to a
+second for Ctrl, Shift, Alt and Super to come up before it presses Ctrl+Z, and presses nothing if one
+is still held. Without access to the keyboards (the `input` group) it waits a fixed 0.4 seconds
+instead. This has not been tried on a live Wayland desktop. Wayland doesn't name every app in front,
+such as browsers: when neither the app that got the paste nor the one in front has a name,
+Talkies can't check that they are the same.
+
 `talkies undo` is another command: it pastes the last dictation you cancelled.
 
 A desktop shortcut usually provides a press event only, so bind `toggle` for start/finish.

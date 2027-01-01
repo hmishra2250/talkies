@@ -170,6 +170,7 @@ from .first_run import FirstRun
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
 from .injector import (
+    NOT_IN_FRONT,
     EditRefused,
     FocusChanged,
     InjectionError,
@@ -4109,9 +4110,12 @@ class TalkiesService:
         current = self.injector.capture_target()
         if last.target and current != last.target:
             # Undo in another app would undo something the person did not dictate.
-            return {"ok": False, "error": "The app that received the paste is not in front"}
+            return {"ok": False, "error": NOT_IN_FRONT}
+        if current and not last.target:  # Wayland doesn't name every app, but this one it does
+            error = "Talkies can’t tell which app received the paste. Undo it there yourself"
+            return {"ok": False, "error": error}
         try:
-            self.injector.undo()
+            self.injector.undo(last.target)
         except InjectionError as exc:  # nothing was pressed, and the pill's button has gone
             by_hand = f"Press {exc.shortcut}" if isinstance(exc, UndoByHand) else ""
             self._say_now({"kind": "error", "message": "Couldn’t undo", "detail": by_hand})

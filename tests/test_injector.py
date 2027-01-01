@@ -76,6 +76,10 @@ def test_linux_undo_sends_ctrl_z_to_the_active_window(monkeypatch) -> None:
     monkeypatch.setattr(injector.shutil, "which", lambda _name: "/bin/tool")
     injector.TextInjector().undo()
     assert commands[-1] == ["xdotool", "key", "--clearmodifiers", "ctrl+z"]
+    commands.clear()
+    with pytest.raises(injector.FocusChanged, match="not in front"):
+        injector.TextInjector().undo("11")  # the window the paste went to
+    assert commands == [["xdotool", "getactivewindow"]]
 
 
 def test_linux_undo_refuses_terminals(monkeypatch) -> None:

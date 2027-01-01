@@ -59,6 +59,7 @@ KEY_UP, KEY_DOWN = 0, 1  # 2 is auto-repeat, which says nothing new
 X_KEYCODE_OFFSET = 8  # an X keycode is the kernel's key code plus 8, on every X server
 RESCAN_SECONDS = 2.0
 OTHER_KEY = "other"
+MODIFIER_CODES = frozenset({29, 42, 54, 56, 97, 100, 125, 126})  # as named below
 MOUSE_BUTTONS = range(0x110, 0x118)  # BTN_LEFT to BTN_TASK
 TALK_BUTTON_CODES = {"Mouse_Back": 0x113, "Mouse_Forward": 0x114}  # BTN_SIDE, BTN_EXTRA
 
@@ -196,6 +197,33 @@ def keys_down(fd: int) -> set[int] | None:
     return {
         index * 8 + bit for index, byte in enumerate(buffer) for bit in range(8) if byte >> bit & 1
     }
+
+
+def modifiers_up(seconds: float, paths: Iterable[str] | None = None) -> bool | None:
+    """Wait until no keyboard holds a modifier: False when one still does after ``seconds``, None
+    when no keyboard can be read. It asks for the keys held now, and hears no key press."""
+
+    until = time.monotonic() + seconds
+    keyboards = readable_keyboards(paths)
+    while True:
+        states = []
+        for path in keyboards:
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                continue  # unplugged
+            try:
+                states.append(keys_down(fd))
+            finally:
+                os.close(fd)
+        held = [state for state in states if state is not None]
+        if not held:
+            return None
+        if not any(MODIFIER_CODES & state for state in held):
+            return True
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.02)
 
 
 def hear_only(fd: int, codes: Iterable[int]) -> None:
