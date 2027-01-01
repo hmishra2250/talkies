@@ -40,7 +40,9 @@ copying. A file that changes is left for a later scan. The same recording under 
 is recognized by its contents and imported once. A failed file is tried again when you run the
 command again. With `--apply`, the command names the files it didn't bring in, such as one that
 failed or was copied less than 30 seconds ago, and ends with exit code 1, so a script knows not to
-clear the folder.
+clear the folder. It also ends with 1 when it is stopped before every recording was looked at.
+Talkies checks one folder at a time. A command given meanwhile says so, waits, and then checks its
+own folder.
 
 Imports are private by default and no summary or integration is sent automatically. Review an
 import in History, give it a title and change its privacy there when you choose to share it.

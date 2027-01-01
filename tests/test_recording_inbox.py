@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import threading
 import time
 import types
 from datetime import datetime
@@ -451,3 +452,97 @@ def test_only_recordings_of_a_phone_are_taken_from_a_folder_of_everything(inbox,
     args = parse(["inbox", "scan", str(folder), "--apply", "--phone-only"])
     assert recording_inbox.run(args, t.handle) == 0
     assert [row["name"] for row in json.loads(capsys.readouterr().out)["items"]] == [walk]
+
+
+@pytest.fixture
+def held(inbox, monkeypatch):
+    """A scan that is at work on a.wav of the phone's folder, until ``held`` is set."""
+
+    t, folder = inbox
+    (folder / "a.wav").write_bytes(b"sound a")
+    go, one = threading.Event(), t.recording_inbox._one
+
+    def slow(path, *args, **how):
+        if path.name == "a.wav":
+            assert go.wait(20)
+        return one(path, *args, **how)
+
+    monkeypatch.setattr(t.recording_inbox, "_one", slow)
+    yield go
+    go.set()
+
+
+@pytest.mark.parametrize("before", ["another folder", "a preview"])
+def test_a_scan_is_never_answered_with_another_one(inbox, held, capsys, before):
+    """It took the running scan for its own, and said 0 for a folder nobody had read."""
+
+    t, folder = inbox
+    mine = folder
+    if before == "another folder":
+        mine = folder.parent / "other"
+        mine.mkdir()
+        (mine / "b.wav").write_bytes(b"sound b")
+    first = {"command": "recording_inbox", "action": "scan", "folder": str(folder)}
+    assert t.handle({**first, "apply": before == "another folder"})["running"]
+    asked = []
+
+    def ask(request):
+        asked.append(request["action"])
+        if len(asked) == 3:
+            held.set()
+        return t.handle(request)
+
+    args = cli.build_parser().parse_args(["inbox", "scan", str(mine), "--apply"])
+    assert recording_inbox.run(args, ask) == 0
+    out, err = capsys.readouterr()
+    said = json.loads(out)
+    assert said["folder"] == str(mine) and "scan" not in said
+    assert [row["state"] for row in said["items"]] == ["done"]
+    assert said["items"][0]["name"] == ("a.wav" if before == "a preview" else "b.wav")
+    assert err == f"Talkies is still checking {folder}. Waiting for that\n"
+    assert len(t.store.recent()) == (1 if before == "a preview" else 2)
+
+
+def test_a_scan_that_follows_at_once_does_not_take_the_place_of_its_result(inbox, capsys):
+    t, folder = inbox
+    (folder / "broken.wav").write_bytes(b"bad audio")
+    other = folder.parent / "other"
+    other.mkdir()
+
+    def ask(request):
+        answer = t.handle(request)
+        if request["action"] == "scan":
+            wait(lambda: not t.recording_inbox.running)
+            scan(t, other)  # a watch of another folder, say
+        return answer
+
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, ask, t.handle) == 1
+    assert "broken.wav" in capsys.readouterr().err
+
+
+def test_a_scan_cut_short_is_not_called_done(inbox, held, monkeypatch, capsys):
+    t, folder = inbox
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+
+    def started_again(request):
+        t.recording_inbox = recording_inbox.RecordingInbox(t)
+        return t.handle(request)
+
+    assert recording_inbox.run(args, t.handle, started_again) == 1
+    assert "cut short" in capsys.readouterr().err
+
+    def stopped(_request):
+        raise KeyboardInterrupt
+
+    assert recording_inbox.run(args, t.handle, stopped) == 1
+
+
+def test_a_preview_of_a_large_folder_does_not_say_that_any_were_taken(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    monkeypatch.setattr(recording_inbox, "MAX_FILES", 1)
+    for name in ("a", "b"):
+        (folder / f"{name}.wav").write_bytes(b"sound " + name.encode())
+    recording_inbox.run(cli.build_parser().parse_args(["inbox", "scan", str(folder)]), t.handle)
+    err = capsys.readouterr().err
+    assert "first 1 new recordings are listed" in err and "--apply" in err and "taken" not in err
