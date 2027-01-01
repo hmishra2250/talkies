@@ -83,20 +83,23 @@ _MEASURES = one_of("size width height depth length")
 _SCREENS = _KNOWN | one_of(
     "128 256 320 360 480 512 640 720 768 800 1024 1280 1366 1536 1920 2048 2560 3840 4096"
 )
-# Of a pair these make one number: "fifteen twenty six dollars", "fifteen fifty five tons".
+# A pair before these is as often a price with its cents ("sixty two fifty dollars").
+_MONEY = one_of("dollars euros pounds rupees yen yuan francs pesos kronor cents pence bucks quid")
+# Of a pair these make one number: "fifteen fifty five tons".
 _AMOUNTS = _UNITS | one_of(
-    "dollars euros pounds rupees yen yuan francs pesos kronor cents pence tons tonnes kilos"
-    " kilograms grams ounces litres liters gallons miles kilometres kilometers metres meters feet"
-    " yards acres hectares watts kilowatts volts calories"
+    "tons tonnes kilos kilograms grams ounces litres liters gallons miles kilometres kilometers"
+    " metres meters feet yards acres hectares watts kilowatts volts calories"
 )
 _CAPITAL_ANYWAY = one_of(
     "i i'm i've i'll i'd monday tuesday wednesday thursday friday saturday sunday january february"
     " march april may june july august september october november december"
 )
-# Before a pair, a price or a score: not even "twenty fourteen" is a year then.
-_PAID_OR_WON = one_of(
-    "paid pay cost costs spent charged price priced bill lunch dinner breakfast coffee won win lost"
-    " lose beat score scored scores leading"
+# Before a pair, a price or a score: not even "twenty fourteen" is a year then, but for "the total
+# for twenty twenty six".
+_PRICED = one_of("cost price bill ticket fee total")
+_PAID_OR_WON = _PRICED | one_of(
+    "paid pay costs spent charged priced comes lunch dinner breakfast coffee won win lost lose beat"
+    " score scored scores leading"
 )
 _IN_A_YEAR = one_of("in since year")
 _CLOCK = one_of("at by until till around before after about past from is it's its was")
@@ -354,7 +357,10 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
     if after in _ANSWERS and len(group) == 1 and spoken[-1] == "hundred" and len(spoken) == 2:
         return _ones(spoken[0]) in range(1, 6)  # "a five hundred error"
     ends = not after or not after[0].isalpha() or after in _GOES_ON
-    if label := _label(before, kinds):
+    label = _label(before, kinds)
+    if label == "ticket" and before[-1] in ("is", "was") and before[-2] == "ticket":
+        label = ""  # "the ticket was eighteen fifty": what it cost, perhaps
+    if label:
         # "Line forty of the parser", but not "Python twenty times" or "version ten people use".
         of_it = label.startswith("line") and after == "of"
         if read_out or ends or of_it or (label in _STRICT and not _counts(after)):
@@ -374,13 +380,14 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
     if kinds == {"pairs"}:
         if after in _LABELLED:
             return True
+        if after in _MONEY:
+            return False
         clock = (before and before[-1] in _CLOCK) or after in _HOURS
         counting = _counts(after) and group[0].digits[:2] == "20"
         if counting or (clock and len(group[0].digits) < 4) or not _read_out(spoken):
             return False
-        beside = after in _AMOUNTS or (
-            after != "" and words[last].text[0].isupper() and after not in _CAPITAL_ANYWAY
-        )
+        street = after != "" and words[last].text[0].isupper() and after not in _CAPITAL_ANYWAY
+        beside = after in _AMOUNTS or (street and not _paid_or_won(before))
         return beside or _known(spoken, group[0].digits, before)
     # "The Radeon fifty two hundred", "it is a fifty two hundred": a model, not a quantity.
     if spoken[-1] == "hundred" and len(spoken) > 2 and before:
@@ -426,7 +433,14 @@ def _known(spoken: list[str], digits: str, before: list[str]) -> bool:
         return False
     if before and before[-1] in _IN_A_YEAR:
         return digits < "2100"
-    return digits[:2] in ("18", "19", "20") and _PAID_OR_WON.isdisjoint(before)
+    return digits[:2] in ("18", "19", "20") and not _paid_or_won(before)
+
+
+def _paid_or_won(before: list[str]) -> bool:
+    if before[-1:] in (["up"], ["down"]):  # "we were up twenty eighteen"
+        return True
+    year = before[-1:] in (["for"], ["from"]) and not _PRICED.isdisjoint(before[-2:])
+    return not year and not _PAID_OR_WON.isdisjoint(before)
 
 
 def _label(before: list[str], kinds: set[str]) -> str:

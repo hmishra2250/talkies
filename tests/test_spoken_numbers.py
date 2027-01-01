@@ -64,7 +64,11 @@ It gives me a four oh four when I reload. -> It gives me a 404 when I reload.
 The book is called nineteen eighty four. -> The book is called 1984.
 Play it in ten eighty. -> Play it in 1080.
 Put it back on twenty twenty six. -> Put it back on 2026.
-The repair was fifteen twenty six dollars. -> The repair was 1526 dollars.
+It was nineteen fifty. -> It was 1950.
+The total for twenty twenty six is high. -> The total for 2026 is high.
+Close the ticket from twenty twenty six. -> Close the ticket from 2026.
+Ticket eighteen fifty is done. -> Ticket 1850 is done.
+We are back up to twenty twenty six. -> We are back up to 2026.
 It moves fifteen fifty-five tons per hour. -> It moves 1555 tons per hour.
 They live at thirteen seventy three Maple Street. -> They live at 1373 Maple Street.
 The house was built in seventeen seventy six. -> The house was built in 1776.
@@ -130,6 +134,15 @@ We beat them twenty one fourteen Saturday.
 We won twenty fourteen.
 It was sixty two fifty plus tax.
 Lunch was twenty fifty.
+The ticket was eighteen fifty.
+The fee is twenty fifty.
+The total comes to nineteen fifty.
+We were up twenty eighteen.
+We were down twenty fourteen.
+It costs sixty two fifty dollars.
+The repair was fifteen twenty six dollars.
+I paid sixty two fifty John owes me half.
+They won twenty one fourteen Arsenal were poor.
 """
 
 # Beside a label, and still words.

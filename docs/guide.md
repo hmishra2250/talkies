@@ -899,8 +899,10 @@ Numbers that the speech model left in words become digits where a developer read
 every dictation (`behavior.spoken_numbers`; on by default): "port eighty eighty" is port 8080,
 "Python three point twelve" is Python 3.12, "two hundred milliseconds" is 200 milliseconds, "a
 four oh four" is a 404. "Twenty people", "a hundred times" and "half past four" stay words, and so
-do prices, scores and heights said as two numbers ("sixty two fifty", "five ten"). "Localhost colon
-three thousand" is `localhost:3000` wherever punctuation is taken by name.
+do most prices, scores and heights said as two numbers ("sixty two fifty", "five ten"). Two numbers
+that could be a year ("nineteen fifty") are written as one, 1950, unless a word such as "paid",
+"cost", "total" or "won" comes before them. "Localhost colon three thousand" is `localhost:3000`
+wherever punctuation is taken by name.
 
 A cased name ends at a pause, at a small word ("to", "in"), at a verb, or where you say "end
 case". Talked about, these words stay words ("we argued about camel case", "a slash in the
