@@ -524,7 +524,7 @@ def _best_name(
         if (inside and not said.path) or _is_written(said, edges, project, kept):
             continue
         written = _name_meant(said, names)
-        if written is not None and written != said.heard:
+        if written not in (None, said.heard) and not _other_signs(said.heard, written):
             return written, size
     return None, longest if longest > 1 else 0
 
@@ -532,7 +532,7 @@ def _best_name(
 def _is_written(said: _Said, edges: tuple[str, str], project: Project, kept: set[str]) -> bool:
     """Whether it is code as it stands: the project's own spelling, the user's own word, part
     of something longer ("--flag", "@name"), or one token with a mark inside ("created_at"). A path
-    may still be another file's in its case ("summary_q3.json" for Summary_Q3.json)."""
+    may still differ from the file's in its capitals ("summary_q3.json" for Summary_Q3.json)."""
 
     return (
         said.heard in project.texts
@@ -541,6 +541,14 @@ def _is_written(said: _Said, edges: tuple[str, str], project: Project, kept: set
         or edges[1] in tuple("_-$")
         or (" " not in said.heard and not said.path and ("_" in said.heard or "-" in said.heard))
     )
+
+
+def _other_signs(heard: str, written: str) -> bool:
+    """Whether what stands as code has a "_" or a "-" where the name has another sign or none:
+    "rename src/user-service.ts to src/user_service.ts" is about a file there isn't yet."""
+
+    signs = re.findall("[_-]", heard)
+    return " " not in heard and bool(signs) and signs != re.findall("[_-]", written)
 
 
 def _said_alike(window: list[_Heard], project: Project) -> tuple[list[Name], str]:

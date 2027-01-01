@@ -253,6 +253,25 @@ def test_a_path_said_aloud_is_the_file_there_is(code: bool) -> None:
     assert "created_at" in normalize_text("Use snake case created at", code=True, project=project)
 
 
+@pytest.mark.parametrize("code", [False, True])
+def test_a_path_with_another_sign_is_another_file(code: bool) -> None:
+    files = ["src/user-service.ts", "lib/user-service.ts", "src/orderTotal.ts"]
+    names = [Name(path.rpartition("/")[2], "file", path) for path in files]
+    project = Project.of(Path("/work/shop"), names)
+    for said in (
+        "Rename src/user-service.ts to src/user_service.ts",
+        "Create lib/user_service.ts",
+        "Create user_service.ts",
+        "Create src/order_total.ts",
+    ):
+        assert normalize_text(said, code=code, project=project) == said
+    written = normalize_text("Open src/User-Service.ts", code=code, project=project)
+    assert written == "Open src/user-service.ts"
+    if code:
+        said = "Create src slash user underscore service dot ts"
+        assert normalize_text(said, code=True, project=project) == "Create src/user_service.ts"
+
+
 def test_without_a_project_nothing_changes() -> None:
     said = "Open auth provider dot tsx"
     assert apply_project_terms(said, None) == said
