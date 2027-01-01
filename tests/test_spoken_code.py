@@ -161,6 +161,15 @@ CODE = {
     "git diff main dot dot dot head": "git diff main...head",
     "git log main dot dot head": "git log main..head",
     "git log dash dash oneline main dot dot head": "git log --oneline main..head",
+    "git diff dash dash stat main dot dot dot head": "git diff --stat main...head",
+    "git diff dash dash stat dot dot slash src": "git diff --stat ../src",
+    "git diff dash dash cached dot dot slash src": "git diff --cached ../src",
+    "git diff dash dash name only dot dot slash src": "git diff --name-only ../src",
+    "git log dash dash oneline dot dot slash docs": "git log --oneline ../docs",
+    "Run git diff then cd dot dot and list the files": (
+        "Run git diff then cd .. and list the files"
+    ),
+    "git log then cd dot dot then ls": "git log then cd .. then ls",
     "git reset head tilde one": "git reset HEAD~1",
     "Well dot dot dot maybe": "Well... maybe",
     "Call slash users slash colon ID": "Call /users/:id",

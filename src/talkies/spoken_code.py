@@ -271,9 +271,10 @@ def write_code(text: str, *, names: Container[str] | None = None) -> str:
 _RANGE = re.compile(
     r"\b(?P<line>git (?:diff|log|rev-list|shortlog) (?:[^.,;:!?\n]*? )??)"
     r"(?P<one>(?!dot\b)[\w/~^-]+)"
-    r" dot dot(?P<third> dot)? (?P<two>[\w/~^-]+)(?! (?:slash|dash|dot|underscore)\b)",
+    r" dot dot(?P<third> dot)? (?P<two>[\w/~^-]+)(?![\w/~^-]| (?:slash|dash|dot|underscore)\b)",
     re.IGNORECASE,
 )
+_NO_COMMIT = _SMALL | _TRIGGERS | (_COMMAND_LINES - _WORDY_COMMANDS)
 _BACK_FROM_HEAD = re.compile(
     rf"\bhead tilde (?P<back>\d+|{'|'.join(SPOKEN_DIGITS)})\b", re.IGNORECASE
 )
@@ -288,10 +289,16 @@ def _git_commits(text: str) -> str:
         said = match["back"].casefold()
         return f"HEAD~{SPOKEN_DIGITS.get(said, said)}"
 
+    def commits(match: re.Match[str]) -> str:
+        one, two = match["one"].casefold(), match["two"].casefold()
+        # The folder above: "git diff dash dash stat dot dot slash src", "then cd dot dot and ...".
+        flag = one.startswith("-") or re.search(r"(?:\bdash|-) $", match["line"], re.IGNORECASE)
+        if flag or one in _NO_COMMIT or two in _NO_COMMIT:
+            return match.group()
+        return match["line"] + match["one"] + ("..." if match["third"] else "..") + match["two"]
+
     text = _BACK_FROM_HEAD.sub(back, text)
-    return _RANGE.sub(
-        lambda m: m["line"] + m["one"] + ("..." if m["third"] else "..") + m["two"], text
-    )
+    return _RANGE.sub(commits, text)
 
 
 def _capitalised(word: str) -> str:
