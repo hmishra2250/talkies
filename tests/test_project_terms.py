@@ -237,6 +237,22 @@ def test_with_code_said_aloud(shop: Project) -> None:
     )
 
 
+@pytest.mark.parametrize("code", [False, True])
+def test_a_path_said_aloud_is_the_file_there_is(code: bool) -> None:
+    """Joined as code it has "_" and "-" already, and may still differ in its capitals."""
+
+    files = ["reports/canary/Summary_Q3.json", "src/components/Date-Picker.tsx"]
+    names = [Name(path.rpartition("/")[2], "file", path) for path in files]
+    project = Project.of(Path("/work/reports"), names)
+    for said, written in {
+        "Open reports slash canary slash summary underscore q3 dot json": f"Open {files[0]}",
+        "Open report slash canary slash summary underscore q3 dot json": f"Open {files[0]}",
+        "Open src slash components slash date dash picker dot tsx": f"Open {files[1]}",
+    }.items():
+        assert normalize_text(said, code=code, project=project) == written
+    assert "created_at" in normalize_text("Use snake case created at", code=True, project=project)
+
+
 def test_without_a_project_nothing_changes() -> None:
     said = "Open auth provider dot tsx"
     assert apply_project_terms(said, None) == said

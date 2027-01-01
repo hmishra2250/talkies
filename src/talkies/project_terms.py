@@ -531,14 +531,15 @@ def _best_name(
 
 def _is_written(said: _Said, edges: tuple[str, str], project: Project, kept: set[str]) -> bool:
     """Whether it is code as it stands: the project's own spelling, the user's own word, part
-    of something longer ("--flag", "@name"), or one token with a mark inside ("created_at")."""
+    of something longer ("--flag", "@name"), or one token with a mark inside ("created_at"). A path
+    may still be another file's in its case ("summary_q3.json" for Summary_Q3.json)."""
 
     return (
         said.heard in project.texts
         or said.heard.casefold() in kept
         or edges[0] in tuple("@$-_\\#")
         or edges[1] in tuple("_-$")
-        or (" " not in said.heard and ("_" in said.heard or "-" in said.heard))
+        or (" " not in said.heard and not said.path and ("_" in said.heard or "-" in said.heard))
     )
 
 
