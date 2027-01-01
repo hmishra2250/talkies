@@ -575,7 +575,10 @@ def test_a_recording_nobody_named_is_called_by_how_it_begins(inbox):
 @pytest.mark.parametrize(
     "name",
     ["Recording.m4a", "Voice 012.m4a", "PTT-20260305-WA0003.ogg", "20260305_111000.wav"]
-    + ["2026-03-05T11.10.00Z.wav", "REC0001.wav", "New Recording 4 copy.m4a"],
+    + ["2026-03-05T11.10.00Z.wav", "REC0001.wav", "New Recording 4 copy.m4a"]
+    + ["WhatsApp Audio 2026-03-05 at 11.10.00 AM.m4a", "WhatsApp Ptt 2026-03-05 at 11.10.00.ogg"]
+    + ["WhatsApp Audio 2026-03-05 at 11.10.00\u202fPM (1).mp4", "Voice Recording 12.m4a"]
+    + ["Audio recording 3.m4a"],
 )
 def test_a_recorders_own_names_are_no_names(name):
     assert recording_inbox.files.unnamed(name)
@@ -584,7 +587,8 @@ def test_a_recorders_own_names_are_no_names(name):
 @pytest.mark.parametrize(
     "name",
     ["Record deal.m4a", "Notes on pricing.m4a", "High Street 4.m4a", "2026 tax.m4a", "Walk.m4a"]
-    + ["Audio guide.mp3", "Anna.m4a"],
+    + ["Audio guide.mp3", "Anna.m4a", "WhatsApp pricing.m4a", "Recording at Anna's.m4a"]
+    + ["Voice recording tips 2.m4a", "Recording 4 amber.m4a"],
 )
 def test_a_name_with_a_word_in_it_stays(name):
     assert not recording_inbox.files.unnamed(name)
@@ -593,5 +597,15 @@ def test_a_name_with_a_word_in_it_stays(name):
 def test_a_title_is_the_first_sentence_cut_between_words():
     title_from = recording_inbox.files.title_from
     assert title_from("So, pricing needs work. It has three plans.") == "So, pricing needs work"
+    # One word says nothing of it, and "Dr." ends no sentence.
+    for text, title in {
+        "Okay. So the pricing page needs three plans. And a roof.": (
+            "Okay. So the pricing page needs three plans"
+        ),
+        "Dr. Rao called about the roof. It leaks.": "Dr. Rao called about the roof",
+        "Yesterday I met Dr. Rao again. It leaks.": "Yesterday I met Dr. Rao again",
+        "Hi.": "Hi",
+    }.items():
+        assert title_from(text) == title
     long = title_from("I was thinking about the way " * 5)
     assert long.endswith("…") and len(long) <= 61 and not long[:-1].endswith(" ")

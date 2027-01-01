@@ -41,7 +41,8 @@ The folders are in config.toml. Anything but `"mine"` is private:
 
 The file's name is the title. A recording that has only the name a recorder gives by itself, such
 as "New Recording 4", "PTT-20260305-WA0003" or the long name Talkies on a phone exports, is called
-by its first words instead, taken from the transcript on this computer. Recorder names are known in
+by its first words instead, at least four where it has them, taken from the transcript on this
+computer. Recorder names are known in
 English only, and Voice Memos' place names ("High Street 4") count as names. The date stays that of
 the recording. A title you type is never replaced. When you ask for a write-up of a meeting that
 isn't private, it may give a title made from first words a better one.

@@ -37,6 +37,7 @@ from typing import Any, BinaryIO
 from . import decode, fixed_lines, model_turns, own_words, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments, speech_finder
+from .seams import ABBREVIATIONS
 from .store import write_note
 from .transcriber import in_language
 
@@ -63,15 +64,18 @@ _PHONE_NAME = re.compile(
 
 
 # The names recorders give by themselves: "New Recording 4", "Voice 012", "PTT-20260305-WA0003",
-# "20260305_111000". A word of anybody's own in it, and it is a name.
+# "20260305_111000", "WhatsApp Audio 2026-03-05 at 11.10.00 AM". A word of anybody's own in it,
+# and it is a name.
 _GIVEN_BY_RECORDER = re.compile(
-    r"(?:(?:new|my)[ _-])?"
-    r"(?:recording|recorder|record|rec|audio|aud|ptt|voice(?:[ _-]?(?:memo|note|recorder))?"
-    r"|memo|note|sound|untitled)?"
-    r"(?:[\W\d_]|(?<=\d)[tz](?![a-z])|wa(?=\d)|copy$)*",
+    r"(?:(?:new|my)[ _-]|whatsapp[ _-](?=audio|ptt|video|voice))?"
+    r"(?:recording|recorder|record|rec|aud|ptt|(?:voice|audio|sound)"
+    r"(?:[ _-]?(?:memo|note|recorder|recording))?|(?<=whatsapp[ _-])video|memo|note|untitled)?"
+    r"(?:[\W\d_]|(?<=\d)[tz](?![a-z])|wa(?=\d)|copy$"
+    r"|(?<=\d[\W_])at(?=[\W_]\d)|(?:(?<=\d)|(?<=\d[\W_]))[ap]m(?![a-z]))*",
     re.IGNORECASE,
 )
 TITLE_LENGTH = 60
+TITLE_WORDS = 4  # fewer, such as "Okay", tell no recording from another
 
 
 # Each piece ends at the quietest moment of its last 4 s, as a meeting's do (live.py). The first
@@ -126,8 +130,12 @@ def title_from(text: str) -> str:
 
     from .landing import first_words
 
-    said = re.split(r"(?<=[.!?\u0964\u3002])\s+", " ".join(text.split()), maxsplit=1)[0]
-    return first_words(said, TITLE_LENGTH).rstrip(" .,;:\u0964\u3002")
+    said: list[str] = []
+    for sentence in re.split(r"(?<=[.!?\u0964\u3002])\s+", " ".join(text.split())):
+        said += sentence.split()
+        if len(said) >= TITLE_WORDS and said[-1].rstrip(".").lower() not in ABBREVIATIONS:
+            break
+    return first_words(" ".join(said), TITLE_LENGTH).rstrip(" .,;:\u0964\u3002")
 
 
 @dataclass(slots=True)
