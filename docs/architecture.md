@@ -156,13 +156,14 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - **Fallback toggle:** the installer registers the GNOME custom shortcut `Ctrl+Super+Space`, which
   runs `talkies toggle`.
 - **Top-bar icon:** `talkies tray` (the user unit `talkies-tray.service`, bound to
-  `graphical-session.target` like `talkies.service`) serves an `org.kde.StatusNotifierItem` and
+  `talkies.service` and to `graphical-session.target`) serves an `org.kde.StatusNotifierItem` and
   its `com.canonical.dbusmenu` menu over the session bus with Gio, registered with
   `org.kde.StatusNotifierWatcher` (Ubuntu's AppIndicator extension, KDE). It runs under the
   system Python, which has PyGObject, and imports only standard-library modules of the
   package: the menu and status text are the Mac's (`macos_app.menu_state`, `menu_items`,
   `AppCore`), and it asks the daemon for its status over the socket (`client.py`) twice a
-  second, so it outlives a daemon restart. It is a unit of its own rather than a thread of the
+  second. It leaves when the service stops, and systemd starts a new one with the replacement
+  service, through the unit's `WantedBy=talkies.service` link (`install_tray`). It is a unit of its own rather than a thread of the
   daemon because the daemon's Python has no PyGObject. Without a watcher (plain GNOME) it waits
   for one and shows nothing.
 - **Cancel and undo:** `talkies cancel` saves the active recording as `cancelled` without pasting.

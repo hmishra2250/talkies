@@ -20,8 +20,8 @@ def test_backend_watch_is_read_only_and_waits_without_a_lock(tmp_path):
     assert not path.exists()
     path.write_text("do not change")
     assert watch.poll(0) == "waiting"
-    assert watch.poll(2.99) == "waiting"
-    assert watch.poll(3) == "stopped"
+    assert watch.poll(7.99) == "waiting"  # systemd waits 2 s, then a cold Python has to start
+    assert watch.poll(8) == "stopped"
     assert path.read_text() == "do not change"
 
 
@@ -62,7 +62,7 @@ def test_actual_service_exit_releases_lock_and_replacement_recovers(tmp_path, ab
             replacement.kill()
             replacement.wait(timeout=5)
         assert watch.poll(1003) == "waiting"
-        assert watch.poll(1006) == "stopped"
+        assert watch.poll(1011) == "stopped"
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -79,9 +79,9 @@ def test_lock_observers_do_not_interfere_or_follow_symlinks(tmp_path):
     watch = BackendWatch(path)
     assert watch.poll(0) == "waiting"
     path.unlink()
-    assert watch.poll(3) == "stopped"
+    assert watch.poll(8) == "stopped"
     path.symlink_to(tmp_path / "missing")
-    assert watch.poll(3) == "unknown"
+    assert watch.poll(8) == "unknown"
 
 
 def test_observation_error_never_means_backend_exit(tmp_path, monkeypatch):

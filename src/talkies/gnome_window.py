@@ -176,7 +176,7 @@ class BackendWatch:
     """
 
     path: Path = field(default_factory=lambda: token_path().with_name("service.lock"))
-    grace: float = 3.0
+    grace: float = 8.0  # systemd waits 2 s (install.service_text), then Python has to start
     seen: bool = False
     missing_since: float | None = None
 
