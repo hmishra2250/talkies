@@ -14,6 +14,7 @@ from talkies import notefile
 from talkies.dashboard import _DashboardContext, start_dashboard
 from talkies.llm import ProviderError
 from talkies.wall import Walled
+from talkies.writeup import LocalModel
 
 
 def _wait(s):
@@ -69,8 +70,7 @@ def test_preview_and_start_via_dashboard_use_only_snapshot_and_keep_notes(tmp_pa
     s.store.update_metadata(chosen, {"notes": "my notes", "title": "My preferred title"})
     existing = _plain_meeting(s)
     s.store.update_metadata(existing, {"summary": "keep"})
-    for meta in ({"private": True}, {"corrected": True}):
-        s.store.update_metadata(_plain_meeting(s), meta)
+    s.store.update_metadata(_plain_meeting(s), {"corrected": True})
     for mode, status, text in [
         ("meeting", "failed", "failed"),
         ("meeting", "cancelled", "cancelled"),
@@ -136,7 +136,7 @@ def test_cloud_needs_current_preview_and_confirmation_and_never_automatic(tmp_pa
     assert _wait(s)["done"] == 1 and len(writer.prompts) == 1
 
 
-@pytest.mark.parametrize("change", ["private", "cancelled", "summary", "edit", "file"])
+@pytest.mark.parametrize("change", ["cancelled", "summary", "edit", "file"])
 def test_no_overwrite_or_new_data_after_concurrent_change(tmp_path, monkeypatch, change):
     s = service(tmp_path, monkeypatch)
     key = _plain_meeting(s)
@@ -159,7 +159,7 @@ def test_no_overwrite_or_new_data_after_concurrent_change(tmp_path, monkeypatch,
         elif change == "file":
             notefile.update(Path(s.store.get(key)["note_path"]), summary="handwritten")
         else:
-            s.store.update_metadata(key, {change: True if change == "private" else "handwritten"})
+            s.store.update_metadata(key, {change: "handwritten"})
     finally:
         release.set()
     assert _wait(s)["skipped"] == 1
@@ -261,3 +261,259 @@ def test_a_reply_cut_short_is_not_saved_as_the_notes(tmp_path, monkeypatch):
     assert state["failed"] == 1 and "cut short" in state["error"]
     assert not _meta(s, key).get("summary") and not _meta(s, key).get("title")
     assert [number for number, _ in s.store.meetings_without_notes()] == [key]
+
+
+def test_a_private_meeting_gets_its_notes_from_a_model_on_this_computer(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(s, "_auto_send", sent.append)
+    monkeypatch.setattr(s, "send_to", lambda *a, **kw: sent.append(a))
+    _local_writer(monkeypatch, "# Severance terms\n\n## Summary\nAgreed.")
+    key = _plain_meeting(s)
+    s.store.update_metadata(key, {"private": True})
+    s._auto_analyze_meeting(key)
+    assert _wait(s)["done"] == 1
+    after = _meta(s, key)
+    assert after["summary"].startswith("# Severance terms")
+    assert after["private"] is True and not after.get("title") and not sent
+    other = _plain_meeting(s)
+    s.store.update_metadata(other, {"private": True})
+    assert _start(s)["count"] == 1
+    assert _wait(s)["done"] == 1 and _meta(s, other)["private"] is True and not sent
+
+
+def test_a_private_meeting_is_never_given_to_a_cloud_model(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    writer = FakeCloudProvider()
+    monkeypatch.setattr(s, "_notes_provider", lambda: writer)
+    key = _plain_meeting(s)
+    s.store.update_metadata(key, {"private": True})
+    # A writer that turns out to be a cloud one, whatever the setting says.
+    s._auto_analyze_meeting(key)
+    assert _wait(s)["failed"] == 1
+    s.config.behavior.notes_provider = "claude-cli"
+    s._auto_analyze_meeting(key)
+    assert _call(s, "preview")["count"] == 0
+    open_one = _plain_meeting(s)
+    _start(s, consent=True)
+    assert _wait(s)["done"] == 1 and len(writer.prompts) == 1
+    assert _meta(s, open_one).get("summary") and not _meta(s, key).get("summary")
+
+
+def test_made_private_during_a_cloud_batch_it_is_left_out(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    s.config.behavior.notes_provider = "claude-cli"
+    writer = FakeCloudProvider()
+    monkeypatch.setattr(s, "_notes_provider", lambda: writer)
+    key = _plain_meeting(s)
+    check = _call(s, "preview")
+    s.store.update_metadata(key, {"private": True})
+    assert _call(s, "start", token=check["token"], consent=True)["ok"]
+    assert _wait(s)["skipped"] == 1
+    assert not writer.prompts and not _meta(s, key).get("summary")
+
+
+def _until(what):
+    for _ in range(300):
+        if what():
+            return
+        time.sleep(0.02)
+    raise AssertionError("it never happened")
+
+
+def _long_meeting(s):
+    return _plain_meeting(s, "\n".join(f"Them: word word word word {n}" for n in range(3000)))
+
+
+@pytest.mark.parametrize("then", ["go on", "stop", "turn off", "correct", "by hand"])
+def test_notes_give_way_between_parts_to_what_is_recorded(tmp_path, monkeypatch, then):
+    s = service(tmp_path, monkeypatch)
+    _local_writer(monkeypatch)
+    asked, was_free = [], []
+
+    def write(*a, **kw):
+        asked.append(1)
+        was_free.append(s._model_idle())
+        if len(asked) == 1:
+            s._retrying.add(999)  # the speech model is in use, as while recording
+        return "# Plan for release\n\n## Summary\nDone."
+
+    monkeypatch.setattr("talkies.llm.local.chat", write)
+    key = _long_meeting(s)
+    s._auto_analyze_meeting(key)
+    _until(lambda: asked and key not in s._writing_up)
+    time.sleep(0.3)
+    assert len(asked) == 1 and s.analysis.status()["running"]
+    if then == "stop":
+        _call(s, "stop")
+        state = _wait(s)
+    elif then == "turn off":
+        s.set_option("auto_analyze_meetings", False)
+        state = _wait(s)
+    else:
+        if then == "correct":
+            s.store.update_metadata(key, {"notes": "It was Thursday"})
+        elif then == "by hand":
+            s.store.update_metadata(key, {"summary": "Mine"})
+        s._retrying.clear()
+        state = _wait(s)
+    assert not s._writing_up
+    if then == "go on":
+        assert state["done"] == 1 and len(asked) > 2 and all(was_free)
+        assert _meta(s, key)["summary"].startswith("# Plan for release")
+    else:
+        assert state["skipped"] == 1 and len(asked) == 1
+        assert _meta(s, key).get("summary") == ("Mine" if then == "by hand" else None)
+
+
+def test_notes_written_by_hand_during_the_wait_keep_their_place(tmp_path, monkeypatch):
+    """The automatic run lets go of the meeting, and must not let go of it for the other one."""
+
+    s = service(tmp_path, monkeypatch)
+    _local_writer(monkeypatch)
+    asked, entered, release = [], threading.Event(), threading.Event()
+
+    def write(*a, **kw):
+        asked.append(1)
+        if len(asked) == 1:
+            s._retrying.add(999)
+        else:
+            entered.set()
+            assert release.wait(4)
+        return "# Plan for release\n\n## Summary\nDone."
+
+    monkeypatch.setattr("talkies.llm.local.chat", write)
+    key = _long_meeting(s)
+    s._auto_analyze_meeting(key)
+    _until(lambda: asked and key not in s._writing_up)
+    try:
+        assert s.write_up_meeting(transcript_id=key)["ok"]
+        assert entered.wait(2)
+        s._retrying.clear()
+        assert _wait(s)["skipped"] == 1
+        assert key in s._writing_up
+    finally:
+        release.set()
+    _wait_for_write_up(s)
+    assert _meta(s, key)["summary"].startswith("# Plan for release")
+
+
+def test_a_meeting_saved_while_stop_is_finishing_still_gets_its_notes(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    old = [_plain_meeting(s) for _ in range(2)]
+    _local_writer(monkeypatch)
+    entered, release, stopping = threading.Event(), threading.Event(), []
+
+    def write(*a, **kw):
+        stopping.append(s.analysis.status()["stopping"])
+        entered.set()
+        assert release.wait(4)
+        return "finished"
+
+    monkeypatch.setattr("talkies.llm.local.chat", write)
+    _start(s)
+    try:
+        assert entered.wait(2)
+        assert _call(s, "stop")["meeting_analysis"]["stopping"]
+        new = _plain_meeting(s)
+        s._auto_analyze_meeting(new)
+    finally:
+        release.set()
+    state = _wait(s)
+    assert (state["done"], state["skipped"], state["total"]) == (2, 1, 3)
+    assert stopping == [False, False]  # not "Stopping" over the new one
+    assert _meta(s, new)["summary"] == "finished"
+    assert sum(bool(_meta(s, key).get("summary")) for key in old) == 1
+
+
+def _call_in_two_parts(s, monkeypatch, first_done):
+    s.config.behavior.meeting_detection = "notify"
+    _local_writer(monkeypatch)
+    prompts = []
+
+    def write(model, system, prompt, **kw):
+        prompts.append(prompt)
+        whole = "first half" in prompt and "second half" in prompt
+        name = "Whole release call" if whole else "Opening of the call"
+        return f"# {name}\n\n## Decisions\n- Ship on {'Monday' if whole else 'Friday'}"
+
+    monkeypatch.setattr("talkies.llm.local.chat", write)
+    first = _plain_meeting(s, "Them: the first half, we ship on Friday")
+    if first_done:
+        s._auto_analyze_meeting(first)
+        assert _wait(s)["done"] == 1
+        assert _meta(s, first)["title"] == "Opening of the call"
+    second = _plain_meeting(s, "Them: the second half, no, we ship on Monday")
+    s.calls.joins.append((first, second))
+    return first, second, prompts
+
+
+@pytest.mark.parametrize("first_done", [True, False])
+def test_a_call_in_two_parts_gets_one_write_up_of_the_whole(tmp_path, monkeypatch, first_done):
+    s = service(tmp_path, monkeypatch)
+    first, second, prompts = _call_in_two_parts(s, monkeypatch, first_done)
+    if not first_done:
+        s._auto_analyze_meeting(first)
+    s._auto_analyze_meeting(second)
+    time.sleep(0.5)
+    assert len(prompts) == first_done  # the parts wait to be joined
+    s.calls.join_waiting()
+    assert _wait(s)["failed"] == 0
+    assert s.store.get(second) is None and len(prompts) == first_done + 1
+    after = _meta(s, first)
+    assert after["summary"] == "# Whole release call\n\n## Decisions\n- Ship on Monday"
+    assert after["title"] == "Whole release call" and after["summary_partial"] is False
+    assert _note(s, first).startswith("# Whole release call · ")
+    assert "Friday" not in _note(s, first).split("## Transcript")[0]
+    assert not s.store.meetings_without_notes()
+
+
+@pytest.mark.parametrize("touch", ["corrected", "ticked", "text", "title", "no model"])
+def test_notes_on_a_part_that_somebody_worked_on_stay(tmp_path, monkeypatch, touch):
+    s = service(tmp_path, monkeypatch)
+    first, second, prompts = _call_in_two_parts(s, monkeypatch, True)
+    s.store.update_metadata(
+        first,
+        {
+            "corrected": {"corrected": True},
+            "ticked": {"ticked": {"Ship on Friday": "2027-01-01"}},
+            "text": {"summary": "# My own notes"},
+            "title": {"title": "Atlas weekly"},
+            "no model": {},
+        }[touch],
+    )
+    if touch == "no model":
+        monkeypatch.setattr(s, "_notes_provider", lambda: None)
+    s.calls.join_waiting()
+    _wait(s)
+    after = _meta(s, first)
+    if touch == "title":  # the name is the user's, the notes weren't
+        assert after["title"] == "Atlas weekly" and "Monday" in after["summary"]
+        return
+    assert len(prompts) == 1 and after["summary_partial"] is True
+    assert ("My own notes" if touch == "text" else "Ship on Friday") in after["summary"]
+
+
+def test_parts_left_apart_are_written_up_each(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    first, second, prompts = _call_in_two_parts(s, monkeypatch, True)
+    s._auto_analyze_meeting(second)
+    s.store.update_text(second, "Them: corrected by hand")
+    s.calls.join_waiting()
+    assert _wait(s)["done"] == 1 and len(prompts) == 2
+    assert _meta(s, second).get("summary") and "Friday" in _meta(s, first)["summary"]
+
+
+def test_notes_are_not_written_unasked_by_a_model_nobody_chose(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    _local_writer(monkeypatch, "# Vendor payments\n\n## Summary\nPaid.")
+    found = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen2.5-coder:1.5b")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: found)
+    key = _plain_meeting(s)
+    s._auto_analyze_meeting(key)
+    state = _wait(s)
+    assert state["skipped"] == 1 and "qwen2.5-coder:1.5b" in state["error"]
+    assert not _meta(s, key).get("summary")
+    s.config.behavior.notes_model = "qwen2.5-coder:1.5b"  # the user's choice
+    s._auto_analyze_meeting(key)
+    assert _wait(s)["done"] == 1

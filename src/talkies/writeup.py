@@ -144,8 +144,11 @@ def _plain_title(text: str) -> str:
     return " ".join(title.split())
 
 
-def meeting_name(summary: str, provider: Provider) -> str:
-    """Prefer a specific heading. One short local retry can rescue a generic write-up."""
+def meeting_name(
+    summary: str, provider: Provider, *, before: Callable[[], None] = lambda: None
+) -> str:
+    """Prefer a specific heading. One short local retry can rescue a generic write-up; ``before``
+    is called ahead of it, and no name is given if that raises."""
 
     first, _, rest = summary.strip().partition("\n")
     if first.startswith("# "):
@@ -158,6 +161,7 @@ def meeting_name(summary: str, provider: Provider) -> str:
     # Keep the full write-up even if the title request fails. Never retry in the cloud.
     body = rest if first.startswith("# ") else summary
     try:
+        before()
         reply = provider.complete(
             "Name a meeting by its main subject. Return just one plain-text title of four to "
             "eight words, in the language of the notes. Include a specific topic. Omit generic "
@@ -223,6 +227,31 @@ def _tagged(model: str) -> str:
 
 def same_model(one: str, other: str) -> bool:
     return _tagged(one) == _tagged(other)
+
+
+# Models made for something else than writing notes, by their names: used only when there is no
+# other, and the user sees which one it is.
+_MADE_FOR_ELSE = re.compile(r"code|guard|vision|llava|rerank", re.IGNORECASE)
+# What may follow a model's name and size: how it was tuned, packed or named, not another model.
+_SAME_MODEL = r"(?:[-_.:@](?:it|instruct|qat|gguf|mlx|talkies|q\d\w*|k|[sml]|\d+bit|b?f\d+))*"
+
+
+def recommended_model(model: str) -> bool:
+    """Whether this is a model Talkies itself offers for notes (notes_here.MODELS), as Ollama or
+    LM Studio names it: "gemma3:12b", "gemma3:4b-talkies", "google/gemma-3-12b"."""
+
+    from .notes_here import MODELS  # notes_here.py builds on this module
+
+    name = model.casefold().rsplit("/", 1)[-1]
+    if name.removesuffix(":latest") in {"gemma3", "llama3.2"}:  # Ollama's 4B and 3B
+        return True
+    for one in MODELS:
+        family, size = one.id.split(":")
+        letters = family.rstrip("0123456789.")
+        version = re.escape(family.removeprefix(letters))
+        if re.fullmatch(rf"{letters}-?{version}[-:]{size}{_SAME_MODEL}", name):
+            return True
+    return False
 
 
 LOOK_SECONDS = 0.6  # for each server that may not be running
@@ -377,6 +406,9 @@ def find_model(
         # Embedding models can't write, and cloud models don't run here; skip them when
         # choosing for the user.
         usable = [item for item in ids if "embed" not in item.lower() and not is_cloud_model(item)]
+        usable.sort(
+            key=lambda item: (not recommended_model(item), bool(_MADE_FOR_ELSE.search(item)))
+        )
         chosen = model or (usable[0] if usable else "")
         wait = LIST_SECONDS if timeout is None else timeout
         try:

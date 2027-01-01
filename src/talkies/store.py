@@ -973,12 +973,14 @@ class TranscriptStore:
             ).fetchone()
         return dict(zip(("id", "created_at", "app_name"), row, strict=True)) if row else None
 
-    def meetings_without_notes(self) -> list[tuple[int, str]]:
-        """All eligible saved meetings. Only their identities are retained by the queue."""
+    def meetings_without_notes(self, *, include_private: bool = False) -> list[tuple[int, str]]:
+        """All eligible saved meetings. Only their identities are retained by the queue.
+        ``include_private``: for a model on this computer alone."""
+        private = "1" if include_private else self._NOT_PRIVATE
         with self._connect() as connection:
             return connection.execute(
                 f"""SELECT id, created_at FROM transcripts
-                    WHERE mode = 'meeting' AND status = 'saved' AND {self._NOT_PRIVATE}
+                    WHERE mode = 'meeting' AND status = 'saved' AND {private}
                     AND trim(text, char(9) || char(10) || char(13) || ' ') != ''
                     AND CASE WHEN json_valid(metadata_json) THEN
                         coalesce(json_extract(metadata_json, '$.summary'), '') = ''

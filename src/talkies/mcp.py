@@ -1338,6 +1338,7 @@ class Server:
             str(metadata.pop("notes", None) or "").strip(), metadata.get(typed.KEPT)
         )
         metadata.pop("summary_basis", None)
+        metadata.pop("summary_auto", None)
         metadata.pop("before", None)  # the text a new transcription replaced
         metadata.pop("note_times", None)  # for the window to play what was said then
         metadata.pop("shapes", None)  # other ways of saying what the note says
