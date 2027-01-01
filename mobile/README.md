@@ -14,7 +14,9 @@ Talkies account, telemetry, automatic uploads or remote microphone.
    local draft, or export the WAV. Search includes titles and saved draft text.
 4. Listen to the end of any interrupted clip. On relaunch, Talkies tries to recover unfinished
    audio into a playable WAV. If a call or device change interrupts capture, check what was
-   kept before starting a new recording. A saved draft may be wrong or incomplete.
+   kept before starting a new recording. On Android and Wear OS, a **Recording stopped early**
+   notification and three long vibrations warn you. On the phone, the **Vibrate on start and
+   stop** setting covers this vibration too. A saved draft may be wrong or incomplete.
 
 ### A quicker start
 
@@ -85,7 +87,8 @@ otherwise. You can switch engines. With Nano included, **Refine with Nano** crea
 English draft from the original audio. Check **Previous draft** to compare or restore the
 last version before choosing **Save changes**. Leaving the screen discards unsaved edits.
 Android saves a first draft automatically. If a draft already exists, review the candidate
-and choose **Keep previous** or **Use new draft**.
+and choose **Keep previous** or **Use new draft**. Android keeps unsaved edits and a draft
+awaiting review when you leave the screen, and shows them when you open the recording again.
 
 For new recordings in a native TinyASR build, turn on **Make a draft automatically** and
 select English, Russian or Ukrainian. This is off by default. Leave the recorder open to
@@ -93,7 +96,7 @@ work through queued clips. A new recording takes priority. Closing the app can i
 drafting, so reopen the clip to make a draft manually if needed. Turning the feature off
 cancels pending work and keeps the audio and your edits.
 
-Keep Talkies visible while transcribing. No remote fallback runs. Check names, numbers,
+Keep Talkies visible while transcribing. Android keeps the screen on until the draft ends. No remote fallback runs. Check names, numbers,
 negations and owners against the audio before acting.
 
 On iPhone choose **Share audio** and AirDrop or save to Files. On Android choose **Export
