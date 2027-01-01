@@ -14,6 +14,12 @@ run_test() {
 run_test LibraryTests Talkies/Library.swift
 run_test RecordingIntentsTests Talkies/RecordingIntents.swift
 run_test RecordingStopTests Talkies/RecordingStop.swift
+for module in ActivityKit UIKit; do
+    swiftc -swift-version 5 -parse-as-library -emit-module -emit-library -static -module-name "$module" \
+        -emit-module-path "$scratch/$module.swiftmodule" -o "$scratch/lib$module.a" "Tests/Stubs/$module.swift"
+done
+run_test RecordingActivityTests -I "$scratch" -L "$scratch" -lActivityKit -lUIKit \
+    Talkies/Recording{Activity,Stop}.swift
 run_test RecordingRemoteTests Talkies/RecordingRemote.swift
 run_test AutoDraftsTests Talkies/{Library,AutoDrafts,TinyASR,Nano}.swift
 run_test WatchTransferTests Talkies/Library.swift Watch/Transfer{Payload,Record}.swift

@@ -31,8 +31,9 @@ final class RecordingActivity: ObservableObject {
     private var background = UIBackgroundTaskIdentifier.invalid
 
     private init() {
-        // A previous process may have ended without reaching its recorder cleanup.
-        let previous = Activity<RecordingAttributes>.activities
+        // A previous process may have ended without reaching its recorder cleanup. A card that says
+        // recording stopped is left for Home, because a watch transfer can also launch the app.
+        let previous = Activity<RecordingAttributes>.activities.filter { $0.content.state.recording }
         Self.end(previous)
     }
 
@@ -91,7 +92,8 @@ final class RecordingActivity: ObservableObject {
         Task { await activity.update(content) }
     }
 
-    /// With a notice, alert the user and leave the stopped card on the Lock Screen.
+    /// With a notice, alert the user and leave the stopped card on the Lock Screen. It stays until
+    /// Talkies is opened, or until iOS removes it after at most four hours.
     func stop(notice: RecordingStopNotice? = nil) {
         let shown = current.flatMap { $0.activityState == .active || $0.activityState == .stale ? $0 : nil }
         // Snapshot IDs before scheduling cleanup so a following start cannot be removed.

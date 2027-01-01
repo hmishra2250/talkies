@@ -126,6 +126,8 @@ struct Home: View {
             .onAppear {
                 recorderVisible = true
                 updateDrafts()
+                // The first phase can already be active, which is not a change.
+                if scenePhase == .active && !capture.recording && !capture.busy { RecordingActivity.shared.stop() }
             }
             .onChange(of: automaticDrafts) { _, _ in updateDrafts() }
             .onChange(of: capture.busy) { _, _ in updateDrafts() }
