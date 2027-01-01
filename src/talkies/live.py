@@ -272,6 +272,43 @@ def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None)
     return SPEAKER_NAMES.get(speaker, "")
 
 
+ASIDE_WORDS = 2
+ASIDE_GAP_SECONDS = 0.5
+_SENTENCE_ENDS = re.compile(r"[.!?…।][\"'”’)\]]*$")
+
+
+def asides(segments: list[dict[str, Any]]) -> set[int]:
+    """Which lines are a word or two nobody can be given, in the middle of one person's sentence
+    (somebody's "mm-hm" over it): shown inside that line, marked, instead of cutting it in
+    three. They stay lines of their own in what is saved. As meeting.js does (asidesOf)."""
+
+    def whose(segment: dict[str, Any]) -> tuple[Any, Any] | None:
+        unclear = not segment.get("voice") and segment.get("attribution")
+        return None if unclear else (segment.get("speaker"), segment.get("voice"))
+
+    found = set()
+    for at in range(1, len(segments) - 1):
+        before, this, after = segments[at - 1 : at + 2]
+        if (
+            whose(this) is None
+            and whose(before) is not None
+            and whose(before) == whose(after)
+            and this.get("speaker") == before.get("speaker")
+            and len(str(this["text"]).split()) <= ASIDE_WORDS
+            and not any(_SENTENCE_ENDS.search(str(one["text"]).strip()) for one in (before, this))
+            and float(this["start"]) - float(before["end"]) <= ASIDE_GAP_SECONDS
+            and float(after["start"]) - float(this["end"]) <= ASIDE_GAP_SECONDS
+            and not this.get("after_pause")
+            and not after.get("after_pause")
+        ):
+            found.add(at)
+    return found
+
+
+def _aside(segment: dict[str, Any]) -> str:
+    return f"[{speaker_label({**segment, 'speaker': ''})}: {str(segment['text']).strip()}]"
+
+
 def _segment_end(segment: Segment | dict[str, Any]) -> float:
     return float(segment["end"]) if isinstance(segment, dict) else float(segment.end)
 
@@ -310,28 +347,39 @@ def copy_text(
     if not inside:
         return ""
     label = speaker_label(inside[0], voices)
+    within = asides(inside)
     text = " ".join(
-        str(segment["text"]).strip()
-        for segment in inside
-        if speaker_label(segment, voices) == label
+        _aside(segment) if at in within else str(segment["text"]).strip()
+        for at, segment in enumerate(inside)
+        if at in within or speaker_label(segment, voices) == label
     )
     return f"{label}: {text}" if label else text
 
 
 def format_segments(
-    segments: list[Segment] | list[dict[str, Any]], voices: dict[str, Any] | None = None
+    segments: list[Segment] | list[dict[str, Any]],
+    voices: dict[str, Any] | None = None,
+    *,
+    inside: bool = True,
 ) -> str:
     """Transcript lines: "[mm:ss] You: text", or "[mm:ss] Priya: text" once voices are named.
 
     Consecutive segments by the same speaker share a line while the pauses between them are
     short and the line stays readable; a long monologue still gets a timestamp now and then.
+    A word nobody can be given in the middle of somebody's sentence stays in their line, marked:
+    "I'll send the [Overlapping voices: signed] contract" (asides; not if ``inside`` is off).
     """
 
     lines: list[str] = []
     last_label: object = object()
     last_end = 0.0
-    for raw in segments:
-        segment = raw.as_dict() if isinstance(raw, Segment) else raw
+    items = [raw.as_dict() if isinstance(raw, Segment) else raw for raw in segments]
+    within = asides(items) if inside else set()
+    for at, segment in enumerate(items):
+        if at in within:
+            lines[-1] += f" {_aside(segment)}"
+            last_end = float(segment["end"])
+            continue
         if gap := gap_line(segment):  # pauses.marked
             lines.append(gap)
             last_label = object()

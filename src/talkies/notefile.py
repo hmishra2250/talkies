@@ -85,7 +85,9 @@ def summary_fingerprint(row: dict[str, Any], metadata: dict[str, Any] | None = N
     shown = str(row.get("text") or "")
     if segments and not fixed_lines.text_only(row.get("edited_at"), shown, metadata):
         shown = format_segments(
-            pauses.marked(segments, metadata.get("pauses")), metadata.get("voices")
+            pauses.marked(segments, metadata.get("pauses")),
+            metadata.get("voices"),
+            inside=False,  # how it is shown may change without what was said doing so
         )
     notes = typed.for_prompt(str(metadata.get("notes") or ""), metadata.get(typed.KEPT))
     return "v2:" + fingerprint(json.dumps([row.get("text"), shown, notes], ensure_ascii=False))

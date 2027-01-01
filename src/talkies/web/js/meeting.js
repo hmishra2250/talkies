@@ -365,14 +365,24 @@ function wordsTab(item) {
 }
 
 /* One person speaking is one turn: their name, then what they said in paragraphs, each with its
-   time. Uncertain passages stand alone for review. A long silence begins a paragraph; a pause
+   time. Uncertain passages stand alone for review, but for a word or two inside a sentence, which
+   are marked in it. A long silence begins a paragraph; a pause
    in the recording begins a turn. */
 function turnsOf(segments, voices) {
   const turns = [];
+  const within = asidesOf(segments);
   segments.forEach((seg, index) => {
     const who = speakerLabel(seg, voices);
     const attribution = speakerAttribution(seg);
     let turn = turns[turns.length - 1];
+    if (within.has(index)) {
+      const para = turn.paras[turn.paras.length - 1];
+      para.lines.push(index);
+      para.asides = [...(para.asides || []), index];
+      para.length += seg.text.length + 1;
+      para.end = seg.end;
+      return;
+    }
     if (!turn || turn.who !== who || turn.source !== seg.speaker || attribution || turn.attribution || seg.after_pause) {
       turn = { who, source: seg.speaker, attribution, key: segmentVoice(seg), tint: seg.voice ? voiceTint(seg.voice) : seg.speaker || "", gap: seg.after_pause ? pauseGap(seg) : "", paras: [] };
       turns.push(turn);
@@ -402,12 +412,12 @@ function drawLines(item, segments) {
       const cited = at?.kind === "said" ? (seg) => speakerLabel(seg, voices) === at.speaker && seg.start >= at.start && seg.end <= at.end : () => false;
       const html = turns.map((turn) => {
         const paras = turn.paras.map((para, i) => {
-          const entry = { index: drawn.paras.length, lines: para.lines.map((n) => ({ n, text: segments[n].text, cited: cited(segments[n]) })) };
+          const entry = { index: drawn.paras.length, lines: para.lines.map((n) => ({ n, text: segments[n].text, cited: cited(segments[n]), aside: para.asides?.includes(n) ? segments[n] : null })) };
           drawn.paras.push(entry);
           const time = clock(para.start);
           const description = turn.attribution === "overlap" ? "overlapping voices" : "unclear speaker";
           const when = item.audio_path ? `<button type="button" class="when" data-action="play-at" data-start="${para.start}" tabindex="${turn.attribution ? 0 : -1}" aria-label="Play ${turn.attribution ? `${description} ` : ""}from ${time}">${time}</button>` : `<span class="when">${time}</span>`;
-          const check = turn.attribution ? `<span class="attribution-note">${turn.attribution === "overlap" ? "More than one voice was heard here." : "This voice could not be assigned clearly."}${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${para.lines.join(",")}" aria-label="Review ${description} at ${time}">Review passage</button>` : ""}</span>` : "";
+          const check = turn.attribution ? `<span class="attribution-note">${turn.attribution === "overlap" ? "More than one voice was heard here." : "This voice could not be assigned clearly."}${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${para.lines.join(",")}" aria-label="Review ${description} at ${time}">Review passage</button>` : ""}</span>` : para.asides ? asidesNote(item, para.asides, segments, time) : "";
           return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>${lineMore(entry.index, turn.who || "Somebody", time)}${check}${lineForm(entry.index)}`;
         });
         return `${turn.gap}<div class="turn ${turn.tint}" data-voice="${esc(turn.key)}">${paras.join("")}</div>`;
@@ -420,6 +430,12 @@ function drawLines(item, segments) {
     drawn.only = listening.only;
     for (const turn of region("mt-lines").querySelectorAll(".turn")) turn.classList.toggle("pale", Boolean(listening.only) && turn.dataset.voice !== listening.only);
   }
+}
+
+// Under a paragraph with words in it that nobody could be given: which, and to check them.
+function asidesNote(item, asides, segments, time) {
+  const words = asides.map((n) => `“${esc(segments[n].text)}”`).join(", ");
+  return `<span class="attribution-note">Somebody else may have said ${words}.${canReviewPassage(item) ? ` <button type="button" class="link" data-action="meeting-review-open" data-lines="${asides.join(",")}" aria-label="Review the unclear words at ${time}">Review passage</button>` : ""}</span>`;
 }
 
 // A paragraph's lines, each in an element of its own; ``hits``: [from, to, index] in its text.
@@ -436,6 +452,7 @@ function paraHtml(para, hits = []) {
       from = b;
     }
     html += esc(line.text.slice(from));
+    if (line.aside) html = asideHtml(line.aside, html);
     base += line.text.length + 1;
     // Two lines cited are one mark, the space between them in it.
     const next = para.lines[i + 1];

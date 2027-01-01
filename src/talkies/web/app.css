@@ -2001,6 +2001,7 @@ html[data-skin] .mt-title button { cursor: text; }
 .turn .who + p { grid-column: 2; margin-top: -6px; }
 .turn p { grid-column: 2; margin: 0; font-size: 15px; line-height: 24px; overflow-wrap: anywhere; }
 .turn .attribution-note { grid-column: 2; color: var(--ink2); font-size: 12px; line-height: 18px; }
+.aside { text-decoration: underline dotted var(--ink3); text-underline-offset: 4px; }
 .turn .attribution-note .link { font: inherit; text-align: left; }
 .turn .when:focus-visible, .turn .attribution-note .link:focus-visible { outline: 2px solid var(--accInk); outline-offset: 3px; border-radius: 3px; }
 .turn .when { grid-column: 1; padding: 0; border: 0; background: none; text-align: left; font-size: 12px; line-height: 18px; color: var(--ink3); font-variant-numeric: tabular-nums; }

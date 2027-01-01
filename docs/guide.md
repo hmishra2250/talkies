@@ -2222,7 +2222,9 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   by default.
 - **Lines.** With word times, Talkies can split a line when the speaker changes. When two
   voices are hard to tell apart, you may see **Overlapping voices** or **Speaker unclear**.
-  These passages keep their words and time so you can check them.
+  These passages keep their words and time so you can check them. A word or two in the middle of
+  one person's sentence stay in their line: underlined with dots in the window, and written
+  "[Overlapping voices: signed]" in copies and exports.
 - **Review a passage.** Open a saved meeting's transcript and use the menu beside a paragraph
   to choose **Review passage**. An uncertain passage also has its own review button. Choose
   the timed line, listen if the audio is available, and edit the words or select a known
