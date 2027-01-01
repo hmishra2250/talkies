@@ -349,6 +349,11 @@ struct Home: View {
                     Text(Int64(item.bytes), format: .byteCount(style: .file))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if item.playable {
+                        Text("This file can be played. Talkies tries to add it the next time it starts.")
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack(spacing: 20) {
                         ShareLink(item: item.url) { Text("Share file") }
                         Button("Delete", role: .destructive) { discarding = item }
@@ -368,7 +373,10 @@ struct Home: View {
                 catch { capture.message = error.localizedDescription }
                 reload()
             }
-        } message: { _ in Text("If you have no other copy, its audio cannot be brought back.") }
+        } message: { item in
+            Text(item.playable ? "This file can be played. If you have no other copy, its audio cannot be brought back."
+                 : "If you have no other copy, its audio cannot be brought back.")
+        }
     }
 
     private var library: some View {

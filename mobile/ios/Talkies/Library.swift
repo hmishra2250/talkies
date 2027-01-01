@@ -29,6 +29,8 @@ struct UnreadableRecording: Identifiable, Equatable {
     let url: URL
     let date: Date
     let bytes: Int
+    /// Its audio is sound. Only adding it to the library failed.
+    var playable = false
 }
 
 /// The recording remains in Pending until both its playable copy and metadata are saved.
@@ -88,11 +90,18 @@ enum Library {
             try require(url, in: folders.pending)
             guard let identity = identity(url) else { throw Failure.invalidRecording }
             let destination = folders.saved.appendingPathComponent(url.lastPathComponent)
+            var damaged = false
             if manager.fileExists(atPath: destination.path) {
                 // A previous save can have completed before a process died removing Pending.
                 // Keep the remaining source rather than risk discarding different bytes.
-                _ = try waveInfo(destination)
-                return destination
+                do {
+                    _ = try waveInfo(destination)
+                    return destination
+                } catch is Failure {
+                    // The saved copy went bad later. A sound source can still replace it.
+                    guard (try? waveInfo(url)) != nil else { throw Failure.invalidRecording }
+                    damaged = true
+                }
             }
             let info: Wave
             do { info = try waveInfo(url) }
@@ -108,8 +117,14 @@ enum Library {
             var metadata = try readMetadata(destination) ?? Metadata(
                 title: "Voice note", date: identity.date, interrupted: interrupted, transcript: ""
             )
-            metadata.interrupted = metadata.interrupted || interrupted
+            // Replacing a damaged copy restores an earlier save, which already knew how it ended.
+            if !damaged { metadata.interrupted = metadata.interrupted || interrupted }
             try writeMetadata(metadata, for: destination)
+            if damaged {
+                // Keep the damaged bytes under their own name, where unreadable() lists them.
+                let aside = "Talkies_\(stamp(identity.date))_\(UUID().uuidString.lowercased()).wav"
+                try manager.moveItem(at: destination, to: folders.saved.appendingPathComponent(aside))
+            }
             try manager.moveItem(at: temporary, to: destination)
             // A failed removal leaves a recoverable original, not a failed recording.
             try? manager.removeItem(at: url)
@@ -169,7 +184,8 @@ enum Library {
                     let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
                     guard values?.isRegularFile == true, values?.isSymbolicLink != true,
                           let bytes = values?.fileSize, bytes > 0 else { return nil }
-                    return UnreadableRecording(url: file, date: identity.date, bytes: bytes)
+                    return UnreadableRecording(url: file, date: identity.date, bytes: bytes,
+                                               playable: (try? waveInfo(file)) != nil)
                 }
             }
             // A pending file can outlive its own successful save. That one is already in the list.

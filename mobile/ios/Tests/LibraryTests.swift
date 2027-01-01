@@ -169,6 +169,8 @@ struct LibraryTests {
         try check(try Library.list().isEmpty && Library.unreadable().count == 3, "a saved clip that stops opening is reported")
         let saved2 = try Library.unreadable().first(where: { $0.url.lastPathComponent == spoiled.lastPathComponent
             && $0.url.deletingLastPathComponent().lastPathComponent == "Saved" })!
+        try check(!saved2.playable && Library.unreadable().filter(\.playable).map(\.url.lastPathComponent) == [source.lastPathComponent],
+                  "tell the sound source from its damaged copy")
         try Library.discard(saved2)
         try check(try Data(contentsOf: source) == wav(), "discarding a damaged copy keeps the good source")
         try rejects({ try Library.recover() }, "damaged source still reported before it is discarded")
@@ -176,6 +178,30 @@ struct LibraryTests {
         for item in try Library.unreadable() { try Library.discard(item) }
         try Library.recover()
         try check(try Library.unreadable().isEmpty && Library.list().count == 1, "recovery stops failing once the source is discarded")
+
+        let kept = try Library.list()[0]
+        try Library.delete(kept)
+        let origin = try Library.begin()
+        try wav().write(to: origin)
+        let copy = try Library.finish(origin, interrupted: false)
+        try Library.rename(try Library.list()[0], title: "Planning")
+        try wav().write(to: origin)
+        try ascii("damaged copy").write(to: copy)
+        try Library.recover()
+        let restored = try Library.list()
+        try check(restored.count == 1 && restored[0].title == "Planning" && !restored[0].interrupted,
+                  "a sound source replaces its damaged saved copy and keeps its details")
+        try check(try Data(contentsOf: copy) == wav() && !FileManager.default.fileExists(atPath: origin.path),
+                  "the source is published once")
+        let leftover = try Library.unreadable()
+        try check(leftover.count == 1 && !leftover[0].playable, "only the damaged copy is left to delete")
+        try check(try Data(contentsOf: leftover[0].url) == ascii("damaged copy"), "the damaged bytes are kept")
+        try Library.discard(leftover[0])
+        try check(try Library.unreadable().isEmpty && Library.list().count == 1, "deleting the damaged copy keeps the recording")
+        try ascii("damaged again").write(to: copy)
+        try ascii("bad source").write(to: origin)
+        try rejects({ try Library.recover() }, "two damaged files are still reported")
+        try check(try Library.unreadable().count == 2, "neither damaged file is removed")
         print("LibraryTests passed \(checks) checks")
     }
 }
