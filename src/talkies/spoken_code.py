@@ -972,8 +972,21 @@ _NO_MAILBOX = _one_of(
     " customers users clients"
 )
 _EMAIL_STATE = _one_of(
-    "hosted based stored managed handled registered served kept set sitting living running down up"
-    " live still now"
+    "kept set down up live still now here there new old stuck broken found lost gone full empty"
+    " wrong right safe secure free busy open public private active inactive idle dead slow fast"
+    " late early ready hidden frozen built sent held left sold bought shown given taken written hit"
+    " different similar identical correct incorrect unique absent present current temporary"
+    " permanent invalid valid normal fine good bad great better worse best worst bouncing offline"
+    " online also always never currently only just mostly probably maybe somewhere"
+)
+# So do words that end as these do, but for names: "blocked", "waiting", "available".
+_STATE_ENDING = re.compile(r"(?:ed|ing|able|ible|ful|less|ly)$")
+_NAMES_ENDED_SO = _one_of(
+    "ted ned fred alfred wilfred manfred winifred jared ahmed mohamed mohammed mohamad syed javed"
+    " naveed saeed reed king ming ping ling jing ning xing ying ding sterling fleming irving"
+    " billing marketing accounting engineering recruiting hiring booking bookings mailing"
+    " lily emily sally molly billy kelly holly polly milly willy carly beverly kimberly ally"
+    " elly mable"
 )
 _EMAIL_TLDS = _DOMAINS | _one_of("edu gov mil int uk us ca au in de fr info biz me tech")
 _EMAIL_CONNECTOR = re.compile(r" (dot|underscore|dash|hyphen|plus) ", re.I)
@@ -1010,9 +1023,11 @@ def _emails(text: str) -> str:
                 before[: lead.start()]
             ):
                 continue  # "the mail arrived at ..." is not an address to write
-            if local.casefold() in _NO_MAILBOX or (
-                cue.endswith(" is") and local.casefold() in _EMAIL_STATE
-            ):
+            name = local.casefold()
+            state = name in _EMAIL_STATE or (
+                _STATE_ENDING.search(name) and name not in _NAMES_ENDED_SO
+            )
+            if name in _NO_MAILBOX or (cue.endswith(" is") and name.isalpha() and state):
                 continue
         if re.fullmatch(r"[A-Za-z0-9]+", local) and (
             not before or local.casefold() in _SMALL | _BEFORE_PATH | _COMMAND_LINES | _VERBS
