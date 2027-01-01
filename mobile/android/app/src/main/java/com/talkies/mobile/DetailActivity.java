@@ -190,6 +190,7 @@ public final class DetailActivity extends Activity {
         if (status == null || play == null || copy == null) return;
         MainActivity.keepScreenOn(getWindow(), drafting && visible);
         String message = working ? "Saving… Keep Talkies open until this finishes."
+                : capturing() && waiting != null ? "Recording is active. Your new draft will open for review when it ends."
                 : capturing() ? "Recording is active. Use its notification to stop before playback or draft generation."
                 : notice == null ? "" : notice;
         if (!status.getText().toString().equals(message)) status.setText(message);
@@ -201,10 +202,11 @@ public final class DetailActivity extends Activity {
         transcribe.setEnabled(ready && (!capturing() || drafting));
         transcribe.setText(drafting ? "Stop draft generation" : clip != null && !clip.transcript.isEmpty() ? "Make new local draft" : "Make local draft");
         copy.setEnabled(ready && !clip.transcript.isEmpty());
-        edit.setEnabled(ready && !drafting && !clip.transcript.isEmpty());
+        // Only one unsaved text is kept, so an edit here would replace the draft still waiting for review.
+        edit.setEnabled(ready && !drafting && waiting == null && !clip.transcript.isEmpty());
         edit.setVisibility(clip != null && !clip.transcript.isEmpty() ? View.VISIBLE : View.GONE);
         copy.setVisibility(edit.getVisibility());
-        for (Button action : new Button[]{play, export, rename, delete, transcribe, copy})
+        for (Button action : new Button[]{play, export, rename, delete, transcribe, copy, edit})
             action.setAlpha(action.isEnabled() ? 1f : 0.45f);
         if (preparing) play.setText("Opening audio…"); else if (player == null) play.setText(position > 0 ? "Continue playback" : "Play recording");
     }
@@ -309,8 +311,8 @@ public final class DetailActivity extends Activity {
     }
     /** Reopens text an earlier screen was closed on, such as by rotating the phone. */
     private void offerUnsaved() {
-        if (waiting == null || !visible || clip == null || working || drafting || capturing()
-                || editor != null || draftReview != null) return;
+        if (waiting == null || !visible || clip == null || working || drafting || editor != null || draftReview != null
+                || (!waiting.edit && capturing())) return;
         Library.Unsaved kept = waiting; waiting = null;
         if (kept.text.trim().equals(clip.transcript.trim())) { discardUnsaved(clip); return; }
         if (kept.edit) editDraft(kept.text); else reviewDraft(clip, kept.text);

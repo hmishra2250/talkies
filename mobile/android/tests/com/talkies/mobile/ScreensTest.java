@@ -194,6 +194,43 @@ public final class ScreensTest {
             assertEquals("Atlas ships on Tuesday.", transcript(clip));
         }
     }
+    @Test public void keptCorrectionsReopenDuringAnotherRecording() throws Exception {
+        Library.Clip clip = saved(unfinished());
+        library.saveTranscript(clip, "Atlas ships on Tuesday.");
+        library.keepUnsaved(clip, true, "Atlas ships on Thursday.");
+        CaptureService.recording = true;
+        try (ActivityController<DetailActivity> screen = open(clip, "Atlas ships")) {
+            AlertDialog editor = dialog("Edit draft");
+            EditText input = input(editor.getWindow().getDecorView());
+            assertEquals("Atlas ships on Thursday.", input.getText().toString());
+            input.setText("Atlas ships on Friday.");
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            await("Saved", () -> "Atlas ships on Friday.".equals(transcript(clip)) && !editor.isShowing());
+            CaptureService.recording = false;
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            assertSame("Older text does not come back", editor, ShadowAlertDialog.getLatestAlertDialog());
+        } finally { CaptureService.recording = false; }
+    }
+    @Test public void draftWaitingForReviewIsNotReplacedDuringAnotherRecording() throws Exception {
+        Library.Clip clip = saved(unfinished());
+        library.saveTranscript(clip, "My corrected names.");
+        library.keepUnsaved(clip, false, "A better draft.");
+        CaptureService.recording = true;
+        try (ActivityController<DetailActivity> screen = open(clip, "My corrected names.")) {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            assertTrue(shows(screen.get(), "Your new draft will open for review"));
+            assertFalse(find(screen.get().getWindow().getDecorView(), "Edit draft").isEnabled());
+            screen.pause().stop();
+            assertEquals("A better draft.", kept(clip).text);
+            screen.start().resume();
+            CaptureService.recording = false;
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            dialog("Review new draft").getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            await("Kept previous", () -> kept(clip) == null);
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            assertTrue(find(screen.get().getWindow().getDecorView(), "Edit draft").isEnabled());
+        } finally { CaptureService.recording = false; }
+    }
     @Test public void finishedDraftWaitsForReviewAfterLeaving() throws Exception {
         Library.Clip clip = saved(unfinished());
         library.saveTranscript(clip, "My corrected names.");
