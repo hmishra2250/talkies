@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+import wave
 from pathlib import Path
 
 import pytest
@@ -517,3 +518,25 @@ def test_notes_are_not_written_unasked_by_a_model_nobody_chose(tmp_path, monkeyp
     s.config.behavior.notes_model = "qwen2.5-coder:1.5b"  # the user's choice
     s._auto_analyze_meeting(key)
     assert _wait(s)["done"] == 1
+
+
+def test_a_meeting_saved_by_try_again_gets_its_notes(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    _local_writer(monkeypatch, "# Release plan\n\n## Summary\nDone.")
+    sound = tmp_path / "kept.wav"
+    with wave.open(str(sound), "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(16000)
+        file.writeframes(b"\x00\x01" * 16000)
+    monkeypatch.setattr(
+        "talkies.daemon._transcribe_again", lambda *a, **kw: ("we ship on friday", {})
+    )
+    key = s.store.save(
+        mode="meeting", status="failed", text="", metadata={}, audio_path=sound, note_path=None
+    )
+    assert s.retry_transcript(key)["ok"]
+    assert _wait(s)["done"] == 1
+    assert _meta(s, key)["summary"].startswith("# Release plan")
+    s.retry_transcript(key)  # a saved one, transcribed again, is not queued
+    assert not s.analysis.status()["running"]

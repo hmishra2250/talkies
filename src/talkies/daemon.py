@@ -6114,6 +6114,12 @@ class TalkiesService:
         note_error = self._sync_note(transcript_id) if note_path else ""
         if note_error:
             updated = self.store.get(transcript_id) or updated
+        if current["status"] == "failed" and mode == "meeting":
+            try:
+                # Saved for the first time, as after a restart during it. It waits for this retry.
+                self._auto_analyze_meeting(transcript_id)
+            except Exception:  # the transcript is saved either way
+                LOG.exception("Could not queue automatic meeting analysis")
         return {
             "ok": True,
             "transcript_id": transcript_id,
