@@ -8115,8 +8115,8 @@ class TalkiesService:
                     after = earlier_text.metadata_of(self.store.get(meeting_id) or {})
                     key = self.replaced.keep_notes(meeting_id, earlier, after)
                     self.rewritten[meeting_id] = key
-                if rename:
-                    self._file_meeting(meeting_id)
+                # Not filed by this title: a model's words must not put a meeting in a client's
+                # folder, which that client's assistant reads. The user's own rename does.
                 note_error = self._sync_note(
                     meeting_id,
                     adding_only=analysis is not None,

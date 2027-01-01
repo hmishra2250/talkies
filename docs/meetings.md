@@ -668,7 +668,8 @@ When General notes finish, Talkies names an untitled meeting from the first head
 This can also replace an imported recording's default filename in the list. The original
 file keeps its name. A local model gets one short retry on the notes if the heading is
 missing or generic. There is no extra cloud request. If a usable title is unavailable,
-the notes are still saved. Talkies skips automatic naming for private meetings, partial
+the notes are still saved. A name given this way never puts the meeting in a folder, whatever
+the folder's rule; renaming it yourself does. Talkies skips automatic naming for private meetings, partial
 notes and transcripts changed during analysis.
 
 Meeting titles include the date, start time and time zone, as in

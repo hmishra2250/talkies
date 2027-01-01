@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 from test_dashboard import TOKEN, _send_json
-from test_note_integrity import _local_writer, _note, _plain_meeting
+from test_note_integrity import _local_writer, _note, _plain_meeting, _wait_for_write_up
 from test_service import FakeCloudProvider, _live_meeting, service
 
 from talkies import notefile
-from talkies.dashboard import start_dashboard
+from talkies.dashboard import _DashboardContext, start_dashboard
 from talkies.llm import ProviderError
+from talkies.wall import Walled
 
 
 def _wait(s):
@@ -224,3 +225,22 @@ def test_no_model_no_consent_and_no_manual_write_blocked(tmp_path, monkeypatch):
     response = _call(s, "preview")
     assert response["count"] == 1 and not response["model"]
     assert not _call(s, "start", token=response["token"])["ok"]
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_title_the_model_made_never_files_a_meeting_with_a_client(tmp_path, monkeypatch, by_hand):
+    s = service(tmp_path, monkeypatch)
+    s.store.create_folder("Atlas", "Atlas")
+    _local_writer(monkeypatch, "# Borealis pricing compared with Atlas\n\n## Summary\nIt is 40.")
+    key = _plain_meeting(s, "Them: Borealis will charge 40.")
+    if by_hand:
+        assert s.write_up_meeting(transcript_id=key)["ok"]
+        _wait_for_write_up(s)
+    else:
+        s._auto_analyze_meeting(key)
+        assert _wait(s)["done"] == 1
+    assert _meta(s, key)["title"].startswith("Borealis pricing")
+    assert s.store.get(key)["folder_id"] is None
+    assert not Walled(s.store.database, ["Atlas"]).search(include_private=False)
+    _DashboardContext.from_target(s).set_title(key, "Atlas call")
+    assert s.store.get(key)["folder_id"] is not None

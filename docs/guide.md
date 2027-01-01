@@ -2430,8 +2430,9 @@ Dictations, voice notes and meetings can each be in one folder.
   those invited, its notes and your own. Each row in the window then shows the words around the
   match, and opening one brings you to it.
 - **Rules.** Give a folder a rule ("meetings whose title contains *Acme*"), and meetings whose
-  title contains it go into that folder when they are saved or renamed. Matching ignores case. A
-  meeting already in a folder isn't moved; if several rules match, the first folder by name wins.
+  title contains it go into that folder when they are saved or you rename them. Matching ignores
+  case. A title that notes gave a meeting by itself files nothing: that is left to you. A meeting
+  already in a folder isn't moved; if several rules match, the first folder by name wins.
 - **Terminal and MCP.**
 
   ```bash
