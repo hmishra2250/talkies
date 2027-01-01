@@ -43,7 +43,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
@@ -340,7 +340,9 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Recent meetings",
         "description": (
             "Recent meeting recordings and voice notes, newest first: id, time, duration, "
-            "word count, title and opening words. Use get_transcript with an id for the full text."
+            "word count, title and opening words. Use get_transcript with an id for the full text. "
+            "since and until give those of certain days; mode dictation with limit 1 is what the "
+            "user last dictated."
         ),
         "inputSchema": {
             "type": "object",
@@ -351,6 +353,19 @@ TOOLS: list[dict[str, Any]] = [
                     "maximum": 100,
                     "default": 10,
                     "description": "How many to list",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["dictation", "note", "meeting"],
+                    "description": "Only this kind of recording (else meetings and voice notes)",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Only from this day on, as 2026-12-29",
+                },
+                "until": {
+                    "type": "string",
+                    "description": "Only up to this day, and on it, as 2026-12-29",
                 },
                 "folder": {
                     "type": "string",
@@ -1292,17 +1307,28 @@ class Server:
 
     def list_meetings(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         limit = _limit(arguments, default=10)
+        mode = arguments.get("mode")
+        if mode is not None and mode not in MODE_NAMES:
+            raise ToolError("mode must be one of dictation, note, meeting")
+        since, until = _day(arguments, "since"), _day(arguments, "until")
+        if since and until and until < since:
+            raise ToolError("until must not be before since")
+        what = f"{MODE_NAMES[mode]}s" if mode else "Meetings and voice notes"
+        none = (
+            f"No {what[0].lower()}{what[1:].replace(' and ', ' or ')} "
+            f"{'on those days' if since or until else 'yet'}."
+        )
         store = self._history()
         if store is None:
-            return "No meetings or voice notes yet.", {"items": []}
+            return none, {"items": []}
         folder = self._folder(store, arguments)
-        rows = store.search(
-            limit=limit, mode="meeting", include_private=False, folder=folder
-        ) + store.search(limit=limit, mode="note", include_private=False, folder=folder)
+        rows = []
+        for kind in (mode,) if mode else ("meeting", "note"):
+            rows += self._of_days(store, kind, folder, limit, since, until)
         # By when they were: one brought in from another app is newer in number than in time.
         rows = sorted(rows, key=lambda row: (_when(row), int(row["id"])), reverse=True)[:limit]
         if not rows:
-            return "No meetings or voice notes yet.", {"items": []}
+            return none, {"items": []}
         items = []
         lines = []
         for row in rows:
@@ -1312,7 +1338,7 @@ class Server:
             items.append(item)
             title = "" if item["title"] in MODE_NAMES.values() else f"{item['title']}: "
             lines.append(f"{_summary_line(item)}\n    {title}{item['preview'] or _empty_note(row)}")
-        count = "Meetings and voice notes, newest first:"
+        count = f"{what}, newest first:"
         return _wrapped(count, "\n".join(lines)), {"notice": STRUCTURED_NOTICE, "items": items}
 
     def get_transcript(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -2060,6 +2086,42 @@ class Server:
         return row
 
     @staticmethod
+    def _of_days(
+        store: TranscriptStore,
+        mode: str,
+        folder: int | str | None,
+        limit: int,
+        since: date | None,
+        until: date | None,
+    ) -> list[dict[str, Any]]:
+        """The newest ``limit`` of this kind, from ``since`` to ``until``, both days counted: a
+        meeting by the day it began, in the time zone its time is given in."""
+
+        may_read: dict[str, Any] = {"mode": mode, "include_private": False, "folder": folder}
+        if not since and not until:
+            return store.search(limit=limit, **may_read)
+        rows: list[dict[str, Any]] = []
+        # Saved after it began, and maybe in another zone: looked for a day or two around.
+        last: dict[str, Any] = {}
+        if until:
+            end = datetime.combine(until + timedelta(days=3), datetime.min.time()).astimezone()
+            last = {"id": 0, "created_at": end.isoformat()}
+        while len(rows) < limit:
+            page = store.search(
+                limit=PAGE, before_id=last.get("id"), before_at=last.get("created_at"), **may_read
+            )
+            for row in page:
+                began = _began(row).date()
+                if (not since or began >= since) and (not until or began <= until):
+                    rows.append(row)
+            if len(page) < PAGE:
+                break
+            last = page[-1]
+            if since and _when(last).date() < since - timedelta(days=1):
+                break
+        return rows[:limit]
+
+    @staticmethod
     def _recent(
         store: TranscriptStore, days: float, folder: int | str | None
     ) -> list[dict[str, Any]]:
@@ -2241,6 +2303,25 @@ def _local_time(value: Any, *, with_date: bool = True) -> str:
         return str(value)
     stamp = stamp.astimezone() if stamp.tzinfo else stamp
     return stamp.strftime("%a %d %b %Y, %H:%M" if with_date else "%H:%M")
+
+
+def _began(row: dict[str, Any]) -> datetime:
+    """When it is said to be from (_row_time)."""
+
+    if row.get("mode") != "meeting":
+        return _when(row)
+    metadata = _metadata(row.get("metadata_json"))
+    return meeting_time.started(row, metadata, meeting_time.chosen_zone()) or _when(row)
+
+
+def _day(arguments: dict[str, Any], name: str) -> date | None:
+    value = arguments.get(name)
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except (AttributeError, ValueError):
+        raise ToolError(f"{name} must be a day, as 2026-12-29") from None
 
 
 def _row_time(row: dict[str, Any]) -> str:
