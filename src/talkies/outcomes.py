@@ -68,10 +68,11 @@ _ASKED = re.compile(
     rf"|you(?:'ll need to| need to| should) {_SOON}{_DO})",
     re.IGNORECASE,
 )
-# "Priya will draft it": of someone, by name.
+# "Priya will draft it": of someone, by name. "Prices will change" is of nobody.
 _OF_SOMEONE = re.compile(
     r"\b(?!(?:I|It|This|That|These|Those|They|We|You|He|She|There|Then|What|Who|Which|Everyone"
-    rf"|Nobody|Someone)\b)[A-Z]\w+(?:'ll| will| needs to| is going to) {_SOON}{_DO}"
+    r"|Everybody|Nobody|Someone|Somebody|Everything|Nothing|Something|Anything|Things)\b)"
+    rf"[A-Z]\w+(?:'ll| will| needs to| is going to) {_SOON}(?!change\b){_DO}"
 )
 _ACTION_ITEM = re.compile(r"\baction items? (?:is|for|here|on)\b", re.IGNORECASE)
 # A voice note is the user talking to themselves: what they need to do is theirs to do, where in a
