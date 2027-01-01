@@ -1751,7 +1751,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 if payload.get("action") not in {"look", "choose", "check"}:
                     raise DashboardError(HTTPStatus.BAD_REQUEST, "Choose look, choose or check")
-                request = {key: payload.get(key) for key in ("action", "folder", "rule")}
+                request = {key: payload.get(key) for key in ("action", "folder", "rule", "back")}
                 self._send_json(
                     self.server.context.service_call({**request, "command": "recording_inbox"})
                 )

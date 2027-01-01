@@ -115,7 +115,9 @@ async function chooseInbox(folder, rule) {
       cannot(SENDING);
       showToast(said);
     } else {
-      didSend(said, rule ? `Nothing more comes in from ${folder}` : `Recordings in ${folder} come in again`, "/api/recording-folders", { action: "choose", folder, rule: was }, { action: "choose", folder, rule }, inboxTook);
+      // ``back``: a folder on a disk unplugged since can be put back too.
+      const sets = (to) => ({ action: "choose", folder, rule: to, ...(to ? { back: true } : {}) });
+      didSend(said, rule ? `Nothing more comes in from ${folder}` : `Recordings in ${folder} come in again`, "/api/recording-folders", sets(was), sets(rule), inboxTook);
     }
     inboxTook(response);
   });

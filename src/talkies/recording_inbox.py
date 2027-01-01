@@ -36,7 +36,13 @@ LOG = logging.getLogger(__name__)
 EXTENSIONS = {".m4a", ".mp3", ".wav", ".mp4", ".mov", ".aac", ".flac", ".ogg", ".webm", ".caf"}
 MAX_FILES = 500  # new ones in a scan; those imported already don't count
 MINE, PRIVATE = "mine", "private"
+ARRIVE_AS = {
+    PRIVATE: "private meetings",
+    MINE: "voice notes your assistants may read, as Settings says that this folder holds your own "
+    "thoughts",
+}
 CHECK_SECONDS = 60.0  # between two looks at the folders chosen in Settings
+CAME_IN = ("done", "already imported")
 LISTED = 5  # files named in Settings, of each folder and kind
 
 
@@ -71,16 +77,30 @@ def _path(folder: str) -> Path:
     return Path(os.path.normpath(os.path.expanduser(folder))) if folder else Path()
 
 
-def checked(path: Path) -> Path:
-    """``path``, if recordings can be looked for there."""
+def _rule(kept: str) -> str:
+    return MINE if kept == MINE else PRIVATE
+
+
+def _same(one: Path, other: Path) -> bool:
+    """Whether both are one folder: on most Macs, ~/Phone and ~/phone are."""
+
+    try:
+        return one == other or os.path.samefile(one, other)
+    except OSError:  # one of them isn't there
+        return False
+
+
+def checked(path: Path, *, away: bool = False) -> Path:
+    """``path``, if recordings can be looked for there. ``away``: it may be missing just now."""
 
     if not path.is_absolute() or "\n" in str(path):
         raise ValueError("Give the folder’s whole path, such as ~/Phone-recordings")
     if path.is_symlink():
         raise ValueError(f"{path} is a link. Choose the folder itself")
-    if not path.exists():
+    there = path.exists()
+    if not there and not away:
         raise ValueError(f"There is no folder at {path}")
-    if not path.is_dir():
+    if there and not path.is_dir():
         raise ValueError(f"{path} is a file. Choose the folder it is in")
     if any(
         path.resolve().is_relative_to(root.resolve())
@@ -124,6 +144,9 @@ def _recordings(folder: Path, phone_only: bool = False) -> Iterator[Path]:
 def _receipts(store: Any) -> None:
     with store._connect() as connection:
         connection.execute("CREATE TABLE IF NOT EXISTS recording_inbox (sha256 TEXT PRIMARY KEY)")
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS recording_inbox_files (file TEXT PRIMARY KEY, sha256 TEXT)"
+        )
 
 
 def remember(store: Any, digest: str) -> None:
@@ -150,6 +173,34 @@ def known(store: Any, digest: str) -> bool:
     return bool(row)
 
 
+def _mark(path: Path, info: os.stat_result) -> str:
+    """One file as it is now, by where it is, its size and when it changed, and without its name.
+    The disk's number is left out, which may be another after a restart."""
+
+    told = (str(path), info.st_ino, info.st_size, info.st_mtime_ns)
+    return hashlib.sha256(repr(told).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def read_before(store: Any, mark: str) -> str | None:
+    """The checksum of a file that came in and hasn't changed, so that a start of Talkies doesn't
+    read through all of them again."""
+
+    _receipts(store)
+    with store._connect() as connection:
+        row = connection.execute(
+            "SELECT sha256 FROM recording_inbox_files WHERE file = ?", (mark,)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def remember_file(store: Any, mark: str, digest: str) -> None:
+    _receipts(store)
+    with store._connect() as connection:
+        connection.execute(
+            "INSERT OR REPLACE INTO recording_inbox_files VALUES (?, ?)", (mark, digest)
+        )
+
+
 class _CheckedSource:
     def __init__(self, source: Any, path: Path, before: tuple[int, ...], digest: str) -> None:
         self.source, self.path, self.before, self.digest = source, path, before, digest
@@ -173,6 +224,7 @@ class _CheckedSource:
 class _Seen:
     identity: tuple[int, ...]
     digest: str
+    mark: str
     outcome: dict[str, Any] | None = None
 
 
@@ -198,7 +250,8 @@ class RecordingInbox:
         if action == "look":
             return self._preview(_path(str(request.get("folder", ""))))
         if action == "choose":
-            self.choose(str(request.get("folder", "")), request.get("rule"))
+            back = request.get("back") is True
+            self.choose(str(request.get("folder", "")), request.get("rule"), back=back)
             return self.folders()
         if action == "check":
             self.again.add(_path(str(request.get("folder", ""))))
@@ -218,7 +271,7 @@ class RecordingInbox:
         settle = request.get("settle", 30)
         if not isinstance(settle, int | float) or not math.isfinite(settle) or settle < 5:
             raise ValueError("Wait at least 5 seconds for recordings to settle")
-        checked(path)
+        arrive_as = ARRIVE_AS[self.rule(checked(path)) or PRIVATE]
         with self.lock:
             if self.running:
                 # Never answered with that scan: it may be of another folder, or only a preview.
@@ -230,6 +283,7 @@ class RecordingInbox:
             phone_only, chosen = (request.get(k) is True for k in ("phone_only", "chosen"))
             key = secrets.token_hex(8)
             self.result = {"ok": True, "scan": key, "folder": str(path), "items": []}
+            self.result["arrive_as"] = arrive_as
             self.scans.append(self.result)
             threading.Thread(
                 target=self._work,
@@ -242,7 +296,12 @@ class RecordingInbox:
     def _came_of(self, path: Path, row: dict[str, Any]) -> None:
         """What the file came to, which stands until it changes or somebody asks again."""
 
-        self.seen[path] = replace(self.seen[path], outcome=row)
+        seen = self.seen[path] = replace(self.seen[path], outcome=row)
+        if row["state"] in CAME_IN:
+            try:
+                remember_file(self.service.store, seen.mark, seen.digest)
+            except sqlite3.Error:  # it is only read once more, after the next start
+                LOG.exception("A recording that came in could not be noted")
         self._report(row)
 
     def _report(self, row: dict[str, Any]) -> None:
@@ -262,8 +321,11 @@ class RecordingInbox:
 
         if again:  # somebody asked, rather than the watch: what failed is tried once more
             for path, seen in self.seen.items():
-                if path.parent == folder:
-                    self.seen[path] = replace(seen, outcome=None)
+                if path.parent == folder and seen.outcome:
+                    # What came in keeps its transcript, which Settings opens.
+                    had = seen.outcome["state"] in CAME_IN
+                    row = {**seen.outcome, "state": "already imported"} if had else None
+                    self.seen[path] = replace(seen, outcome=row)
         try:
             count = 0
             for path in _recordings(folder, phone_only):
@@ -311,13 +373,15 @@ class RecordingInbox:
             before = _identity(info)
             seen = self.seen.get(path)
             if seen is None or seen.identity != before:
-                digest = hashlib.file_digest(source, "sha256").hexdigest()
+                mark = _mark(path, info)
+                digest = read_before(self.service.store, mark)
+                digest = digest or hashlib.file_digest(source, "sha256").hexdigest()
                 if (
                     _identity(os.fstat(source.fileno())) != before
                     or _identity(path.lstat()) != before
                 ):
                     raise ValueError("Recording changed while checking; it will be tried next time")
-                seen = self.seen[path] = _Seen(before, digest)
+                seen = self.seen[path] = _Seen(before, digest, mark)
             if seen.outcome is not None:
                 self._report(seen.outcome)
                 return False
@@ -369,12 +433,11 @@ class RecordingInbox:
 
     def rule(self, folder: Path) -> str | None:
         """What the user said this folder's recordings are; None: it isn't one of those chosen.
-        Anything but "mine" is private."""
+        Anything but "mine" is private, and so is a folder written down twice with both."""
 
-        for kept, rule in self.service.config.recording_folders.items():
-            if _path(kept) == folder:
-                return MINE if rule == MINE else PRIVATE
-        return None
+        kept = self.service.config.recording_folders.items()
+        rules = [_rule(rule) for name, rule in kept if _same(_path(name), folder)]
+        return min(rules, key=(PRIVATE, MINE).index, default=None)
 
     def _preview(self, path: Path) -> dict[str, Any]:
         """What is in a folder somebody may choose. Its files are only named, none is opened."""
@@ -389,23 +452,25 @@ class RecordingInbox:
             "rule": self.rule(path),
         }
 
-    def choose(self, folder: str, rule: object) -> None:
+    def choose(self, folder: str, rule: object, *, back: bool = False) -> None:
         """Bring in what is in ``folder`` and arrives there from now on (None: no longer). What
-        has come in already stays as it is."""
+        has come in already stays as it is. ``back``: Undo puts it back, wherever its disk is."""
 
         if rule not in (MINE, PRIVATE, None):
             raise ValueError("Say whether these are your own thoughts or conversations")
         path = _path(folder)
-        if rule is not None and self.rule(path) is None:
-            checked(path)
         had = self.service.config.recording_folders
-        folders = {kept: value for kept, value in had.items() if _path(kept) != path}
+        same = [kept for kept in had if _same(_path(kept), path)]
+        if rule is not None and not same:
+            checked(path, away=back)
+        folders = {kept: value for kept, value in had.items() if kept not in same}
         if rule is not None:
-            folders[_shown(path)] = str(rule)
+            folders[same[0] if same else _shown(path)] = str(rule)
         save_recording_folders(folders, was=had)
         self.service.config.recording_folders = folders
         if rule is None:
-            self.looked.pop(path, None)
+            for kept in same:
+                self.looked.pop(_path(kept), None)
         self.wake.set()
 
     def _waits(self) -> str:
@@ -468,7 +533,7 @@ class RecordingInbox:
         with self.lock:
             under_way = self.result.get("folder") if self.running else None
         listed = []
-        for kept in self.service.config.recording_folders:
+        for kept, rule in self.service.config.recording_folders.items():
             path = _path(kept)
             look = self.looked.get(path, {})
             items = look.get("result", {}).get("items", [])
@@ -478,7 +543,7 @@ class RecordingInbox:
             listed.append(
                 {
                     "folder": kept,
-                    "rule": self.rule(path),
+                    "rule": _rule(rule),  # asks nothing of the disk, which may not answer
                     "checked": look.get("checked"),
                     "running": under_way == str(path),
                     "waits": look.get("waits", ""),
@@ -502,7 +567,12 @@ def add_parser(subparsers: Any) -> None:
     actions = parser.add_subparsers(dest="inbox_action")
     scan = actions.add_parser("scan", help="look for recordings to bring in")
     scan.add_argument("folder", type=Path, help="where your recordings arrive")
-    scan.add_argument("--apply", action="store_true", help="import completed recordings (private)")
+    scan.add_argument(
+        "--apply",
+        action="store_true",
+        help="import completed recordings (private, unless Settings says that the folder holds "
+        "your own thoughts)",
+    )
     scan.add_argument("--watch", action="store_true", help="keep checking until Ctrl-C")
     scan.add_argument(
         "--phone-only", action="store_true", help="only recordings Talkies on a phone exported"

@@ -19,10 +19,12 @@ recordings are:
 
 Talkies looks in the folder when it starts and about once a minute. It waits while you dictate or
 record, and while the speech model isn't there yet. A recording must have stopped changing for 30
-seconds. Settings shows what came in since Talkies started, what couldn't be brought in and why. A
-folder that isn't there, such as one on a disk you unplugged, is looked for again each minute. A
-recording that failed is tried again when it changes, when you press **Look now** and when Talkies
-starts again. So is one you cancelled in History: take its file out of the folder to be rid of it.
+seconds. Talkies reads a recording through once to recognize it, and after a restart doesn't read
+those again that came in and haven't changed. Settings shows what came in since Talkies started,
+what couldn't be brought in and why. A folder that isn't there, such as one on a disk you
+unplugged, is looked for again each minute. A recording that failed is tried again when it
+changes, when you press **Look now** and when Talkies starts again. So is one you cancelled in
+History: take its file out of the folder to be rid of it.
 
 Changing what a folder holds, or taking it out, changes nothing that has come in, and a
 recording being transcribed at that moment keeps the earlier answer. Settings warns about Downloads, Desktop, Documents and a home folder, because every sound and video file that
@@ -66,11 +68,14 @@ transfer finishes, then rename it to its final filename.
 talkies inbox scan ~/Phone-recordings
 ```
 
-The preview waits for the background scan and lists files ready to import. It does not create
-transcripts. Every sound or video file in the folder counts as a recording. In a folder that also
-holds other files, such as Downloads, where a Mac puts what arrives by AirDrop, add `--phone-only`:
-it takes only recordings exported by Talkies on a phone, by the name they were given there. A recording must have stopped changing for at least 30 seconds. A large or slow
-transfer can need longer. Choose `--settle 120` to wait two minutes after its latest change.
+The preview waits for the background scan and lists files ready to import. Its `arrive_as` says
+whether they would be private meetings or, in a folder you marked as your own thoughts, voice
+notes that your assistants may read. It does not create transcripts. Every sound or video file in
+the folder counts as a recording. In a folder that also holds other files, such as Downloads,
+where a Mac puts what arrives by AirDrop, add `--phone-only`: it takes only recordings exported by
+Talkies on a phone, by the name they were given there. A recording must have stopped changing for
+at least 30 seconds. A large or slow transfer can need longer. Choose `--settle 120` to wait two
+minutes after its latest change.
 
 ```
 talkies inbox scan ~/Phone-recordings --apply
@@ -124,5 +129,6 @@ configuration, state or recordings storage cannot be used as the inbox.
 
 The local database keeps a SHA-256 receipt of successfully imported content. This prevents a
 recording from being imported again after its History row is deleted. The receipt contains no
-recorded speech or filename. Remove the source from the inbox if you want it excluded from all
-future checks.
+recorded speech or filename. Beside it is a second checksum, made from where the file is, its size
+and when it changed, which says without reading the file that it came in already. Remove the
+source from the inbox if you want it excluded from all future checks.

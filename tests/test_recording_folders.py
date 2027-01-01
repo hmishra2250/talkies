@@ -10,7 +10,7 @@ from test_recording_inbox import inbox, scan  # noqa: F401
 from test_web_app import NODE, run_page
 from test_web_help import READY
 
-from talkies import recording_inbox
+from talkies import cli, recording_inbox
 from talkies.config import load_config
 from talkies.mcp import is_private
 
@@ -122,16 +122,90 @@ def test_a_recording_under_way_comes_first(inbox, monkeypatch):  # noqa: F811
 def test_look_now_tries_what_failed_again(inbox, monkeypatch):  # noqa: F811
     t, folder = inbox
     (folder / "silent.wav").write_bytes(b"bad audio")
+    (folder / "walk.wav").write_bytes(b"sound of a walk")
     added, add = [], t.files.add
     monkeypatch.setattr(t.files, "add", lambda *a, **k: added.append(a[0]) or add(*a, **k))
     choose(t, folder, "private")
     look(t)
-    look(t)
-    assert len(added) == 1  # not every minute
+    [before] = look(t)
+    assert sorted(added) == ["silent.wav", "walk.wav"]  # not every minute
     ask(t, "check", folder=str(folder))
     look(t)
+    [after] = look(t)
+    assert sorted(added) == ["silent.wav", "silent.wav", "walk.wav"]
+    assert after["came"] == before["came"] != []  # with its Open button
+    assert after["here"] == 1
+
+
+def test_undo_brings_back_a_folder_that_is_not_there_now(inbox):  # noqa: F811
+    t, folder = inbox
+    choose(t, folder, "private")
+    folder.rename(folder.with_name("unplugged"))
+    choose(t, folder, None)
+    assert not ask(t, "choose", folder=str(folder), rule="private")["ok"]  # typed, it is a slip
+    assert ask(t, "choose", folder=str(folder), rule="private", back=True)["ok"]
+    [shown] = look(t)
+    assert shown["rule"] == "private" and "There is no folder at" in shown["problem"]
+    own = recording_inbox.data_dir() / "nowhere"
+    assert not ask(t, "choose", folder=str(own), rule="private", back=True)["ok"]
+
+
+def test_one_folder_under_two_names_has_one_answer(inbox):  # noqa: F811
+    """As ~/Phone and ~/phone are on a Mac; here by a link above it, which any system has."""
+
+    t, folder = inbox
+    (folder.parent / "link").symlink_to(folder.parent)
+    other = folder.parent / "link" / folder.name
+    choose(t, folder, "private")
+    assert ask(t, "look", folder=str(other))["rule"] == "private"
+    [shown] = choose(t, other, "mine")
+    assert shown["rule"] == "mine" and len(t.config.recording_folders) == 1
+    assert choose(t, other, None) == []
+    # Written twice in config.toml, with both answers: the private one counts.
+    t.config.recording_folders = {str(other): "mine", str(folder): "private"}
+    (folder / "walk.wav").write_bytes(b"sound of a walk")
     look(t)
-    assert len(added) == 2
+    [row] = t.store.recent()
+    assert is_private(row)
+
+
+def test_a_recording_known_already_is_not_read_again_after_a_restart(  # noqa: F811
+    inbox,  # noqa: F811
+    monkeypatch,
+):
+    t, folder = inbox
+    (folder / "walk.wav").write_bytes(b"sound of a walk")
+    (folder / "copy.wav").write_bytes(b"sound of a walk")
+    choose(t, folder, "private")
+    look(t)
+    read, digest = [], recording_inbox.hashlib.file_digest
+    monkeypatch.setattr(
+        recording_inbox.hashlib, "file_digest", lambda *a: read.append(1) or digest(*a)
+    )
+    t.recording_inbox = recording_inbox.RecordingInbox(t)
+    [shown] = look(t)
+    assert not read and shown["here"] == 2
+    with t.store._connect() as connection:
+        kept = connection.execute("SELECT * FROM recording_inbox_files").fetchall()
+    assert len(kept) == 2 and "walk" not in str([tuple(row) for row in kept])
+    (folder / "walk.wav").write_bytes(b"sound of another walk")
+    t.recording_inbox = recording_inbox.RecordingInbox(t)
+    look(t)
+    assert len(read) == 1 and len(t.store.recent()) == 2
+
+
+def test_the_command_says_what_the_recordings_of_a_folder_become(inbox, capsys):  # noqa: F811
+    t, folder = inbox
+    (folder / "walk.wav").write_bytes(b"sound of a walk")
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder)])
+    assert recording_inbox.run(args, t.handle) == 0
+    assert json.loads(capsys.readouterr().out)["arrive_as"] == "private meetings"
+    choose(t, folder, "mine")
+    assert recording_inbox.run(args, t.handle) == 0
+    assert "assistants may read" in json.loads(capsys.readouterr().out)["arrive_as"]
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["inbox", "scan", "--help"])
+    assert "unless Settings says" in " ".join(capsys.readouterr().out.split())
 
 
 def test_a_folder_taken_out_brings_in_nothing_more(inbox, monkeypatch):  # noqa: F811
@@ -219,13 +293,21 @@ const on = html();
 await takeBack("undo");
 await settle();
 const undone = folders.length;
+folders = [one("/Volumes/Card", "private")];
+await loadRecordingFolders();
+await press({ action: "inbox-remove", folder: "/Volumes/Card" });
+await takeBack("undo");
+await settle();
+const back = H.sent("/api/recording-folders").filter((r) => r.body).at(-1).body;
+folders = [];
+await loadRecordingFolders();
 holds = true;
 await lookInFolder("~/Downloads");
 const warned = html();
 await press({ action: "inbox-choose", rule: "mine" });
 await takeBack("undo");
 const now = folders.map((had) => [had.folder, had.rule]);
-return { off, asked, before, on, undone, warned, last: now };
+return { off, asked, before, on, undone, back, warned, last: now };
 """,
     )
     assert "Off until you choose one" in result["off"]
@@ -234,6 +316,10 @@ return { off, asked, before, on, undone, warned, last: now };
     assert result["before"] == 0  # a look chooses nothing
     assert "What are the recordings" not in result["on"] and "~/Walks" in result["on"]
     assert result["undone"] == 0
+    # Its disk may be unplugged meanwhile, which a folder brought back may be.
+    assert result["back"] == {
+        "action": "choose", "folder": "/Volumes/Card", "rule": "private", "back": True,
+    }  # fmt: skip
     assert "podcast" in result["warned"]
     # Who may read your words is never changed by Undo.
     assert result["last"] == [["~/Downloads", "mine"]]
