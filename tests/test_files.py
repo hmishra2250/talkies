@@ -517,7 +517,7 @@ def test_phone_upload_preserves_start_and_is_private(talkies, name):
     row = talkies.store.get(done["transcript_id"])
     metadata = json.loads(row["metadata_json"])
     assert is_private(row)
-    assert metadata["title"] == "Phone recording"
+    assert metadata["title"] == "This is piece 1"  # how it begins
     assert metadata["file"]["name"] == name
     assert datetime.fromisoformat(row["created_at"]) == datetime.fromisoformat(
         "2026-03-05T11:10:00+00:00"
@@ -525,7 +525,7 @@ def test_phone_upload_preserves_start_and_is_private(talkies, name):
     assert (
         Path(row["note_path"])
         .read_text()
-        .startswith("# Phone recording · Mar 5, 2026, 6:10 AM EST\n\n- Recorded: ")
+        .startswith("# This is piece 1 · Mar 5, 2026, 6:10 AM EST\n\n- Recorded: ")
     )
 
 

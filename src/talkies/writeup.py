@@ -107,6 +107,8 @@ def default_heading(metadata: dict[str, Any]) -> str:
     if isinstance(source, dict) and source.get("name"):
         if source.get("phone") is True and title == "Phone recording":
             return title
+        if title and source.get("titled") == title:  # its first words (files.title_from)
+            return title
         stem = Path(str(source["name"])).stem.strip()
         return stem if title == stem else ""
     return "" if title else "Meeting transcript"
