@@ -1551,8 +1551,9 @@ class TextInjector:
         that shows no text (some apps, and Linux), by first making sure nothing is selected,
         then selecting back over it with Shift+Left and reading what was selected, put back
         as it was with Right if it differs. Returns how it was checked ("accessibility" or
-        "keys"). EditRefused, with the reason, when it can't be found there; nothing in the
-        app has changed then (beyond a selection made and undone).
+        "keys"). EditRefused, with the reason, when it can't be found there, and in an app on
+        Wayland, which those keys don't reach; nothing in the app has changed then (beyond a
+        selection made and undone).
         """
 
         if not old:
@@ -1589,8 +1590,12 @@ class TextInjector:
                 where = Destination(target, field=element, span=(start, length))
                 self._replace_selection(new, target, where)
                 return "accessibility"
-        elif active_window_paste_shortcut(target) != "ctrl+v":
+        elif self._terminal(target):
             raise EditRefused("Not in a terminal", paste=True)
+        elif target.startswith("wayland:"):
+            # xdotool's keys don't reach a Wayland app: nothing would be selected, and the
+            # command would be taken for a dictation. X apps, through Xwayland, hear them.
+            raise EditRefused("Not on Wayland yet")
         # No text to read: select back over it with the keyboard, then read the selection.
         if "\n" in old:
             raise EditRefused("Can’t check text on several lines here")

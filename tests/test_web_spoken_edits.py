@@ -39,6 +39,31 @@ return {
     assert result == {"switch": True, "listed": True, "off": True, "on": True}
 
 
+def test_what_wayland_apps_cant_do_yet_is_said_where_it_is_offered(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], snippets: [],
+  switches: { spoken_edits: true }, options: { correct_key: "shift" } } });
+const seen = {};
+for (const session of ["x11", "wayland"]) {
+  H.routes["/api/hotkey"] = () => ({ ok: true, hotkey: { binding: "Control_R", session } });
+  await loadHotkey();
+  await loadSettings();
+  go("settings");
+  await H.advance(0);
+  const settings = nodes.page.innerHTML;
+  go("shortcuts");
+  await H.advance(0);
+  seen[session] = [settings, region("spoken-edits").innerHTML]
+    .map((html) => html.includes("Not in Wayland apps yet"));
+}
+return seen;
+""",
+    )
+    assert result == {"x11": [False, False], "wayland": [True, True]}
+
+
 def test_history_says_what_was_edited_by_voice_and_puts_it_back(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

@@ -391,6 +391,25 @@ def test_linux_selects_with_xdotool_and_refuses_terminals(monkeypatch) -> None:
     assert commands == []
 
 
+@pytest.mark.parametrize(
+    ("app", "said", "pasted_as_said"),
+    [("org.gnome.TextEditor", "Wayland", False), ("gnome-terminal-server", "terminal", True)],
+)
+def test_wayland_apps_are_left_alone(monkeypatch, app, said, pasted_as_said) -> None:
+    """xdotool's keys never arrive there: the command was pasted after the text it was about."""
+
+    target = f"wayland:7:{app}"
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(TextInjector, "capture_target", lambda _self: target)
+    pressed: list[object] = []
+    monkeypatch.setattr(injector, "_run", lambda command, **_kw: pressed.append(command))
+    monkeypatch.setattr(injector.wayland, "press", pressed.append)
+    with pytest.raises(EditRefused, match=said) as refused:
+        TextInjector().replace_typed("Meet Tuesday.", "Meet Wed.", target=target)
+    assert pressed == [] and refused.value.paste is pasted_as_said
+
+
 # ---- the service -----------------------------------------------------------------------------
 
 

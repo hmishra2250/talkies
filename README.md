@@ -300,7 +300,7 @@ Short versions here; the full reference is [docs/guide.md](docs/guide.md).
 - End with **"press enter"** to paste and press Return.
 - Turn on **spoken edits** in Settings, then say only **"change Tuesday to Wednesday"**, **"delete
   that"** or **"make that a list"** to edit the dictation you just pasted
-  ([all of them](docs/guide.md#spoken-edits)).
+  ([all of them](docs/guide.md#spoken-edits)). Not in Wayland apps yet.
 - **"First, milk. Second, eggs."** or **"bullet point …"** becomes a list.
 - **Names from your projects.** Dictating into a terminal or editor that works in a git repository,
   Talkies asks once whether it may use the names of that project's files, branches and packages,

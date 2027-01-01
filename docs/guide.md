@@ -1003,7 +1003,7 @@ to [a client's](scoped-words.md) when the dictation was made in a mode that uses
 uses both, it asks which.
 History keeps both versions. The change is made where the dictation was pasted, with the checks
 [spoken edits](#spoken-edits) have, up to 10 minutes after. Where Talkies can't check (a terminal,
-text typed over since), the corrected text is on the clipboard and the pill says so.
+a Wayland app, text typed over since), the corrected text is on the clipboard and the pill says so.
 
 **Settings → Keys → Correct the last dictation** changes Shift to another key, or turns this off
 (`behavior.correct_key`).
@@ -1037,14 +1037,16 @@ it pasted is still just before the cursor, with nothing selected:
 - **macOS:** through Accessibility, reading the focused field's text; it must be the field the
   dictation was pasted into. Talkies selects the text by its range, checks that exactly that
   text is selected in that field, then pastes the new text over it (or presses Delete).
-- **Apps that show no text through Accessibility, and Linux (X11; not Wayland, where Talkies
-  can't tell which window is in front):** Talkies selects back over the text
+- **Apps that show no text through Accessibility, and Linux (Xorg):** Talkies selects back over the text
   with Shift+Left, one press per character, copies the selection and compares it with what it
   pasted. If they differ, Right puts the cursor back where it was and nothing else changes. The
   check is the same as on the Mac (the selection must be exactly what was pasted), so this is a
   guarded fallback rather than a refusal; what it costs is a moment of visible selection, and
   text on several lines (a list) is not checked this way, so it is not edited.
   Before that, Talkies makes sure nothing is selected (Shift+Left would only shrink a selection).
+- **Not in Wayland apps yet.** The keys that select the text don't reach them. Talkies says "Not
+  edited", types nothing and keeps your words in History. Log in with **Ubuntu on Xorg** to use
+  spoken edits.
 - Never in a terminal (its text is the shell's, not a field). Password fields are never read; they
   don't let text be copied, so the keyboard check fails there too.
 
@@ -3303,7 +3305,7 @@ talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see
 talkies mcp --folder Atlas        # the same, with only what is in that folder
 talkies mcp install claude-code   # connect it, after a yes (or claude-desktop, codex, cursor;
                         # --print, --remove, --yes)
-talkies next-agent      # go to the coding agent that has waited longest, or the next one
+talkies next-agent      # go to the coding agent that has waited longest, or the next one (not on Wayland)
 talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name

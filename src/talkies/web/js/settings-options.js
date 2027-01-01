@@ -76,6 +76,7 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
   return SWITCHES.filter((spec) => wanted(spec) && spec[0] in switches && (mac() || !MAC_SWITCHES.has(spec[0]))).flatMap(([key, label, detail, , more = ""]) => {
     if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
     if (mac() && MAC_MORE[key]) more = MAC_MORE[key];
+    if (key === "spoken_edits" && onWayland()) detail = `${detail}. Not in Wayland apps yet: log in with Ubuntu on Xorg for it`;
     const on = Boolean(switches[key]);
     if (key === "adaptive_channels" && !switches.separate_channels) return [];
     if (key === "search_by_meaning") return meaningRows(label, detail, on, more);

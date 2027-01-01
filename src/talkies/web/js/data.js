@@ -161,7 +161,7 @@ async function loadHotkey() {
   try {
     const response = await getJson("/api/hotkey");
     S.hotkey = response.hotkey || {};
-    if (S.page === "shortcuts" || S.page === "home") updatePage();
+    if (S.page === "shortcuts" || S.page === "home" || (S.page === "settings" && onWayland())) updatePage();
   } catch {
     S.hotkey = null;
   }

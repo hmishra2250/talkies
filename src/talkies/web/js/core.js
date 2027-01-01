@@ -137,6 +137,7 @@ const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-
 const narrow = () => Boolean(phone?.matches);
 
 const mac = () => root.dataset.skin === "mac";
+const onWayland = () => S.hotkey?.session === "wayland";
 const where = () => (mac() ? "this Mac" : "this computer");
 
 // What you said, then what shapes it: two groups, told apart by the space between them ("gap").
