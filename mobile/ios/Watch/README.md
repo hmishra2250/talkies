@@ -15,9 +15,13 @@ The action opens Talkies and requires authentication. Watch recording does not s
 
 Choose **Send to iPhone** beside a saved recording to queue it with the paired Talkies app.
 Delivery can wait for the devices to reconnect. An import confirmation appears after the
-phone accepts it. Sending never deletes the watch original. Deletion is disabled while the
+phone accepts it, and is remembered after the watch app closes. If the phone refuses the clip,
+the watch shows its reason. Sending never deletes the watch original. Deletion is disabled while the
 file is queued. Transcribe the saved clip after it arrives on iPhone.
-There is no speech model, cloud connection or automatic recording transfer in the watch app.
+There is no speech model or cloud connection in the watch app.
+
+Turn on **Send to iPhone when saved** to queue each new recording as soon as it is saved.
+This is off by default. Recordings recovered after a restart still need **Send to iPhone**.
 
 The Xcode watch target uses `Talkies/Library.swift` from the phone project so WAV recovery
 and file validation share the same implementation. It requires watchOS 10 or later.

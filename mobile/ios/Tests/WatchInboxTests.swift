@@ -93,6 +93,19 @@ enum WatchInboxTests {
         try rejects({ try WatchRecordingImporter.importPackage(conflict) }, "reject different audio with same identity")
         try check(manager.fileExists(atPath: conflict.appendingPathComponent("recording.wav").path), "retain failed staged original")
         try check(try Data(contentsOf: clip.url) == wav(), "identity conflict cannot overwrite existing recording")
+        let resent = try stage(wav(value: 7))
+        func waiting() throws -> [String] { try WatchRecordingImporter.pending(in: inbox).map(\.lastPathComponent) }
+        try check(try waiting() == [resent.lastPathComponent], "sending a stuck recording again keeps one copy")
+        var cut = wav(value: 7)
+        cut.removeLast(10)
+        let damagedResend = try stage(cut)
+        try check(try Set(waiting()) == [resent.lastPathComponent, damagedResend.lastPathComponent],
+                  "a damaged resend cannot replace a complete copy")
+        var otherValues = values
+        otherValues["id"] = UUID().uuidString
+        let other = try stage(cut, WatchRecordingImporter.Metadata(otherValues))
+        try check(try waiting().count == 3, "another recording keeps its own staged copy")
+        try manager.removeItem(at: other)
         var changedDate = values
         changedDate["recordedAt"] = "2026-12-31T03:05:05Z"
         let wrongDate = try stage(wav(), WatchRecordingImporter.Metadata(changedDate))

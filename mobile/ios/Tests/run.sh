@@ -16,4 +16,5 @@ run_test RecordingIntentsTests Talkies/RecordingIntents.swift
 run_test RecordingStopTests Talkies/RecordingStop.swift
 run_test RecordingRemoteTests Talkies/RecordingRemote.swift
 run_test AutoDraftsTests Talkies/{Library,AutoDrafts,TinyASR,Nano}.swift
+run_test WatchTransferTests Talkies/Library.swift Watch/Transfer{Payload,Record}.swift
 run_test WatchInboxTests Talkies/{Library,WatchInbox}.swift

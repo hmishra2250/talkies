@@ -11,6 +11,7 @@ private struct WatchHome: View {
     @StateObject private var capture = WatchCapture.shared
     @StateObject private var transfer = WatchTransfer.shared
     @Environment(\.scenePhase) private var phase
+    @AppStorage(WatchTransferRecord.sendKey) private var sendWhenSaved = false
     @State private var clips: [Clip] = []
     @State private var message: String?
     @State private var deleting: Clip?
@@ -45,8 +46,11 @@ private struct WatchHome: View {
                         Text(text).font(.footnote).foregroundStyle(.secondary)
                     }
                     if !capture.recording && !capture.busy {
-                        Text("Ask before recording. Audio stays on this watch until you send it.")
+                        Text(sendWhenSaved
+                             ? "Ask before recording. New recordings go to your iPhone. The originals stay here."
+                             : "Ask before recording. Audio stays on this watch until you send it.")
                             .font(.footnote).foregroundStyle(.secondary)
+                        Toggle("Send to iPhone when saved", isOn: $sendWhenSaved)
                         ForEach(clips) { clip in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(clip.title).font(.headline)
@@ -57,7 +61,7 @@ private struct WatchHome: View {
                                     Text("Interrupted recording. Check the ending on iPhone.")
                                         .font(.caption).foregroundStyle(.orange)
                                 }
-                                if let status = transfer.statuses[clip.id] {
+                                if let status = transfer.status(clip) {
                                     Text(status).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Button(transfer.isQueued(clip) ? "Queued for iPhone" : "Send to iPhone") {
@@ -83,7 +87,7 @@ private struct WatchHome: View {
             ), titleVisibility: .visible) {
                 Button("Delete recording", role: .destructive) {
                     guard let clip = deleting, transfer.canDelete(clip) else { return }
-                    do { try Library.delete(clip); reload() }
+                    do { try Library.delete(clip); transfer.deleted(clip); reload() }
                     catch { message = error.localizedDescription }
                     deleting = nil
                 }

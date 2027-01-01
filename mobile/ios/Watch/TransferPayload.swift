@@ -8,10 +8,11 @@ enum WatchTransferPayload {
          "title": clip.title, "format": "wav", "interrupted": clip.interrupted]
     }
 
-    static func receipt(_ info: [String: Any]) -> (id: String, accepted: Bool)? {
+    static func receipt(_ info: [String: Any]) -> (id: String, accepted: Bool, message: String?)? {
         guard info["kind"] as? String == "talkies.receipt",
               let id = info["id"] as? String, UUID(uuidString: id) != nil,
               let accepted = info["accepted"] as? Bool else { return nil }
-        return (id.lowercased(), accepted)
+        let message = (info["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)
+        return (id.lowercased(), accepted, message.flatMap { $0.isEmpty ? nil : String($0) })
     }
 }

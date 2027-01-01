@@ -90,7 +90,19 @@ enum WatchRecordingImporter {
             if manager.fileExists(atPath: source.path) { try? manager.removeItem(at: package) }
             throw error
         }
+        removeOlder(than: package, id: metadata.id, in: inbox)
         return package
+    }
+
+    /// Sending again replaces a stuck copy. Keep a complete one when its replacement is damaged.
+    private static func removeOlder(than newest: URL, id: UUID, in inbox: URL) {
+        let complete = (try? audio(newest.appendingPathComponent("recording.wav"))) != nil
+        for package in (try? pending(in: inbox)) ?? [] where package.lastPathComponent != newest.lastPathComponent {
+            guard let data = try? Data(contentsOf: package.appendingPathComponent("metadata.json")),
+                  (try? JSONDecoder().decode(Metadata.self, from: data))?.id == id,
+                  complete || (try? audio(package.appendingPathComponent("recording.wav"))) == nil else { continue }
+            try? FileManager.default.removeItem(at: package)
+        }
     }
 
     /// Import only this transfer. A separate microphone recording can remain in Pending.

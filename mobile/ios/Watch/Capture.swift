@@ -138,11 +138,12 @@ final class WatchCapture: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard !recording, let pending else { return }
         busy = true
         do {
-            _ = try Library.finish(pending, interrupted: pendingInterrupted)
+            let saved = try Library.finish(pending, interrupted: pendingInterrupted)
             self.pending = nil
             needsSaveRetry = false
             revision += 1
             message = pendingInterrupted ? "Recording was interrupted. Review the saved ending." : "Saved on this watch."
+            WatchTransfer.shared.saved(saved)
         } catch Library.Failure.emptyRecording {
             self.pending = nil
             needsSaveRetry = false
