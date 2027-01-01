@@ -999,7 +999,8 @@ def carry_names(
     """Names given to the voices of an earlier pass, on the matching voices of this one.
 
     Telling the voices apart again (after a change of models, say) numbers them afresh; each
-    named voice of before goes to the new voice its print matches best, if it matches well.
+    named voice of before goes to the new voice its print matches best, if it matches well and
+    no unnamed voice of before matches that one clearly better.
     """
 
     named = {
@@ -1007,6 +1008,7 @@ def carry_names(
         for key, value in (previous or {}).items()
         if value.get("name") and value.get("embedding")
     }
+    unnamed = [value for value in (previous or {}).values() if not value.get("name")]
     out = {key: dict(value) for key, value in voices.items()}
     taken: set[str] = set()
     pairs = sorted(
@@ -1022,6 +1024,11 @@ def carry_names(
             break
         if out[key].get("name") or old_key in taken:
             continue
+        if any(
+            similarity(out[key]["embedding"], one.get("embedding")) > score + RECOGNISE_MARGIN
+            for one in unnamed
+        ):
+            continue  # it is somebody the user hasn't named
         out[key]["name"] = named[old_key]["name"]
         taken.add(old_key)
     return out

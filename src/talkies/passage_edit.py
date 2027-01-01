@@ -237,7 +237,9 @@ def _same_as_before(
 ) -> dict[str, str]:
     """Which of the new ``voices`` are the people the ``reserved`` ones were: by name, by
     voiceprint, or, where there is none, by the lines both have, the corrected ones aside (the
-    same rule as live_speakers.carry_live_names). One each at most, the surest first."""
+    same rule as live_speakers.carry_live_names). One each at most, the surest first. Never
+    somebody named otherwise, or whose print is more like another's of before: a short voice's
+    can match somebody else as well as the same person."""
 
     shared: dict[tuple[str, str], float] = {}
     spoke: dict[str, float] = {}
@@ -267,10 +269,16 @@ def _same_as_before(
                 continue
             names = {str(one.get("name") or "").casefold() for one in (previous[old], details)}
             prints = previous[old].get("embedding"), details.get("embedding")
-            if len(names) == 1 and "" not in names:
-                pairs.append((2.0, new, old))
+            if "" not in names:
+                if len(names) == 1:
+                    pairs.append((2.0, new, old))
             elif all(prints):
-                pairs.append((diarize.similarity(*prints), new, old))
+                alike = diarize.similarity(*prints)
+                if all(
+                    diarize.similarity(one.get("embedding"), prints[1]) <= alike
+                    for one in previous.values()
+                ):
+                    pairs.append((alike, new, old))
             elif by_lines(old, new):
                 pairs.append((SAME_VOICE, new, old))
     found: dict[str, str] = {}

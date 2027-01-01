@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from talkies import fixed_lines, passage_edit
+from talkies import diarize, fixed_lines, passage_edit
 from talkies.notefile import summary_is_stale
 from talkies.store import TranscriptStore
 from talkies.taking_back import CHANGED, GONE, Replaced
@@ -421,3 +421,29 @@ def test_a_line_given_back_to_the_user_stays_theirs_when_told_apart_again():
     found = {"room-1": {"name": None, "seconds": 30}}
     lines, voices, _named = _again(before, ["room-1", "room-1"], found, {})
     assert lines == before and voices == found
+
+
+@pytest.mark.parametrize("bob", ["Bob", None])
+def test_somebody_who_sounds_like_the_corrected_speaker_keeps_their_lines(bob):
+    """A short voice's print can match another person's: here the analysis hears only Bob."""
+
+    before = _spoken("them-1", "them-2", "them-1", fixed=1)
+    previous = {
+        "them-1": {"name": bob, "seconds": 300, "embedding": [1.0, 0.0]},
+        "them-2": {"name": "Priya", "seconds": 15, "embedding": [0.85, 0.527]},
+    }
+    found = {"them-1": {"name": None, "seconds": 310, "embedding": [1.0, 0.0]}}
+    found = diarize.carry_names(found, previous)
+    lines, voices, _named = _again(before, ["them-1"] * 3, found, previous)
+    assert [line["voice"] for line in lines] == ["them-1", "them-2", "them-1"]
+    assert voices["them-1"]["name"] == bob and voices["them-2"] == previous["them-2"]
+
+
+def test_an_unnamed_corrected_speaker_takes_no_voice_that_is_nearer_to_somebody_else():
+    before = _spoken("them-1", "them-2", "them-1", fixed=1)
+    previous = {"them-1": {"embedding": [1.0, 0.0]}, "them-2": {"embedding": [0.85, 0.527]}}
+    lines, voices, _named = _again(
+        before, ["them-1"] * 3, {"them-1": {"embedding": [1.0, 0.0]}}, previous
+    )
+    assert [line["voice"] for line in lines] == ["them-1", "them-2", "them-1"]
+    assert voices == previous

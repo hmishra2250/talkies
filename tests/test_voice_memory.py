@@ -508,3 +508,43 @@ def test_a_corrected_line_does_not_stop_its_speaker_being_recognised(tmp_path, m
     assert [line["voice"] for line in after["segments"]] == ["them-1", "them-2", "them-1"]
     assert after["voices"]["them-1"]["name"] == "Priya"
     assert after["voices"]["them-1"]["named_by"] == "voice"
+
+
+def test_a_corrected_line_does_not_teach_one_persons_voice_as_anothers(tmp_path, monkeypatch):
+    """Told apart again, only Bob is heard, and his print is like Priya's short one."""
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    voices = {
+        "them-1": {"name": None, "seconds": 300, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 35, "embedding": [0.85, 0.527]},
+    }
+    said = [("them-1", 0), ("them-2", 100), ("them-1", 110)]
+    meeting = instance.store.save(
+        mode="meeting",
+        text="Words here. Words here. Words here.",
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "segments": [
+                {"start": at, "end": at + 9, "text": "Words here.", "speaker": "them"}
+                | {"voice": voice}
+                | ({"voice_corrected": True} if voice == "them-2" else {})
+                for voice, at in said
+            ],
+            "voices": voices,
+        },
+    )
+    instance.name_voice("them-1", "Bob", meeting)
+    instance.name_voice("them-2", "Priya", meeting)
+    found = {
+        "turns": [[0, 120, 1]],
+        "voices": {"1": {"seconds": 310, "embedding": [1.0, 0.0]}},
+    }
+    assert instance._label_voices(meeting, found, None, None, time.perf_counter())["ok"]
+    saved = json.loads(instance.store.get(meeting)["metadata_json"])
+    names = [saved["voices"][line["voice"]]["name"] for line in saved["segments"]]
+    assert names == ["Bob", "Priya", "Bob"]
+    learned = {one["name"]: one["embedding"] for one in instance.store.voice_samples("them")}
+    assert learned["Bob"] == pytest.approx([1.0, 0.0])
+    assert learned["Priya"] == pytest.approx([0.85, 0.527])
