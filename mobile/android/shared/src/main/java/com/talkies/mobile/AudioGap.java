@@ -15,6 +15,7 @@ public final class AudioGap {
     private long lowest = Long.MAX_VALUE;
     private long first = Long.MIN_VALUE;
     private long previous;
+    private long opening;
 
     /**
      * Call after a read that emptied the microphone buffer, with the time just before and just
@@ -24,7 +25,10 @@ public final class AudioGap {
     public boolean emptied(long before, long after, long samples) {
         // The first second can include a slow start. A read interrupted by other work proves nothing.
         if (samples < SETTLE_SAMPLES || after - before > 20) return false;
-        if (started < 0) started = windowStart = before;
+        if (started < 0) {
+            started = windowStart = before;
+            opening = -samples / SAMPLES_PER_MS;
+        }
         lowest = Math.min(lowest, before - started - samples / SAMPLES_PER_MS);
         if (before - windowStart < WINDOW_MS) return false;
         long behind = lowest;
@@ -38,5 +42,16 @@ public final class AudioGap {
                 || behind - first > LOSS_MS + (before - started) / 2000;
         previous = behind;
         return lost;
+    }
+
+    /**
+     * Call once with the last read that emptied the buffer. The latest window is still open then,
+     * and a short recording has closed none, so audio lost near the end would go unnoticed.
+     */
+    public boolean ended(long before, long samples) {
+        if (started < 0) return false;
+        long behind = before - started - samples / SAMPLES_PER_MS;
+        return first == Long.MIN_VALUE ? behind - opening > LOSS_MS
+                : behind - previous > LOSS_MS || behind - first > LOSS_MS + (before - started) / 2000;
     }
 }

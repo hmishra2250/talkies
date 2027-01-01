@@ -11,7 +11,7 @@ public final class AudioGapTest {
     /** Reads every 20 ms. A stall delays reading; audio past the buffer is overwritten. */
     private static long firstLoss(long duration, double clock, long stallAt, long stall, long buffer, long[] batch) {
         AudioGap gap = new AudioGap();
-        long lost = 0;
+        long lost = 0, last = 0, received = 0;
         for (long now = 0; now < duration; now += 20) {
             if (now >= stallAt && now < stallAt + stall) {
                 now = stallAt + stall;
@@ -19,9 +19,11 @@ public final class AudioGapTest {
             }
             long step = batch[(int) (now / 20 % batch.length)];
             long delivered = (long) ((now - step) * clock) - lost;
-            if (gap.emptied(now, now + 1, Math.max(0, delivered * 16))) return now;
+            last = now;
+            received = Math.max(0, delivered * 16);
+            if (gap.emptied(now, now + 1, received)) return now;
         }
-        return -1;
+        return gap.ended(last, received) ? duration : -1;
     }
 
     public static void main(String[] args) {
@@ -35,6 +37,15 @@ public final class AudioGapTest {
         require(found > 600000 && found <= 612000, "one second hole found within two checks");
         found = firstLoss(hour, 0.9999, hour - 60000, 1200, 200, uneven);
         require(found > hour - 60000, "hole found late in a long recording");
+
+        for (long duration : new long[] {6000, 8000, 10000, 11500, 60000, hour})
+            for (long before = 200; before <= 9000 && duration - before >= 2000; before += 200)
+                require(firstLoss(duration, 1, duration - before, 1200, 200, uneven) != -1,
+                        "one second hole " + before + " ms before the end of " + duration + " ms noticed");
+        for (long duration = 200; duration < 30000; duration += 20) {
+            require(firstLoss(duration, 1, never, 0, 4000, uneven) == -1, "good short recording accepted");
+            require(firstLoss(duration, 1.0001, duration / 2, 2500, 4000, uneven) == -1, "covered stall accepted");
+        }
 
         AudioGap busy = new AudioGap();
         for (long now = 0; now < 60000; now += 20)

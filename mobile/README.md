@@ -15,8 +15,9 @@ Talkies account, telemetry, automatic uploads or remote microphone.
 4. Listen to the end of any interrupted clip. On relaunch, Talkies tries to recover unfinished
    audio into a playable WAV. If a call or device change interrupts capture, check what was
    kept before starting a new recording. On Android and Wear OS, a **Recording stopped early**
-   notification and three long vibrations warn you. On the phone, the **Vibrate on start and
-   stop** setting covers this vibration too. A saved draft may be wrong or incomplete.
+   or **Recording did not start** notification and three long vibrations warn you. On the
+   phone, the **Vibrate on start and stop** setting covers this vibration too. A saved draft
+   may be wrong or incomplete.
 
 ### A quicker start
 
