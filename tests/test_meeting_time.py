@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from test_service import service
 
-from talkies import destinations, mcp, meeting_time, share
+from talkies import ask, destinations, mcp, meeting_time, share
 from talkies.config import Config
 from talkies.dashboard import _DashboardContext
 from talkies.store import TranscriptStore
@@ -113,6 +113,10 @@ def test_every_place_tells_when_the_call_began_and_whose_clock(
         assert f"Wed 30 Dec 2026, {clock}" in mcp._meeting_line(row)
         prompt = s._row_context(row, preset="catch_up", max_chars=5000).text
         assert "started 15:30" in prompt
+        asked = ask.meeting_label(row)
+        assert asked == f"Review, Meeting on Wednesday 30 December 2026 at {clock[:5]}"
+        began = s._chat_view(row).started_at
+        assert began == datetime.fromisoformat("2026-12-30T10:00:00+00:00")
 
 
 def test_the_zone_is_read_again_once_the_settings_change(

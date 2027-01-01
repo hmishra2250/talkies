@@ -8678,7 +8678,7 @@ class TalkiesService:
         segments = self._shown_segments(row, metadata)
         return meeting_chat.MeetingView(
             title=meeting_title(row),
-            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            started_at=self._row_began(row, metadata),
             live=False,
             segments=plain(segments),
             voices=metadata.get("voices"),

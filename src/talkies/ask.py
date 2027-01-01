@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from . import retrieval
+from . import meeting_time, retrieval
 from .live import _clock
 from .llm import ProviderError
 from .passages import Line, Passage, meeting_lines, note_lines, passages, row_metadata
@@ -150,9 +150,12 @@ def meeting_label(row: dict[str, Any]) -> str:
         what = f"{title}, {what}"
     try:
         when = datetime.fromisoformat(str(row["created_at"])).astimezone()
-        return f"{what} on {when:%A %-d %B %Y at %H:%M}"
     except (KeyError, ValueError):
         return what
+    if row.get("mode") == "meeting":  # its row's own time is when it was saved
+        zone = meeting_time.chosen_zone()
+        when = meeting_time.started(row, row_metadata(row), zone) or when
+    return f"{what} on {when:%A %-d %B %Y at %H:%M}"
 
 
 def clock(seconds: float | None) -> str:
