@@ -389,3 +389,32 @@ return { before, after: recordSheet.innerHTML, recorded: recorded() };
     assert "Spoken prompts are on" in result["after"]
     assert "does not notify other participants" in result["after"]
     assert result["recorded"] == 0
+
+
+@pytest.mark.parametrize(
+    ("more", "said"),
+    [
+        ('notes_provider: "local"', "Talkies writes the notes on my computer too."),
+        (
+            'notes_provider: "claude-cli", '
+            'notes_providers: [{ id: "claude-cli", name: "Claude Code" }]',
+            "If I ask for written notes, the transcript goes to Claude Code.",
+        ),
+        (
+            'notes_provider: "claude-cli", switches: { ...settings.switches, never_send: true }',
+            "Talkies is set to send nothing to other companies.",
+        ),
+    ],
+)
+def test_the_notice_says_where_the_words_go(tmp_path: Path, more: str, said: str) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + RECORD
+        + f"settings = {{ ...settings, {more} }};"
+        + """
+await click({ action: "mtg-start" });
+return recordConsent.notice;
+""",
+    )
+    assert "It is transcribed on my computer. " + said in result
