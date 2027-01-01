@@ -342,7 +342,9 @@ and a file another History row names stays. A retry, write-up or voice separatio
 holds deletion off until it ends, and a pending send checks the item's identity (its id and when
 it was recorded: SQLite can give a deleted item's id to the next recording) before each request.
 New notes never take an existing file's name: two recorded in the same second get `-2`. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
-and forget. Forgetting waits for in-progress matching to finish and removes the samples.
+and forget. Forgetting waits for in-progress matching to finish and removes the samples. A name typed during
+a call whose voices are still to be told apart (or whose analysis failed) is marked `forgotten`
+on its voice, so a later analysis keeps the name and learns nothing from it, until it is given again.
 Names already written in earlier transcripts stay there. Turning memory on does not scan
 old recordings for people to enrol. MCP never returns embeddings.
 

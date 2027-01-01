@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import _meeting_with_voices, service
 
+from talkies.finishing import follow_up
 from talkies.live_speakers import LiveSpeakers, carry_live_names
 from talkies.recording import ActiveRecording
 
@@ -404,3 +405,83 @@ def test_forgetting_a_person_waits_for_an_inflight_match_before_removing_samples
     assert instance.store.voice_samples("them") == []
     metadata = json.loads(instance.store.get(meeting)["metadata_json"])
     assert metadata["voices"]["them-1"]["name"] == "Priya"
+
+
+def _typed_during_the_call(instance, **about) -> int:
+    """A meeting just saved, its voices told apart live and "Priya" typed for the first."""
+
+    meeting = _meeting_with_voices(instance)
+    lines = [
+        {"start": 0, "end": 60, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+        {"start": 60, "end": 120, "text": "Morning.", "speaker": "them", "voice": "them-2"},
+    ]
+    voices = {
+        "them-1": {"name": "Priya", "seconds": 60, "embedding": [1.0, 0.0], "live": True},
+        "them-2": {"name": None, "seconds": 60, "embedding": [0.0, 1.0], "live": True},
+    }
+    instance.store.update_metadata(meeting, {"segments": lines, "voices": voices, **about})
+    return meeting
+
+
+TOLD_APART = {
+    "turns": [[0, 60, 1], [60, 120, 2]],
+    "voices": {
+        "1": {"seconds": 60, "embedding": [1.0, 0.0]},
+        "2": {"seconds": 60, "embedding": [0.0, 1.0]},
+    },
+}
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("status", ["working", "failed"])
+def test_a_person_forgotten_before_a_call_is_told_apart_is_not_learned_from_it(
+    tmp_path, monkeypatch, status, known
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    if known:
+        instance.name_voice("them-1", "Priya", _meeting_with_voices(instance))
+    meeting = _typed_during_the_call(instance, voices_status=status)
+    assert instance.forget_person(" priya ")["people"] == []
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    assert instance.store.voice_samples("them") == [] and instance.people()["people"] == []
+    voices = json.loads(instance.store.get(meeting)["metadata_json"])["voices"]
+    assert voices["them-1"]["name"] == "Priya"  # the meeting keeps the name
+    # Named again by the user, she is known again.
+    instance.name_voice("them-1", "Priya", meeting)
+    assert [sample["name"] for sample in instance.store.voice_samples("them")] == ["Priya"]
+
+
+def test_a_name_given_again_after_forgetting_is_learned_when_told_apart(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    meeting = _typed_during_the_call(instance)
+    instance.forget_person("Priya")
+    instance.name_voice("them-1", "Priya", meeting)
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    assert [sample["name"] for sample in instance.store.voice_samples("them")] == ["Priya"]
+
+
+def test_a_person_forgotten_while_the_meeting_was_being_saved_is_marked_in_it(
+    tmp_path, monkeypatch
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.remember_voices = True
+    meeting = _typed_during_the_call(instance)
+    speakers = LiveSpeakers(tmp_path / "meeting.wav")
+    speakers.names["them-1"] = "Priya"
+    speakers.forget("Priya")
+    follow_up(
+        SimpleNamespace(
+            service=instance,
+            mode="meeting",
+            cancelled=True,
+            active=SimpleNamespace(speakers=speakers),
+        ),
+        SimpleNamespace(path=tmp_path / "meeting.wav"),
+        SimpleNamespace(text="Hi. Morning."),
+        SimpleNamespace(transcript_id=meeting, separating=False, audio=tmp_path / "meeting.wav"),
+        SimpleNamespace(route=None),
+    )
+    assert instance._label_voices(meeting, TOLD_APART, None, None, time.perf_counter())["ok"]
+    assert instance.store.voice_samples("them") == []

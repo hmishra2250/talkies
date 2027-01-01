@@ -6512,7 +6512,7 @@ class TalkiesService:
             voices[voice]["name"] = name or None
         # The user's word settles it: no longer "recognised by voice" or a suggestion.
         for key in (same or voice,):
-            for guess in ("named_by", "match", "suggestion"):
+            for guess in ("named_by", "match", "suggestion", "forgotten"):
                 voices[key].pop(guess, None)
         # A name given changes what is left to suggest for the others.
         hints = self._voice_hints(
@@ -6671,19 +6671,24 @@ class TalkiesService:
         return {**self.people(), "forgotten": forgotten}
 
     def forget_person(self, name: str) -> dict[str, Any]:
-        """Forget a person's voice. Meetings keep the names already given."""
+        """Forget a person's voice. Meetings keep the names already given, and none of them
+        teaches it again: also not one whose voices are still to be told apart."""
 
         if not name.strip():
             raise ValueError("Say whose voice to forget")
         # A match already in progress must finish learning before its samples are removed.
         with self._voices_lock:
             forgotten = self.store.forget_person(name)
-            if not forgotten:
-                raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
+            waiting = 0  # names typed during a call, to be learned once it is told apart
             for recording in (self.active, *self._finishing):  # not recognised later in this call
                 if recording is not None and recording.speakers is not None:
                     recording.known_voices = self._known_voices()
+                    before = len(recording.speakers.forgotten)
                     recording.speakers.forget(name)
+                    waiting += len(recording.speakers.forgotten) - before
+            waiting += self.store.forget_typed_name(name)
+            if not forgotten and not waiting:
+                raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
             return {**self.people(), "forgotten": forgotten}
 
     def separate_voices(self, transcript_id: int | None = None) -> dict[str, Any]:

@@ -2076,6 +2076,44 @@ class TranscriptStore:
             )
         return cursor.rowcount
 
+    def forget_typed_name(self, name: str, transcript_id: int | None = None) -> int:
+        """Mark this name, typed during a call, as forgotten in the meetings (or the one) whose
+        voices weren't told apart since: the name stays there, but nobody is learned from it
+        when they are. How many voices were marked."""
+
+        folded = " ".join(name.split()).casefold()
+        marked = 0
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """SELECT id, metadata_json FROM transcripts
+                   WHERE mode = 'meeting' AND (? IS NULL OR id = ?)
+                     AND CASE WHEN json_valid(metadata_json) THEN EXISTS (
+                       SELECT 1 FROM json_each(metadata_json, '$.voices')
+                       WHERE type = 'object' AND json_extract(value, '$.live')) END""",
+                (transcript_id, transcript_id),
+            ).fetchall()
+            for number, kept in rows:
+                metadata = json.loads(kept)
+                found = [
+                    voice
+                    for voice in metadata["voices"].values()
+                    if isinstance(voice, dict)
+                    and voice.get("live")
+                    and not voice.get("forgotten")
+                    and str(voice.get("name") or "").casefold() == folded
+                ]
+                if not found:
+                    continue
+                for voice in found:
+                    voice["forgotten"] = True
+                marked += len(found)
+                connection.execute(
+                    "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                    (json.dumps(metadata, sort_keys=True), number),
+                )
+        return marked
+
     def forget_own_voice(self) -> int:
         """Remove owner enrollments, including samples on discarded dictations."""
 

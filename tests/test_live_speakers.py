@@ -391,3 +391,20 @@ def test_live_labels_abstain_when_two_voices_overlap_equally(tmp_path: Path) -> 
     labelled, voices = speakers.label([_line(1, 9)])
     assert "voice" not in labelled[0]
     assert voices == {}
+
+
+def test_a_typed_name_forgotten_during_the_call_stays_but_is_not_learned(tmp_path: Path) -> None:
+    speakers = _speakers(tmp_path, [(0, 0.0, 70.0)], 80.0)
+    lines = [_line(1.0, 60.0)]
+    speakers.label(lines)
+    speakers.name("them-1", "Priya")
+    speakers.forget("priya")
+    labelled, live = speakers.label(lines)
+    assert live["them-1"]["name"] == "Priya" and live["them-1"]["forgotten"]
+    after = {"them-1": {"name": None}}
+    voices, carried = carry_live_names(labelled, after, labelled, live)
+    assert voices["them-1"]["name"] == "Priya" and carried == set()
+    speakers.name("them-1", "Priya")  # named again: known again
+    labelled, live = speakers.label(lines)
+    assert "forgotten" not in live["them-1"]
+    assert carry_live_names(labelled, after, labelled, live)[1] == {"them-1"}

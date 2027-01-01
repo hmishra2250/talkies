@@ -1278,6 +1278,10 @@ def follow_up(
     if saved.transcript_id is None:
         return  # its audio is all there is to bring it back from at the next start
     service = run.service
+    if run.active.speakers is not None:
+        # Forgotten while the meeting was being saved: its row didn't say so yet.
+        for name in list(run.active.speakers.forgotten):
+            service.store.forget_typed_name(name, saved.transcript_id)
     route = delivery.route
     placed = route is not None and route.question is None and not delivery.held
     if placed and not delivery.error:
