@@ -364,6 +364,17 @@ def _fetch_json(request: Request, timeout: float) -> Any:
         connection.close()
 
 
+def _is_notes_file(url: str, model: str) -> bool:
+    return not url and Path(model).is_absolute() and Path(model).suffix.lower() == ".gguf"
+
+
+def server_model(url: str, model: str) -> str:
+    """The model to ask a server for, for what isn't a meeting's notes (an edit, a reply, a
+    caption). A file chosen for notes is run for them alone: then whichever the server has."""
+
+    return "" if _is_notes_file(url, model) else model
+
+
 def find_model(
     url: str = "",
     model: str = "",
@@ -380,7 +391,7 @@ def find_model(
     """
 
     # An on-demand notes file is opened by llm.gguf, never given to a server as a model ID.
-    if not url and Path(model).is_absolute() and Path(model).suffix.lower() == ".gguf":
+    if _is_notes_file(url, model):
         return None
 
     if url and not is_loopback(url):

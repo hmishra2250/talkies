@@ -661,7 +661,8 @@ or an interruption, preview again to pick up outstanding meetings. No queue is s
 For a local model that releases memory between requests, install llama.cpp and put the
 absolute path of a trusted chat model ending in `.gguf` in **Model for meeting notes**.
 Leave **Model server** empty. Talkies runs `llama-server` on loopback only for the
-duration of each request. This is separate from the speech model.
+duration of each request. This is separate from the speech model. Edits, transforms and replies go on
+using the model of a running Ollama or LM Studio.
 
 
 `talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window

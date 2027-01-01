@@ -37,7 +37,10 @@ def draft(instruction: str, reference: str, behavior: Any) -> str:
         raise DraftError(f"Give reference text of 1–{MAX_REFERENCE:,} characters")
     try:
         local = writeup.find_model(
-            behavior.notes_model_url, behavior.notes_model, listed=True, timeout=1.5
+            behavior.notes_model_url,
+            writeup.server_model(behavior.notes_model_url, behavior.notes_model),
+            listed=True,
+            timeout=1.5,
         )
     except writeup.LOCAL_MODEL_ERRORS as exc:
         raise DraftError(

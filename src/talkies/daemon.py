@@ -320,6 +320,7 @@ from .writeup import (
     keep_ticks,
     meeting_name,
     recommended_model,
+    server_model,
 )
 
 LOG = logging.getLogger(__name__)
@@ -4906,7 +4907,8 @@ class TalkiesService:
                 app,
                 saved,
                 url=behavior.notes_model_url,
-                model=profile.local_model or behavior.notes_model,
+                model=profile.local_model
+                or server_model(behavior.notes_model_url, behavior.notes_model),
                 timeout=timeout,
                 find=find_model,
                 ask=chat,
@@ -5062,7 +5064,8 @@ class TalkiesService:
         """The model on this computer that would edit text now, "" when none runs."""
 
         behavior = self.config.behavior
-        return model_here(find_model, behavior.notes_model_url, behavior.notes_model)
+        url = behavior.notes_model_url
+        return model_here(find_model, url, server_model(url, behavior.notes_model))
 
     def no_such_editor(self, model: str) -> str:
         """Why ``model`` can't edit text on this computer, for a mode that asks for it by name;
@@ -5107,7 +5110,8 @@ class TalkiesService:
 
             label = f"{label} with {cloud.name}"
         else:
-            local = find_model(behavior.notes_model_url, behavior.notes_model)
+            url = behavior.notes_model_url
+            local = find_model(url, server_model(url, behavior.notes_model))
             if local is None:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
@@ -8723,6 +8727,11 @@ class TalkiesService:
 
         behavior = self.config.behavior
         if private:
+            try:
+                if file := file_provider(behavior.notes_model_url, behavior.notes_model):
+                    return file, ""
+            except ProviderError as exc:
+                return None, in_words(exc)
             local = find_model(behavior.notes_model_url, behavior.notes_model)
             if local:
                 return LocalProvider(local), ""
