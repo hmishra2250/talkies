@@ -1,5 +1,6 @@
 """The Dictionary page's list of misspelled names: when Talkies looks, and what an answer does."""
 
+import errno
 import json
 import stat
 import threading
@@ -142,6 +143,27 @@ class TestTheList:
         again = Offers(tmp_path)  # Talkies restarted
         assert again.listed() == []
         assert again.settings.replacements == {}
+
+    def test_an_answer_that_cant_be_kept_is_not_taken(self, tmp_path: Path, monkeypatch) -> None:
+        offers = Offers(tmp_path)
+        offers.listed()
+        offers.refuse_fix("kriya", "Priya", [""])
+
+        def full(*_args) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as disk:
+            disk.setattr(dictionary_offers.os, "replace", full)
+            for answer in (
+                lambda: offers.refuse("Tomash"),
+                lambda: offers.refuse_fix("zephyr in", "Zephyrine", [""]),
+                offers.offer_fixes_again,
+            ):
+                with pytest.raises(OSError):
+                    answer()
+            offers._change(looked=1.0)  # not an answer: nobody is told
+        assert [offer["name"] for offer in offers.status()["offers"]] == ["Tomash"]
+        assert offers.refused_fixes() == [["kriya", "Priya", ""]]
 
     def test_answers_that_make_no_sense(self, tmp_path: Path) -> None:
         offers = Offers(tmp_path)

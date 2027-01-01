@@ -4,6 +4,7 @@ and the Linux helper's side. Every text here is invented."""
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeTranscriber, service
 
-from talkies import daemon, field_watch, linux_context
+from talkies import daemon, dictionary_offers, field_watch, linux_context
 from talkies.config import load_config
 
 PASTED = "ask kriya about the zephyr in build"
@@ -344,6 +345,10 @@ def test_a_fix_in_the_app_is_offered_and_kept_until_answered(tmp_path: Path, mon
     assert instance.store.get(transcript_id)["text"] == PASTED
 
 
+def _no_room(*_args) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
 def test_a_fix_is_not_suggested_again_once_the_user_says_so(tmp_path: Path, monkeypatch) -> None:
     fixed = "ask Priya about the zephyr in build"
     instance, _watched, notes = _learning_service(tmp_path, monkeypatch, fixed)
@@ -360,6 +365,11 @@ def test_a_fix_is_not_suggested_again_once_the_user_says_so(tmp_path: Path, monk
     assert offered(instance) == ["Priya"]
     assert instance.handle(answer)["suggestions"] == []  # "Not now"
     assert offered(instance) == ["Priya"] and asked(notes) == 2
+    with monkeypatch.context() as disk:  # not kept: said, and the suggestion stays
+        disk.setattr(dictionary_offers.os, "replace", _no_room)
+        failed = instance.handle({**answer, "never": True})
+        assert not failed["ok"] and "disk is full" in failed["error"]
+        assert [item["written"] for item in instance.learned()["suggestions"]] == ["Priya"]
     left = instance.handle({**answer, "never": True})
     assert left["suggestions"] == [] and left["refused"] == 1
     assert offered(instance) == [] and asked(notes) == 2
