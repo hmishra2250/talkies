@@ -2123,7 +2123,8 @@ system audio can include other apps. See [meetings.md](meetings.md) for the desi
   meeting applies from the next one. On a Linux computer with an NVIDIA GPU, say, dictation can stay
   on Whisper on the GPU, which is faster, while meetings use Parakeet v3 on the CPU, which made far
   fewer mistakes than Whisper `small.en` on three recorded calls (there on a Mac; see the README's
-  [Speech models](../README.md#speech-models)). The model for meetings
+  [Speech models](../README.md#speech-models)). Whisper also gives no time for each word, so a line
+  in which the speaker changes goes to one of them whole; Settings says so. The model for meetings
   loads when a meeting first needs it, beside dictation's (Parakeet on the CPU holds about 1 GB),
   and is let go with it when the model's memory is released; the same model chosen for both is
   loaded once. One not downloaded is offered with its size; until it is here, or if it can't load,

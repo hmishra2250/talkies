@@ -187,9 +187,10 @@ function meetingModelRows(speech, service) {
       ? `${chosen.description}. Used from the next meeting`
       : cohere ? chosen?.description || "Meetings and voice notes use Parakeet v3"
       : "Voice notes use the dictation model";
+  const limit = !notice && chosen?.note ? `. ${chosen.note}` : "";
   const rows = [
     ...speechStatusRows("meeting_model_status"),
-    `<div class="fr" data-row="meeting_model"><span><b>Transcribe meetings with</b><span class="s${notice ? " warn" : ""}">${esc(detail)}</span></span><select class="pop" data-input="meeting-model" aria-label="Transcribe meetings with">${options}</select></div>`,
+    `<div class="fr" data-row="meeting_model"><span><b>Transcribe meetings with</b><span class="s${notice ? " warn" : ""}">${esc(detail + limit)}</span></span><select class="pop" data-input="meeting-model" aria-label="Transcribe meetings with">${options}</select></div>`,
   ];
   const waiting = pending && speechNeeds(speech, pending);
   if (waiting) {
