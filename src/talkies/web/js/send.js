@@ -217,8 +217,8 @@ const DEST_KINDS = [
 ];
 const DEST_AUTO = [
   ["", "Only when you press Send"],
-  ["notes", "The notes, after each write-up"],
-  ["notes,transcript", "Notes and transcript, after each write-up"],
+  ["notes", "The notes, after a write-up you ask for"],
+  ["notes,transcript", "Notes and transcript, after a write-up you ask for"],
 ];
 const DEST_HELP = {
   webhook: "Talkies posts JSON to this address: the title, date, length and folder, with the notes and transcript you choose. Zapier’s Catch Hook, Make’s custom webhook and n8n’s Webhook node take it.",
@@ -261,7 +261,7 @@ function destinationGroup() {
   } else {
     rows.push(`<div class="fr" data-row="destination-new"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
   }
-  return ["Send to other tools", rows, `Nothing is sent until you press Share on a meeting or voice note and choose one of these there, or choose here to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`, true];
+  return ["Send to other tools", rows, `Nothing is sent until you press Share on a meeting or voice note and choose one of these there, or choose here to send after a write-up you ask for. Notes that are written automatically are not sent. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`, true];
 }
 
 function destDraft(dest) {

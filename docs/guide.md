@@ -2531,8 +2531,9 @@ wasn't ("Slack answered 404 Not Found: no_service", "Couldn't reach hooks.exampl
 status only, not the server's own words, which could repeat the address's secret.
 
 **Auto-send.** Each destination has a menu: "Only when you press Send" (the default), "The
-notes, after each write-up", or "Notes and transcript, after each write-up". A notification says
-whether it was sent.
+notes, after a write-up you ask for", or "Notes and transcript, after a write-up you ask for". A
+notification says whether it was sent. Notes that Talkies writes by itself after a meeting, or for
+past meetings, are not sent: press **Send** for those.
 
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.

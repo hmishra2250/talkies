@@ -17,7 +17,7 @@ talkies crm 123 --preview "My CRM"
 talkies crm 123 --preview "My CRM" --transcript
 ```
 
-With a name it doesn't know, the command lists those there are. The preview contains the masked destination address, selected meeting content and the fingerprint checked when you press Send. Preview does not send. It shows what **Share › Send to** sends when you change nothing in Share: the write-up as others read it, without your own notes. `--transcript` adds the transcript, as choosing Transcript in Share does. A destination that sends by itself after each write-up gets the write-up as you see it instead, with your own notes from the meeting as `my_notes`. Private meetings remain blocked. Actual delivery uses the existing Share › Send to flow and its privacy settings, outbound record and stale-preview protection.
+With a name it doesn't know, the command lists those there are. The preview contains the masked destination address, selected meeting content and the fingerprint checked when you press Send. Preview does not send. It shows what **Share › Send to** sends when you change nothing in Share: the write-up as others read it, without your own notes. `--transcript` adds the transcript, as choosing Transcript in Share does. A destination that sends by itself after a write-up you ask for (never after notes written automatically) gets the write-up as you see it instead, with your own notes from the meeting as `my_notes`. Private meetings remain blocked. Actual delivery uses the existing Share › Send to flow and its privacy settings, outbound record and stale-preview protection.
 
 Only associated meetings add these fields to generic webhook JSON:
 
