@@ -66,6 +66,14 @@ public final class Library {
         }
     }
 
+    /** Transcript text that was on screen but not accepted yet. */
+    public static final class Unsaved {
+        /** True for the user's own corrections, false for a new draft waiting for review. */
+        public final boolean edit;
+        public final String text;
+        private Unsaved(boolean edit, String text) { this.edit = edit; this.text = text; }
+    }
+
     public Library(File root) {
         if (root == null) throw new IllegalArgumentException("A private recording folder is required.");
         this.root = root;
@@ -189,10 +197,47 @@ public final class Library {
         }
     }
 
+    /** Keeps unaccepted text beside the recording, where a closed screen cannot lose it. */
+    public void keepUnsaved(Clip clip, boolean edit, String text) throws IOException {
+        synchronized (LOCK) {
+            requireSaved(clip);
+            Properties values = new Properties();
+            values.setProperty("kind", edit ? "edit" : "draft");
+            values.setProperty("text", text);
+            writeProperties(unsavedFile(clip.file), values);
+        }
+    }
+
+    /** Returns null when nothing is waiting. */
+    public Unsaved unsaved(Clip clip) throws IOException {
+        synchronized (LOCK) {
+            requireSaved(clip);
+            File source = unsavedFile(clip.file);
+            if (!source.isFile() || Files.isSymbolicLink(source.toPath())) return null;
+            Properties values = new Properties();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    new FileInputStream(source), StandardCharsets.UTF_8))) {
+                values.load(reader);
+            } catch (IllegalArgumentException damaged) {
+                return null;
+            }
+            String text = values.getProperty("text");
+            return text == null ? null : new Unsaved("edit".equals(values.getProperty("kind")), text);
+        }
+    }
+
+    public void discardUnsaved(Clip clip) throws IOException {
+        synchronized (LOCK) {
+            requireChild(clip.file, recordings);
+            Files.deleteIfExists(unsavedFile(clip.file).toPath());
+        }
+    }
+
     /** Deletes only this recording and its metadata after the UI confirms the action. */
     public void delete(Clip clip) throws IOException {
         synchronized (LOCK) {
             requireSaved(clip);
+            Files.deleteIfExists(unsavedFile(clip.file).toPath());
             Files.delete(clip.file.toPath());
             Files.deleteIfExists(metadataFile(clip.file).toPath());
         }
@@ -340,10 +385,17 @@ public final class Library {
         return new File(file.getParentFile(), file.getName() + ".properties");
     }
 
+    private static File unsavedFile(File file) {
+        return new File(file.getParentFile(), file.getName() + ".unsaved");
+    }
+
     private static void writeMetadata(File audio, Properties metadata) throws IOException {
-        File target = metadataFile(audio);
+        writeProperties(metadataFile(audio), metadata);
+    }
+
+    private static void writeProperties(File target, Properties metadata) throws IOException {
         if (Files.isSymbolicLink(target.toPath())) throw new IOException("The recording metadata cannot be a link.");
-        File temporary = File.createTempFile("metadata-", ".part", audio.getParentFile());
+        File temporary = File.createTempFile("metadata-", ".part", target.getParentFile());
         try {
             try (FileOutputStream stream = new FileOutputStream(temporary);
                  OutputStreamWriter writer = new OutputStreamWriter(stream, StandardCharsets.UTF_8)) {

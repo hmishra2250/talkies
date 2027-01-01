@@ -1,12 +1,15 @@
 package com.talkies.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Application;
 import android.content.Intent;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.TextView;
 import java.io.File;
 import java.io.RandomAccessFile;
@@ -24,6 +27,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowAlertDialog;
 import static org.robolectric.Shadows.shadowOf;
 
 /** The real recorder and recording screens over invented recordings. */
@@ -117,6 +121,103 @@ public final class ScreensTest {
             find(screen.get().getWindow().getDecorView(), "Stop draft generation").performClick();
             assertFalse(staysOn(screen.get()));
         }
+    }
+    private ActivityController<DetailActivity> open(Library.Clip clip, String transcript) throws Exception {
+        ActivityController<DetailActivity> screen = Robolectric.buildActivity(DetailActivity.class,
+                new Intent(app, DetailActivity.class).putExtra("id", clip.id)).setup();
+        await("Saved transcript shown", () -> shows(screen.get(), transcript));
+        return screen;
+    }
+    private static AlertDialog dialog(String title) {
+        await(title, () -> {
+            AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+            return latest != null && latest.isShowing() && title.contentEquals(shadowOf(latest).getTitle());
+        });
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+    private static EditText input(View view) {
+        if (view instanceof EditText) return (EditText) view;
+        if (view instanceof ViewGroup) for (int at = 0; at < ((ViewGroup) view).getChildCount(); at++) {
+            EditText found = input(((ViewGroup) view).getChildAt(at));
+            if (found != null) return found;
+        }
+        return null;
+    }
+    private static void back(AlertDialog dialog) {
+        dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+        dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK));
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+    private String transcript(Library.Clip clip) {
+        try { for (Library.Clip item : library.list()) if (item.id.equals(clip.id)) return item.transcript; }
+        catch (java.io.IOException error) { throw new AssertionError(error); }
+        return null;
+    }
+    private Library.Unsaved kept(Library.Clip clip) {
+        try { return library.unsaved(clip); }
+        catch (java.io.IOException error) { throw new AssertionError(error); }
+    }
+
+    @Test public void rotationAndBackKeepTypedCorrections() throws Exception {
+        Library.Clip clip = saved(unfinished());
+        library.saveTranscript(clip, "Atlas ships on Tuesday.");
+        try (ActivityController<DetailActivity> screen = open(clip, "Atlas ships")) {
+            find(screen.get().getWindow().getDecorView(), "Edit draft").performClick();
+            input(dialog("Edit draft").getWindow().getDecorView()).setText("Atlas ships on Thursday.");
+            screen.recreate();
+            AlertDialog editor = dialog("Edit draft");
+            assertEquals("Atlas ships on Thursday.", input(editor.getWindow().getDecorView()).getText().toString());
+            assertEquals("Atlas ships on Tuesday.", transcript(clip));
+
+            back(editor);
+            dialog("Discard your changes?").getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue("Back does not close changed text", editor.isShowing());
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            await("Saved", () -> "Atlas ships on Thursday.".equals(transcript(clip)));
+            await("Nothing left over", () -> kept(clip) == null && !editor.isShowing());
+        }
+    }
+    @Test public void discardedCorrectionsStayDiscarded() throws Exception {
+        Library.Clip clip = saved(unfinished());
+        library.saveTranscript(clip, "Atlas ships on Tuesday.");
+        try (ActivityController<DetailActivity> screen = open(clip, "Atlas ships")) {
+            find(screen.get().getWindow().getDecorView(), "Edit draft").performClick();
+            AlertDialog editor = dialog("Edit draft");
+            input(editor.getWindow().getDecorView()).setText("Wrong");
+            screen.pause().stop();
+            assertEquals("Wrong", kept(clip).text);
+            screen.start().resume();
+            editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            dialog("Discard your changes?").getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            await("Discarded", () -> kept(clip) == null && !editor.isShowing());
+            assertEquals("Atlas ships on Tuesday.", transcript(clip));
+        }
+    }
+    @Test public void finishedDraftWaitsForReviewAfterLeaving() throws Exception {
+        Library.Clip clip = saved(unfinished());
+        library.saveTranscript(clip, "My corrected names.");
+        Method review = DetailActivity.class.getDeclaredMethod("reviewDraft", Library.Clip.class, String.class);
+        review.setAccessible(true);
+        try (ActivityController<DetailActivity> screen = open(clip, "My corrected names.")) {
+            review.invoke(screen.get(), library.list().get(0), "A better draft.");
+            AlertDialog shown = dialog("Review new draft");
+            screen.pause().stop();
+            assertTrue("Checking a name in another app keeps the review", shown.isShowing());
+            screen.start().resume();
+            assertTrue(shown.isShowing());
+        }
+        try (ActivityController<DetailActivity> screen = open(clip, "My corrected names.")) {
+            AlertDialog again = dialog("Review new draft");
+            assertEquals("My corrected names.", transcript(clip));
+            again.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            await("Accepted", () -> "A better draft.".equals(transcript(clip)));
+            await("Nothing left over", () -> kept(clip) == null);
+        }
+        library.keepUnsaved(clip, true, "Private words");
+        library.delete(clip);
+        File[] left = clip.file.getParentFile().listFiles();
+        assertEquals("Deleting a recording removes its unsaved text", 0, left.length);
     }
     private Library.Clip saved(File pending) throws Exception {
         File file = library.finish(pending, false);

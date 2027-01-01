@@ -25,7 +25,12 @@ public final class DetailActivity extends Activity {
     private Library library;
     private Library.Clip clip;
     private Draft draft;
-    private AlertDialog draftReview;
+    private AlertDialog draftReview, editor;
+    private EditText editorText;
+    private Library.Clip editorClip;
+    private String proposal;
+    private Library.Unsaved waiting;
+    private boolean looked;
     private MediaPlayer player;
     private AudioManager audioManager;
     private AudioFocusRequest focus;
@@ -56,7 +61,7 @@ public final class DetailActivity extends Activity {
                     play.setText(player.isPlaying() ? "Pause playback" : "Continue playback");
                 } catch (IllegalStateException exception) { stopPlayback(); }
             }
-            controls(); main.postDelayed(this, 250);
+            offerUnsaved(); controls(); main.postDelayed(this, 250);
         }
     };
     @Override public void onCreate(Bundle state) {
@@ -140,7 +145,7 @@ public final class DetailActivity extends Activity {
         });
         add(notes, transcribe, 16);
         edit = button("Edit draft", false);
-        edit.setOnClickListener(v -> editDraft());
+        edit.setOnClickListener(v -> { if (clip != null) editDraft(clip.transcript); });
         add(notes, edit, 8);
         copy = button("Copy draft", false); copy.setOnClickListener(view -> copyDraft()); add(notes, copy, 8); add(content, notes, 20);
         LinearLayout transfer = card();
@@ -154,15 +159,19 @@ public final class DetailActivity extends Activity {
     }
     private void reload() {
         disk.execute(() -> {
-            Library.Clip found = null; String failure = null;
+            Library.Clip found = null; String failure = null; Library.Unsaved kept = null;
             try {
                 for (Library.Clip candidate : library.list()) if (candidate.id.equals(id)) { found = candidate; break; }
                 if (found == null) failure = "This recording is no longer available on this phone.";
             } catch (IOException exception) { failure = "Could not open the recording. Return to your library and try again."; }
-            final Library.Clip loaded = found; final String error = failure;
+            try { if (found != null) kept = library.unsaved(found); }
+            catch (IOException ignored) { /* The saved transcript and audio still open. */ }
+            final Library.Clip loaded = found; final String error = failure; final Library.Unsaved unsaved = kept;
             main.post(() -> {
                 if (!alive) return;
                 clip = loaded; if (error != null) notice = error;
+                // Only what an earlier screen left behind. This one still holds its own text.
+                if (clip != null && !looked) { looked = true; waiting = unsaved; }
                 if (clip != null) {
                     heading.setText(clip.title);
                     metadata.setText(new SimpleDateFormat("EEE, d MMM yyyy · h:mm a z", Locale.getDefault()).format(new Date(clip.startedAt))
@@ -171,6 +180,7 @@ public final class DetailActivity extends Activity {
                     seek.setMax((int) Math.min(Integer.MAX_VALUE, clip.durationMs)); seek.setProgress(position);
                     if (player == null) time.setText(clock(position) + " / " + clock(clip.durationMs));
                 }
+                offerUnsaved();
                 controls();
             });
         });
@@ -291,10 +301,33 @@ public final class DetailActivity extends Activity {
             cancelDraft(); notice = "Local draft generation is unavailable. Export the recording to Talkies Desktop or try again."; controls();
         }
     }
+    /** A finished draft under review took a whole computation, so only its own buttons end it. */
     private void cancelDraft() {
+        if (draft == null && !drafting) return;
         generation++; Draft old = draft; draft = null; drafting = false;
         if (old != null) old.cancel();
-        if (draftReview != null) draftReview.dismiss();
+    }
+    /** Reopens text an earlier screen was closed on, such as by rotating the phone. */
+    private void offerUnsaved() {
+        if (waiting == null || !visible || clip == null || working || drafting || capturing()
+                || editor != null || draftReview != null) return;
+        Library.Unsaved kept = waiting; waiting = null;
+        if (kept.text.trim().equals(clip.transcript.trim())) { discardUnsaved(clip); return; }
+        if (kept.edit) editDraft(kept.text); else reviewDraft(clip, kept.text);
+    }
+    private void keepUnsaved() {
+        String text = editor != null ? editorText.getText().toString() : proposal;
+        Library.Clip owner = editor != null ? editorClip : clip;
+        if (text == null || owner == null || text.equals(owner.transcript)) return;
+        // Written before this returns, because the next screen reads it straight away.
+        try { library.keepUnsaved(owner, editor != null, text); }
+        catch (IOException exception) { notice = "Unsaved text could not be kept. Save or copy it before closing Talkies."; }
+    }
+    private void discardUnsaved(Library.Clip owner) {
+        disk.execute(() -> {
+            try { library.discardUnsaved(owner); }
+            catch (IOException ignored) { /* Offered once more, and the saved transcript is unchanged. */ }
+        });
     }
     private void saveDraft(Library.Clip original, String text) {
         working = true; controls();
@@ -306,6 +339,7 @@ public final class DetailActivity extends Activity {
             main.post(() -> {
                 if (!alive) return;
                 working = false;
+                if (result == null) discardUnsaved(original);
                 notice = result == null ? "Draft saved on this phone. Review it against the recording before using it." : result;
                 reload();
             });
@@ -341,11 +375,12 @@ public final class DetailActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Review new draft")
                 .setView(scroll).setNegativeButton("Keep previous", null)
                 .setPositiveButton("Use new draft", null).create();
-        draftReview = dialog;
+        draftReview = dialog; proposal = proposed;
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnDismissListener(ignored -> {
-            if (draftReview != dialog) return;
-            draftReview = null;
+            if (!alive || draftReview != dialog) return;
+            draftReview = null; proposal = null;
+            if (!working) discardUnsaved(original);
             if (!working) notice = "Previous draft kept. Your recording is saved.";
             controls();
         });
@@ -366,11 +401,11 @@ public final class DetailActivity extends Activity {
         preview.setLineSpacing(dp(3), 1f);
         return preview;
     }
-    private void editDraft() {
-        if (clip == null || working || drafting) return;
+    private void editDraft(String text) {
+        if (clip == null || working || drafting || editor != null) return;
         final Library.Clip original = clip;
         EditText input = new EditText(this);
-        input.setText(original.transcript);
+        input.setText(text);
         input.setMinLines(4);
         input.setMaxLines(12);
         input.setPadding(dp(24), dp(12), dp(24), dp(12));
@@ -379,39 +414,60 @@ public final class DetailActivity extends Activity {
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Edit draft")
                 .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save changes", null).create();
+        editor = dialog; editorText = input; editorClip = original;
         dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String revised = input.getText().toString().trim();
-            if (revised.isEmpty()) { input.setError("Enter your corrected transcript."); return; }
-            if (working) return;
-            working = true;
-            dialog.setCancelable(false);
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-            controls();
-            disk.execute(() -> {
-                boolean saved;
-                try { library.saveTranscript(original, revised); saved = true; }
-                catch (IOException exception) { saved = false; }
-                final boolean complete = saved;
-                main.post(() -> {
-                    if (!alive) return;
-                    working = false;
-                    if (complete) {
-                        dialog.dismiss();
-                        notice = "Changes saved on this phone.";
-                        reload();
-                    } else {
-                        dialog.setCancelable(true);
-                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-                        input.setError("Could not save these changes. Copy them before closing.");
-                    }
-                    controls();
+        dialog.setOnDismissListener(ignored -> {
+            if (!alive || editor != dialog) return;
+            editor = null; editorText = null; editorClip = null;
+        });
+        dialog.setOnKeyListener((ignored, key, event) -> {
+            if (key != KeyEvent.KEYCODE_BACK) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) leaveEditor(dialog, input, original);
+            return true;
+        });
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(view -> leaveEditor(dialog, input, original));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                String revised = input.getText().toString().trim();
+                if (revised.isEmpty()) { input.setError("Enter your corrected transcript."); return; }
+                if (working) return;
+                working = true;
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+                controls();
+                disk.execute(() -> {
+                    boolean saved;
+                    try { library.saveTranscript(original, revised); saved = true; }
+                    catch (IOException exception) { saved = false; }
+                    final boolean complete = saved;
+                    main.post(() -> {
+                        if (!alive) return;
+                        working = false;
+                        if (complete) {
+                            dialog.dismiss(); discardUnsaved(original);
+                            notice = "Changes saved on this phone.";
+                            reload();
+                        } else {
+                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                            input.setError("Could not save these changes. Copy them before closing.");
+                        }
+                        controls();
+                    });
                 });
             });
-        }));
+        });
         dialog.show();
+    }
+    private void leaveEditor(AlertDialog dialog, EditText input, Library.Clip original) {
+        if (working) return;
+        if (input.getText().toString().equals(original.transcript)) {
+            dialog.dismiss(); discardUnsaved(original); return;
+        }
+        new AlertDialog.Builder(this).setTitle("Discard your changes?")
+                .setMessage("Your saved draft and recording stay as they were.")
+                .setNegativeButton("Keep editing", null)
+                .setPositiveButton("Discard", (ignored, which) -> { dialog.dismiss(); discardUnsaved(original); }).show();
     }
     private void copyDraft() {
         if (clip == null || clip.transcript.isEmpty()) return;
@@ -526,7 +582,7 @@ public final class DetailActivity extends Activity {
     @Override protected void onStop() {
         visible = false; main.removeCallbacks(tick); stopPlayback();
         if (drafting) notice = "Draft generation stopped when you left this screen. Your recording stays saved.";
-        cancelDraft();
+        cancelDraft(); keepUnsaved();
         try { unregisterReceiver(recordingStarted); } catch (IllegalArgumentException ignored) { }
         super.onStop();
     }
@@ -540,6 +596,8 @@ public final class DetailActivity extends Activity {
     }
     @Override protected void onDestroy() {
         alive = false; main.removeCallbacksAndMessages(null); cancelDraft(); stopPlayback(); disk.shutdown();
+        if (draftReview != null) draftReview.dismiss();
+        if (editor != null) editor.dismiss();
         super.onDestroy();
     }
     private LinearLayout card() {
