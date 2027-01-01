@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..writeup import LocalModel, chat
+from .base import ProviderError
 
 
 class LocalProvider:
@@ -20,7 +21,11 @@ class LocalProvider:
         self.name = local.model
 
     def complete(self, system: str, prompt: str, *, timeout: float) -> str:
-        return chat(self.local, system, prompt, timeout=timeout)
+        finished: list[str] = []
+        reply = chat(self.local, system, prompt, timeout=timeout, finish_reasons=finished)
+        if "length" in finished:  # half a sentence can say the opposite of the whole one
+            raise ProviderError("The local notes model's reply was cut short. Try again.")
+        return reply
 
     def converse(
         self, system: str, prompt: str, *, history: list[tuple[str, str]], timeout: float

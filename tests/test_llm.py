@@ -296,7 +296,7 @@ def test_the_local_provider_is_todays_chat(monkeypatch) -> None:
     asked = []
     monkeypatch.setattr(
         "talkies.llm.local.chat",
-        lambda model, system, prompt, timeout: asked.append((model, system, prompt)) or "notes",
+        lambda model, system, prompt, **_k: asked.append((model, system, prompt)) or "notes",
     )
     provider = LocalProvider(local)
     assert provider.complete(SYSTEM, TRANSCRIPT, timeout=5) == "notes"

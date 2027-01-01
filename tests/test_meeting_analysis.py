@@ -244,3 +244,20 @@ def test_a_title_the_model_made_never_files_a_meeting_with_a_client(tmp_path, mo
     assert not Walled(s.store.database, ["Atlas"]).search(include_private=False)
     _DashboardContext.from_target(s).set_title(key, "Atlas call")
     assert s.store.get(key)["folder_id"] is not None
+
+
+def test_a_reply_cut_short_is_not_saved_as_the_notes(tmp_path, monkeypatch):
+    s = service(tmp_path, monkeypatch)
+    _local_writer(monkeypatch)
+
+    def cut(*a, finish_reasons, **kw):
+        finish_reasons.append("length")
+        return "# Vendor payment plan\n\n## Summary\nWe agreed not to"
+
+    monkeypatch.setattr("talkies.llm.local.chat", cut)
+    key = _plain_meeting(s)
+    s._auto_analyze_meeting(key)
+    state = _wait(s)
+    assert state["failed"] == 1 and "cut short" in state["error"]
+    assert not _meta(s, key).get("summary") and not _meta(s, key).get("title")
+    assert [number for number, _ in s.store.meetings_without_notes()] == [key]
