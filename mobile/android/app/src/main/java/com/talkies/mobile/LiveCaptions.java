@@ -76,7 +76,8 @@ final class LiveCaptions {
             try (RandomAccessFile audio = new RandomAccessFile(next.recording, "r")) {
                 Preview preview = new Preview();
                 byte[] frame = new byte[FRAME_BYTES];
-                long position = next.offset;
+                // Loading the model can take a while on a slow phone. That is not falling behind.
+                long position = startPosition(next.offset, audio.length());
                 long lastUpdate = 0;
                 long lastFrame = SystemClock.elapsedRealtime();
                 post(next, "", "Captions from now · experimental · not saved");
@@ -117,6 +118,12 @@ final class LiveCaptions {
 
     private void post(Request next, String text, String message) {
         main.post(() -> { if (current(next)) next.listener.onUpdate(text, message); });
+    }
+
+    /** Starts where the user asked, or a few seconds back from now if loading took longer. */
+    static long startPosition(long asked, long length) {
+        long newest = 44 + Math.max(0, length - 44) / FRAME_BYTES * FRAME_BYTES;
+        return Math.max(asked, newest - 50L * FRAME_BYTES);
     }
 
     /** Reads one complete frame and ignores a writer's trailing half-sample or short frame. */
